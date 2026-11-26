@@ -23,7 +23,7 @@ ${PRETTY_NAME}, Cairn $(cairn version 2>/dev/null || dpkg-query -W -f '${Version
 
 Panel (through the SSH tunnel): https://127.0.0.1:28443/setup?token=$token
   The link is valid for 60 minutes; a new one (it shows the VM's own address, use 127.0.0.1:28443 instead):
-  docker exec cairn-vm ssh -i /work/key -p 2222 -o StrictHostKeyChecking=no tester@127.0.0.1 sudo cairn setup-link
+  docker exec ${VM_NAME:-cairn-vm} ssh -i /work/key -p 2222 -o StrictHostKeyChecking=no tester@127.0.0.1 sudo cairn setup-link
 Sites: add "127.0.0.1 site.test www.site.test app.test shop.test" to your computer's hosts file,
   then http://site.test:28080 and https://site.test:28444 (also through the tunnel).
 

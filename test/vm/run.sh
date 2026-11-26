@@ -30,6 +30,9 @@ cd "$(git rev-parse --show-toplevel)"
 . test/lib/images.sh
 target=${1:-debian-13}
 script=${SCRIPT:-inside.sh}
+# The QEMU container's name; another one lets a second VM run next to a
+# kept one (KEEP=1).
+vm=${VM_NAME:-cairn-vm}
 keep=${KEEP:-0}
 [ "$keep" = 1 ] && [ "$script" != accept.sh ] && script=keep.sh
 case "$target" in
@@ -42,7 +45,7 @@ esac
 work=$(mktemp -d)
 cleanup() {
 	if [ "$keep" != 1 ]; then
-		docker rm -f cairn-vm >/dev/null 2>&1 || true
+		docker rm -f "$vm" >/dev/null 2>&1 || true
 		rm -rf "$work"
 	fi
 	rm -rf dist/update-test dist/release dist/feed
@@ -77,10 +80,10 @@ fi
 echo "== $target VM"
 run=(--rm)
 if [ "$keep" = 1 ]; then
-	docker rm -f cairn-vm >/dev/null 2>&1 || true
+	docker rm -f "$vm" >/dev/null 2>&1 || true
 	run=(-d -p 127.0.0.1:28443:28443 -p 127.0.0.1:28080:28080 -p 127.0.0.1:28444:28444)
 fi
-docker run "${run[@]}" --name cairn-vm \
+docker run "${run[@]}" --name "$vm" -e VM_NAME="$vm" \
 	-v "$PWD/test/vm:/t:ro" -v "$PWD/test/files:/f:ro" -v "$work:/work" -v cairn-vm-images:/images \
 	-e TARGET="$target" -e SCRIPT="$script" -e SERVICES="$services" -e KEEP="$keep" \
 	-e TRUSTED_KEY="$(awk '{print $1}' "$work/fixture/keys.txt")" \
@@ -88,14 +91,14 @@ docker run "${run[@]}" --name cairn-vm \
 if [ "$keep" = 1 ]; then
 	# Wait for the guest to be ready, then show how to reach it.
 	for _ in $(seq 360); do
-		docker logs cairn-vm 2>&1 | grep -q '^== READY' && break
-		if ! docker ps -q --filter name=cairn-vm | grep -q .; then
-			docker logs cairn-vm 2>&1 | tail -30
+		docker logs "$vm" 2>&1 | grep -q '^== READY' && break
+		if ! docker ps -q --filter "name=^$vm\$" | grep -q .; then
+			docker logs "$vm" 2>&1 | tail -30
 			exit 1
 		fi
 		sleep 5
 	done
-	docker logs cairn-vm 2>&1 | sed -n '/^== READY/,$p'
+	docker logs "$vm" 2>&1 | sed -n '/^== READY/,$p'
 	echo
-	echo "Stop it with: docker rm -f cairn-vm && rm -rf $work"
+	echo "Stop it with: docker rm -f $vm && rm -rf $work"
 fi
