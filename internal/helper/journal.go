@@ -184,7 +184,17 @@ func readJournal(ctx context.Context, root string, req helperapi.JournalRequest,
 	}
 	// --all: without it journalctl's JSON gives null for fields longer
 	// than 4096 bytes, so long messages would show as empty.
-	args := []string{"--no-pager", "--output=json", "--all", "--lines=" + strconv.Itoa(limit)}
+	args := []string{"--no-pager", "--output=json", "--all"}
+	// journalctl shows nothing when --lines, --after-cursor and --grep come
+	// together (systemd 257): a follow with a search reads the new entries
+	// without --lines and keeps the first limit of them, and the next one
+	// goes on from there.
+	keep := 0
+	if req.After != "" && req.Grep != "" {
+		keep = limit
+	} else {
+		args = append(args, "--lines="+strconv.Itoa(limit))
+	}
 	switch {
 	case units != nil:
 		// journalctl takes each --unit as an alternative. Names are never
@@ -218,6 +228,9 @@ func readJournal(ctx context.Context, root string, req helperapi.JournalRequest,
 		return out, fileErr(helperapi.CodeOpFailed, map[string]any{"detail": errDetail(err)})
 	}
 	for _, line := range strings.Split(text, "\n") {
+		if keep > 0 && len(out.Entries) >= keep {
+			break
+		}
 		if line == "" {
 			continue
 		}

@@ -4,6 +4,7 @@ package helper
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -155,5 +156,40 @@ func TestReadJournalGrepWithoutMatch(t *testing.T) {
 	queryCommand = func(context.Context, string, ...string) (string, error) { return "", nothing }
 	if _, err := readJournal(context.Background(), root, helperapi.JournalRequest{}, nil); errCode(err) != helperapi.CodeOpFailed {
 		t.Fatalf("without grep: %v", err)
+	}
+}
+
+// journalctl shows nothing for --lines with --after-cursor and --grep: a
+// follow with a search goes without --lines and keeps the first entries
+// up to the limit, its cursor at the last one kept. Other requests keep
+// --lines.
+func TestReadJournalFollowWithSearch(t *testing.T) {
+	entries := ""
+	for i := 1; i <= 3; i++ {
+		entries += fmt.Sprintf(`{"__CURSOR":"s=abc;i=%d","__REALTIME_TIMESTAMP":"1700000000000000","MESSAGE":"m%d","PRIORITY":"6"}`, i, i) + "\n"
+	}
+	root, calls := fakeJournal(t, entries, tailEntry)
+	out, err := readJournal(context.Background(), root, helperapi.JournalRequest{Grep: "m", After: "s=abc;i=0", Limit: 2}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Entries) != 2 || out.Entries[1].Message != "m2" || out.Cursor != "s=abc;i=2" {
+		t.Fatalf("out = %+v, want the first two and the second's cursor", out)
+	}
+	hasLines := func(args []string) bool {
+		return slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--lines=") })
+	}
+	if hasLines((*calls)[0]) {
+		t.Fatalf("a follow with a search has --lines: %v", (*calls)[0])
+	}
+	for _, req := range []helperapi.JournalRequest{{Grep: "m", Limit: 2}, {After: "s=abc;i=0", Limit: 2}} {
+		*calls = nil
+		out, err := readJournal(context.Background(), root, req, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hasLines((*calls)[0]) || len(out.Entries) != 3 {
+			t.Fatalf("%+v: args %v, %d entries (journalctl's own limit applies)", req, (*calls)[0], len(out.Entries))
+		}
 	}
 }
