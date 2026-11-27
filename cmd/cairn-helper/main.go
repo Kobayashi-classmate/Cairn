@@ -174,7 +174,7 @@ func run(cfgPath, account string, log *slog.Logger) error {
 	}
 	// Both hold the package manager outside this process: the panel's own
 	// update, and a transaction an earlier helper process left running.
-	ops.Busy = map[string]func() bool{helper.LockPkg: func() bool { return updater.Running() || helper.PkgUnitBusy() }}
+	ops.Busy = map[string]func() string{helper.LockPkg: helper.PkgHolder(updater)}
 	// An update a restart ended half-way would otherwise stay "running"
 	// and hold back every update and package operation.
 	updater.Recover()

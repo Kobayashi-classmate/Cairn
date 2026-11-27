@@ -149,6 +149,21 @@ func PkgUnitBusy() bool {
 	return pkgUnitRunning(pkgUnitState(ctx))
 }
 
+// PkgHolder is Ops.Busy for the package manager: it names what holds it
+// outside this process's operations, the panel's own update (u) or a
+// transaction in the package manager's unit, and is "" when neither does.
+func PkgHolder(u *Updater) func() string {
+	return func() string {
+		switch {
+		case u != nil && u.Running():
+			return "the panel's update"
+		case PkgUnitBusy():
+			return "the transaction running in " + pkgUnit
+		}
+		return ""
+	}
+}
+
 // runInPkgUnit runs the package manager in its unit and waits for it. The
 // outcome is that of running the command directly: its output in log, nil
 // or an *execx.ExitError with its exit status. When ctx ends first (a

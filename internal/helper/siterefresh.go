@@ -23,7 +23,7 @@ import (
 // called once when the helper starts, before it serves requests, so that
 // the lock is free and site changes queue behind the refresh.
 func (st *Sites) StartRefresh(ctx context.Context, o *Ops, logger *slog.Logger) {
-	release, ok := o.TryLock(LockWeb)
+	release, ok := o.TryLock(LockWeb, "the refresh of the sites' configuration after the helper started")
 	if !ok {
 		logger.Warn("site refresh skipped: the web configuration is being changed")
 		return

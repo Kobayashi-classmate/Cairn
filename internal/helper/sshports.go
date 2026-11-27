@@ -285,8 +285,27 @@ func procSocketInodes(root, pid string) []uint64 {
 	return inodes
 }
 
+// procRunsAsRoot reports whether a process runs as root, by its real and
+// effective user. /proc/<pid>/status tells; the owner of /proc/<pid> does
+// not: it is root for any process that made itself not dumpable.
+func procRunsAsRoot(root, pid string) bool {
+	data, err := os.ReadFile(filepath.Join(root, "/proc", pid, "status")) //nolint:gosec // G304: a /proc file of a numbered process.
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if ids, ok := strings.CutPrefix(line, "Uid:"); ok {
+			f := strings.Fields(ids)
+			return len(f) >= 2 && f[0] == "0" && f[1] == "0"
+		}
+	}
+	return false
+}
+
 // sshListeners are the ports SSH servers listen on right now, whatever
-// their configuration on disk says and wherever they are installed.
+// their configuration on disk says and wherever they are installed. Only
+// servers that run as root count: one that any user can start under the
+// name sshd would otherwise have its port let through the firewall.
 func sshListeners(root string) []int {
 	listening := map[uint64]int{}
 	for _, s := range procSockets(root, false) {
@@ -299,7 +318,7 @@ func sshListeners(root string) []int {
 	}
 	var ports []int
 	for _, pid := range procPIDs(root) {
-		if comm, _ := procStat(root, pid); !slices.Contains(sshServerNames, comm) {
+		if comm, _ := procStat(root, pid); !slices.Contains(sshServerNames, comm) || !procRunsAsRoot(root, pid) {
 			continue
 		}
 		for _, inode := range procSocketInodes(root, pid) {

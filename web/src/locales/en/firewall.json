@@ -25,6 +25,7 @@
   "rollbackFailed": "{change} could not be rolled back by the server: {detail}. Its rules are still in force, and nothing else can be changed until the rollback works.",
   "rollbackRetry": "Try the rollback again",
   "sshUnread": "The SSH server's configuration cannot be read right now, so the SSH ports kept open are the ones it listens on at the moment, the ones known before and 22. Check that the port you use for SSH is among them.",
+  "sshMissing": "SSH was moved to {ports} outside the panel, and the firewall does not let it through there yet. The panel opens these ports within a minute, keeping the ones open before; reload this page to check.",
   "enableFirst": "Turn the firewall on to change its rules.",
   "anywhere": "Anywhere",
   "saved": "Saved.",

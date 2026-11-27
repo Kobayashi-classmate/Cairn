@@ -106,6 +106,12 @@ export interface FirewallView {
    * ports it listens on now, the ones known before and 22.
    */
   sshUnread: boolean
+  /**
+   * SSH ports (among `sshPorts`) that the rules in force do not let through
+   * yet: SSH was moved outside the panel. The panel lets them through
+   * within a minute.
+   */
+  sshMissing?: number[]
   panelPort: number
   rules: FirewallRule[]
   addresses: FirewallAddress[]

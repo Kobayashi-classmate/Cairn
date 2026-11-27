@@ -179,6 +179,10 @@ func RegisterFirewall(r *Registry, o *Ops, f *Firewall) {
 	Register(r, helperapi.ActionFirewallRollback, func(ctx context.Context, _ helperapi.Caller, q helperapi.FirewallRef) (helperapi.Empty, error) {
 		return helperapi.Empty{}, f.RollbackNow(ctx, q.ID)
 	})
+	Register(r, helperapi.ActionFirewallSSHSync, func(ctx context.Context, _ helperapi.Caller, _ helperapi.Empty) (helperapi.FirewallSSHSync, error) {
+		opened, err := f.SyncSSH(ctx)
+		return helperapi.FirewallSSHSync{Opened: opened}, err
+	})
 	locks := func(helperapi.FirewallEnableRequest) []string { return []string{"firewall", LockPkg} }
 	RegisterOp(r, o, helperapi.ActionFirewallEnable, OpSpec[helperapi.FirewallEnableRequest]{Locks: locks,
 		Run: func(ctx context.Context, c helperapi.Caller, q helperapi.FirewallEnableRequest, log io.Writer) (any, error) {
@@ -402,6 +406,21 @@ func (f *Firewall) sshRemember(ctx context.Context, cfg *fwConfig, keep ...int) 
 			"ports", v.ports, "err", v.unread)
 	}
 	return v
+}
+
+// sshOnRecord are the SSH ports the rules were last made for: the ones
+// seen then and the ones kept for an administrator. (While sshd's
+// configuration could not be read, the rules let more through: the ports
+// set in the panel and 22.)
+func (f *Firewall) sshOnRecord() []int {
+	f.mu.Lock()
+	cfg, _ := f.load()
+	f.mu.Unlock()
+	return cfg.sshOnRecord()
+}
+
+func (cfg fwConfig) sshOnRecord() []int {
+	return addPorts(slices.Clone(cfg.SSHSeen), cfg.SSHKeep...)
 }
 
 func portStrings(ports []int) []string {
@@ -1282,6 +1301,7 @@ func (f *Firewall) Status(ctx context.Context) helperapi.FirewallStatus {
 	if sys.conflict != "" {
 		return st
 	}
+	st.SSHMissing, _, _ = f.sshGap(ctx, cfg, sys, cfg.sshOnRecord(), ssh.ports)
 	b := f.backend(sys.backend)
 	st.Backend = sys.backend
 	st.Installed = b.installed()
@@ -1516,6 +1536,87 @@ func (f *Firewall) Refresh(ctx context.Context, log io.Writer) error {
 		return nil
 	}
 	return f.save(cfg)
+}
+
+// sshGap finds the SSH ports (ssh) that the rules in force do not let
+// through: SSH was moved outside the panel (a port set on ssh.socket, a
+// Port line edited by hand) since the rules were made for the ports on
+// record (known). It returns them, with the backend and what to apply to
+// let them through, which keeps every port let through before. Nothing is
+// missing while the firewall is off, its record is lost, a change waits
+// for confirmation, or the rules on record are not the ones in force (see
+// Reapply).
+func (f *Firewall) sshGap(ctx context.Context, cfg fwConfig, sys fwSystem, known, ssh []int) ([]int, fwBackend, fwRender) {
+	if cfg.Lost || cfg.Pending != nil || sys.conflict != "" || !sys.active || !cfg.Enabled || cfg.Backend != sys.backend {
+		return nil, nil, fwRender{}
+	}
+	missing := slices.DeleteFunc(slices.Clone(ssh), func(p int) bool { return slices.Contains(known, p) })
+	if len(missing) == 0 {
+		return nil, nil, fwRender{}
+	}
+	b := f.backend(sys.backend)
+	if b == nil || !b.installed() || !f.inForce(ctx, sys) {
+		return nil, nil, fwRender{}
+	}
+	r := f.render(cfg, addPorts(slices.Clone(ssh), known...))
+	// The rules may let them through all the same (made while sshd's
+	// configuration could not be read, they keep more open).
+	if c, ok := b.(fwCurrent); !ok || c.current(ctx, r) {
+		return nil, nil, fwRender{}
+	}
+	return missing, b, r
+}
+
+// SyncSSH lets through the SSH ports that the rules in force do not allow
+// (see sshGap), and returns them. Otherwise they would wait for the next
+// change of the firewall or of SSH, while the firewall page lists them as
+// open, and whoever logs in through the new port meanwhile is locked out.
+// It only adds: the ports let through before stay until the next change,
+// so that nobody loses the way in they are using. Nothing is written
+// while nothing is missing, nor while the firewall is off.
+func (f *Firewall) SyncSSH(ctx context.Context) ([]int, error) {
+	ctx = context.WithoutCancel(ctx)
+	unlock, err := f.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	cfg, err := f.load()
+	if err != nil {
+		return nil, err
+	}
+	sys := f.detect(ctx, cfg)
+	known, seen, keep := cfg.sshOnRecord(), cfg.SSHSeen, cfg.SSHKeep
+	ssh := f.sshRemember(ctx, &cfg)
+	missing, b, r := f.sshGap(ctx, cfg, sys, known, ssh.ports)
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	var out bytes.Buffer
+	apply := func() error {
+		out.Reset()
+		actx, cancel := detached(ctx, fwApplyLimit)
+		defer cancel()
+		return b.apply(actx, &out, r)
+	}
+	// ufw takes a rule away before it adds the one that replaces it: one
+	// failure in between must not leave SSH out, so it is tried again.
+	if err := apply(); err != nil {
+		if f.Log != nil {
+			f.Log.Warn("letting the SSH ports through the firewall failed; trying again", "ports", missing, "err", err)
+		}
+		if err := apply(); err != nil {
+			return nil, applyErr(err, out.String())
+		}
+	}
+	if f.Log != nil {
+		f.Log.Warn("SSH uses ports the firewall's rules did not let through (changed outside the panel); they are let through now",
+			"ports", missing, "backend", sys.backend)
+	}
+	if slices.Equal(seen, cfg.SSHSeen) && slices.Equal(keep, cfg.SSHKeep) {
+		return missing, nil
+	}
+	return missing, f.save(cfg)
 }
 
 // Reapply puts in place the rules this version writes for the stored

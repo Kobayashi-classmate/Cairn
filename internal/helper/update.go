@@ -204,7 +204,7 @@ func (u *Updater) Start(ctx context.Context, version string) (helperapi.UpdateJo
 		return job, apiErr(helperapi.CodeUpdateInProgress, "")
 	}
 	if u.Ops != nil {
-		release, ok := u.Ops.TryLock(LockPkg)
+		release, ok := u.Ops.TryLock(LockPkg, "the panel's update")
 		if !ok {
 			return helperapi.UpdateJob{}, apiErr(helperapi.CodePkgBusy, "another package operation is running")
 		}

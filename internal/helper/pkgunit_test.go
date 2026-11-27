@@ -666,7 +666,7 @@ func TestUpdateRefusedWhileThePackageManagerUnitRuns(t *testing.T) {
 	f := &fakePkgUnit{state: "active"}
 	f.use(t)
 	o, _ := newTestOps(t)
-	o.Busy = map[string]func() bool{LockPkg: PkgUnitBusy}
+	o.Busy = map[string]func() string{LockPkg: PkgHolder(nil)}
 	u := &Updater{StateDir: t.TempDir(), Version: "0.1.0", Format: "deb", Arch: "amd64", Log: slog.New(slog.DiscardHandler), Ops: o}
 	if _, err := u.Start(context.Background(), "0.2.0"); code(err) != helperapi.CodePkgBusy {
 		t.Fatalf("update while the unit runs: %v", err)
@@ -675,7 +675,7 @@ func TestUpdateRefusedWhileThePackageManagerUnitRuns(t *testing.T) {
 		t.Fatal("lock taken")
 	}
 	f.set("inactive")
-	if release, ok := o.TryLock(LockPkg); !ok {
+	if release, ok := o.TryLock(LockPkg, "a test"); !ok {
 		t.Fatal("lock refused after the unit ended")
 	} else {
 		release()

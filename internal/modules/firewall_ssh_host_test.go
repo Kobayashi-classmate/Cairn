@@ -99,6 +99,67 @@ func TestFirewallChangeAndConfirm(t *testing.T) {
 	}
 }
 
+// SSH ports moved outside the panel, which the rules in force miss, are let
+// through by the panel's own check and recorded in the audit log. A
+// failure is recorded once, not tried again at every check.
+func TestFirewallCheckLetsThroughSSHPortsMovedOutside(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	syncs := func() int {
+		n := 0
+		for _, a := range e.helper.callsOf() {
+			if a == helperapi.ActionFirewallSSHSync {
+				n++
+			}
+		}
+		return n
+	}
+	audited := func(result string) []string {
+		rows, err := e.db.Query(`SELECT params, source FROM audit_log WHERE action = 'firewall.ssh_ports' AND result = ?`, result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var params, source string
+			if err := rows.Scan(&params, &source); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, source+" "+params)
+		}
+		return out
+	}
+	e.helper.respond(helperapi.ActionFirewallStatus, helperapi.FirewallStatus{Backend: "ufw", Enabled: true, Loaded: true, SSHPorts: []int{22}})
+	e.firewall.Check(ctx)
+	if syncs() != 0 {
+		t.Fatal("asked to let SSH through with nothing missing")
+	}
+
+	e.helper.respond(helperapi.ActionFirewallStatus, helperapi.FirewallStatus{Backend: "ufw", Enabled: true, Loaded: true,
+		SSHPorts: []int{22, 2223}, SSHMissing: []int{2223}})
+	e.helper.respond(helperapi.ActionFirewallSSHSync, helperapi.FirewallSSHSync{Opened: []int{2223}})
+	e.firewall.Check(ctx)
+	if syncs() != 1 {
+		t.Fatalf("%d syncs", syncs())
+	}
+	if got := audited("ok"); len(got) != 1 || got[0] != `system {"ports":"2223"}` {
+		t.Fatalf("audit: %q", got)
+	}
+
+	e.helper.respond(helperapi.ActionFirewallStatus, helperapi.FirewallStatus{Backend: "ufw", Enabled: true, Loaded: true,
+		SSHPorts: []int{22, 2223, 2224}, SSHMissing: []int{2224}})
+	e.helper.fail(helperapi.ActionFirewallSSHSync, &helperapi.Error{Code: helperapi.CodeFirewallApplyFailed})
+	e.firewall.Check(ctx)
+	e.firewall.Check(ctx)
+	if syncs() != 2 {
+		t.Fatalf("%d syncs after a failure", syncs())
+	}
+	if got := audited(helperapi.CodeFirewallApplyFailed); len(got) != 1 || got[0] != `system {"ports":"2224"}` {
+		t.Fatalf("audit of the failure: %q", got)
+	}
+}
+
 func TestFirewallForwards(t *testing.T) {
 	e := newEnv(t)
 	admin := e.setupAdmin("admin")

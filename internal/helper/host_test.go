@@ -331,7 +331,7 @@ func TestRebootWaitsForThePackageManager(t *testing.T) {
 	}
 
 	// An operation of the panel holds the package manager.
-	release, ok := o.TryLock(LockPkg)
+	release, ok := o.TryLock(LockPkg, "a test")
 	if !ok {
 		t.Fatal("lock")
 	}
@@ -341,7 +341,7 @@ func TestRebootWaitsForThePackageManager(t *testing.T) {
 	release()
 	// A transaction left running by an earlier helper process, or the
 	// panel's own update.
-	o.Busy = map[string]func() bool{LockPkg: func() bool { return true }}
+	o.Busy = map[string]func() string{LockPkg: func() string { return "the panel's update" }}
 	if err := reboot(); !hasCode(err, helperapi.CodeHostRebootBusy) {
 		t.Fatalf("unit running: %v", err)
 	}

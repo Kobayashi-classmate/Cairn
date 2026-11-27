@@ -647,6 +647,23 @@ func (j *Job) setState(state string) {
 	j.m.notify(j.rec.ID)
 }
 
+// setWaiting shows a running job as queued while the helper operation it
+// follows waits for a lock, and as running again once the operation runs.
+// The job's start time stays when the job itself started.
+func (j *Job) setWaiting(waiting bool) {
+	state := Running
+	if waiting {
+		state = Queued
+	}
+	j.mu.Lock()
+	j.rec.State = state
+	j.mu.Unlock()
+	if _, err := j.m.DB.ExecContext(context.Background(), `UPDATE jobs SET state = ? WHERE id = ?`, state, j.rec.ID); err != nil {
+		j.m.Log.Error("saving job failed", "id", j.rec.ID, "err", err)
+	}
+	j.m.notify(j.rec.ID)
+}
+
 // SetParam adds a parameter while the job runs, such as the identifier of
 // what it made, for the UI to read from the job (never a secret: params
 // are shown and audited).
@@ -700,7 +717,14 @@ func (j *Job) RunOp(action string, req, result any) error {
 	if _, err := j.m.DB.ExecContext(context.Background(), `UPDATE jobs SET op_id = ? WHERE id = ?`, ref.ID, j.rec.ID); err != nil {
 		j.m.Log.Warn("saving job operation failed", "id", j.rec.ID, "err", err)
 	}
+	// queued: the operation waits for a lock in the helper (another package
+	// manager transaction, say), and the job shows as queued meanwhile
+	// rather than running with nothing in its log.
+	queued := false
 	defer func() {
+		if queued {
+			j.setWaiting(false)
+		}
 		j.mu.Lock()
 		j.opID, j.cancelable = "", true
 		j.mu.Unlock()
@@ -725,6 +749,10 @@ func (j *Job) RunOp(action string, req, result any) error {
 		j.mu.Unlock()
 		if changedCancel {
 			j.m.notify(j.rec.ID)
+		}
+		if waiting := res.Op.State == helperapi.OpQueued && len(res.Op.WaitingFor) > 0; waiting != queued {
+			queued = waiting
+			j.setWaiting(waiting)
 		}
 		if helperapi.OpDone(res.Op.State) && offset >= res.LogSize {
 			if res.Op.State == helperapi.OpSucceeded {

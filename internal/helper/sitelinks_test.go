@@ -297,7 +297,7 @@ func TestSiteRefreshReloadsNginxWhenOnlyItsGroupsChange(t *testing.T) {
 
 func TestSiteStartRefreshHoldsWebLock(t *testing.T) {
 	e := newSiteEnv(t)
-	release, ok := e.o.TryLock(LockWeb)
+	release, ok := e.o.TryLock(LockWeb, "a test")
 	if !ok {
 		t.Fatal("web lock busy")
 	}

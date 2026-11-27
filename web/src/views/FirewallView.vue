@@ -366,6 +366,9 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
             </template>
           </Notice>
           <Notice v-if="view.sshUnread" tone="warning">{{ t('firewall.sshUnread') }}</Notice>
+          <Notice v-if="view.sshMissing?.length" tone="warning">
+            {{ t('firewall.sshMissing', { ports: view.sshMissing.map((port) => `${port}/tcp`).join(', ') }) }}
+          </Notice>
 
           <PendingChangeBanner
             v-if="pending"

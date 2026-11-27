@@ -187,3 +187,114 @@ func TestSSHStatusPortsFromDetection(t *testing.T) {
 		t.Fatalf("status with the configuration unreadable: %+v", st)
 	}
 }
+
+// portChangeWithFirewall is newPortChange behind a firewall (ufw, on): its
+// rules let 22 and 2222 through.
+func portChangeWithFirewall(t *testing.T) (*SSH, *fakeBackend) {
+	t.Helper()
+	s, _ := newTestSSH(t)
+	ufw := &fakeBackend{on: true}
+	s.Firewall = &Firewall{StateDir: t.TempDir(), PanelPort: 28443, Default: helperapi.FirewallUFW,
+		backends: map[string]fwBackend{helperapi.FirewallUFW: ufw, helperapi.FirewallFirewalld: &fakeBackend{}, helperapi.FirewallNftables: &fakeBackend{}}}
+	if err := s.Firewall.save(fwConfig{Enabled: true, Backend: helperapi.FirewallUFW}); err != nil {
+		t.Fatal(err)
+	}
+	oldPause := sshProbePause
+	t.Cleanup(func() { sshProbePause = oldPause })
+	sshProbePause = time.Millisecond
+	if _, err := s.addPort(context.Background(), helperapi.Caller{}, helperapi.SSHPortRequest{Port: 2222, CloseAfterMinutes: 30}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if r := ufw.last(); strings.Join(r.Rules[0].Ports, ",") != "22,2222" {
+		t.Fatalf("firewall during the change: %+v", r.Rules)
+	}
+	return s, ufw
+}
+
+// removePortLine takes a Port line out of the drop-in, as someone editing
+// it by hand would.
+func removePortLine(t *testing.T, s *SSH, port string) {
+	t.Helper()
+	p := filepath.Join(s.Root, sshDropIn)
+	d := dropIn(t, s)
+	if !strings.Contains(d, "Port "+port+"\n") {
+		t.Fatalf("no Port %s in:\n%s", port, d)
+	}
+	if err := os.WriteFile(p, []byte(strings.Replace(d, "Port "+port+"\n", "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A port change cancelled after the new port's Port line was taken out of
+// the drop-in by hand: sshd's configuration no longer tells that anything
+// closes, the change does. The firewall stops letting the new port through
+// with the cancel, not at its next change.
+func TestSSHCancelClosesTheNewPortEditedOutByHand(t *testing.T) {
+	ctx := context.Background()
+	s, ufw := portChangeWithFirewall(t)
+	removePortLine(t, s, "2222")
+	applied := len(ufw.applied)
+	if _, err := s.cancelPort(ctx, helperapi.Caller{}, helperapi.Empty{}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(ufw.applied) == applied {
+		t.Fatal("the firewall was not made again with the cancel")
+	}
+	if r := ufw.last(); strings.Join(r.Rules[0].Ports, ",") != "22" {
+		t.Fatalf("firewall after the cancel: %+v", r.Rules)
+	}
+	if st := s.Status(ctx); st.Pending != nil || !slices.Equal(st.Ports, []int{22}) {
+		t.Fatalf("status: %+v", st)
+	}
+}
+
+// The port the cancel closes stays open when it still is an SSH port: here
+// ssh.socket still listens on it.
+func TestSSHCancelKeepsANewPortThatStillListens(t *testing.T) {
+	ctx := context.Background()
+	s, ufw := portChangeWithFirewall(t)
+	removePortLine(t, s, "2222")
+	detect := sshDetect
+	sshDetect = func(ctx context.Context, root string) sshEndpoints {
+		e := detect(ctx, root)
+		e.Ports = addPorts(e.Ports, 2222)
+		return e
+	}
+	if _, err := s.cancelPort(ctx, helperapi.Caller{}, helperapi.Empty{}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if r := ufw.last(); strings.Join(r.Rules[0].Ports, ",") != "22,2222" {
+		t.Fatalf("firewall after the cancel: %+v", r.Rules)
+	}
+}
+
+// Closing the old port by hand after its Port line was taken out of the
+// drop-in: the firewall stops letting the old port through as well.
+func TestSSHFinishClosesTheOldPortEditedOutByHand(t *testing.T) {
+	ctx := context.Background()
+	s, ufw := portChangeWithFirewall(t)
+	removePortLine(t, s, "22")
+	if err := s.FinishPort(ctx, io.Discard, false); err != nil {
+		t.Fatal(err)
+	}
+	if r := ufw.last(); strings.Join(r.Rules[0].Ports, ",") != "2222" {
+		t.Fatalf("firewall after closing the old port: %+v", r.Rules)
+	}
+	if st := s.Status(ctx); st.Pending != nil || !slices.Equal(st.Ports, []int{2222}) {
+		t.Fatalf("status: %+v", st)
+	}
+}
+
+// Changes that close no port do not make the firewall again: the login
+// settings while a port change waits, for one.
+func TestSSHSettingsLeaveTheFirewallAlone(t *testing.T) {
+	ctx := context.Background()
+	s, ufw := portChangeWithFirewall(t)
+	applied := len(ufw.applied)
+	if _, err := s.settings(ctx, helperapi.Caller{}, helperapi.SSHSettingsRequest{PasswordAuthentication: true, PermitRootLogin: helperapi.RootLoginKeysOnly}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(ufw.applied) != applied {
+		t.Fatalf("the firewall was made again for a change of the login settings (%d applies)", len(ufw.applied)-applied)
+	}
+}

@@ -11,12 +11,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
+	"github.com/Kobayashi-classmate/Cairn/internal/audit"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/events"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
@@ -33,6 +37,13 @@ const (
 
 const checkEvery = time.Minute
 
+// sshRetry is how long SSH ports that could not be let through wait before
+// they are tried again.
+const sshRetry = 15 * time.Minute
+
+// systemCaller is the panel itself towards the helper.
+var systemCaller = helperapi.Caller{Source: "system", Username: "cairn"}
+
 // Module implements module.Module.
 type Module struct {
 	Jobs   *jobs.Manager
@@ -44,6 +55,11 @@ type Module struct {
 	lastRollback int64
 	// failedRollback is the change whose failed rollback was reported.
 	failedRollback string
+	// sshMu keeps one attempt at a time to let SSH ports through; sshFailed
+	// names the ports of the last one, when it failed, and sshFailedAt when.
+	sshMu       sync.Mutex
+	sshFailed   string
+	sshFailedAt time.Time
 }
 
 // ID implements module.Module.
@@ -414,7 +430,8 @@ func (m *Module) disable(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// Run reports rolled back changes, and rollbacks that failed, until ctx ends.
+// Run reports rolled back changes, and rollbacks that failed, and lets SSH
+// ports moved outside the panel through the firewall, until ctx ends.
 func (m *Module) Run(ctx context.Context) {
 	t := time.NewTicker(checkEvery)
 	defer t.Stop()
@@ -432,10 +449,14 @@ func (m *Module) Run(ctx context.Context) {
 // back since the last check, and firewall.rollback_failed once for a
 // change that could not be undone: its rules are still in force, which
 // whoever is locked out by them must learn some other way than the panel.
+// SSH ports that the rules miss are let through (syncSSH).
 func (m *Module) Check(ctx context.Context) {
-	st, err := m.helperStatus(ctx, helperapi.Caller{Source: "system", Username: "cairn"})
+	st, err := m.helperStatus(ctx, systemCaller)
 	if err != nil {
 		return
+	}
+	if len(st.SSHMissing) > 0 {
+		m.syncSSH(ctx, st.SSHMissing)
 	}
 	if p := st.Pending; p != nil && p.RollbackFailed != nil && p.ID != m.failedRollback {
 		m.failedRollback = p.ID
@@ -460,6 +481,48 @@ func (m *Module) Check(ctx context.Context) {
 	}
 	m.Events.Publish(events.Event{Type: events.FirewallRolledBack, Level: events.Warning,
 		Params: map[string]any{"kind": st.LastRollback.Kind}, DedupeKey: "firewall.rollback:" + st.LastRollback.ID})
+}
+
+// syncSSH has the helper let through the SSH ports that the firewall's
+// rules miss (SSH was moved outside the panel: without this they would
+// stay closed until the next change of the firewall), and records it in
+// the audit log. A failure is recorded once and tried again after
+// sshRetry, not at every check.
+func (m *Module) syncSSH(ctx context.Context, missing []int) {
+	m.sshMu.Lock()
+	defer m.sshMu.Unlock()
+	key := fmt.Sprint(missing)
+	if key == m.sshFailed && time.Since(m.sshFailedAt) < sshRetry {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	var res helperapi.FirewallSSHSync
+	err := m.Helper.Call(ctx, helperapi.ActionFirewallSSHSync, systemCaller, nil, &res)
+	ports, result := res.Opened, "ok"
+	if err != nil {
+		m.Log.Error("letting the SSH ports through the firewall failed", "ports", missing, "err", err)
+		again := key == m.sshFailed
+		m.sshFailed, m.sshFailedAt = key, time.Now()
+		if again {
+			return // recorded the first time
+		}
+		ports, result = missing, modutil.ErrorCode(helperError(err))
+	} else {
+		m.sshFailed = ""
+		if len(ports) == 0 {
+			return
+		}
+		m.Log.Warn("SSH ports changed outside the panel were let through the firewall", "ports", ports)
+	}
+	list := make([]string, len(ports))
+	for i, p := range ports {
+		list[i] = strconv.Itoa(p)
+	}
+	if err := audit.Record(context.WithoutCancel(ctx), m.DB, audit.Entry{Action: "firewall.ssh_ports", Result: result,
+		Params: map[string]any{"ports": strings.Join(list, ", ")}, Source: "system"}); err != nil {
+		m.Log.Error("audit write failed", "action", "firewall.ssh_ports", "err", err)
+	}
 }
 
 // Summarize implements module.Summarizer: whether the firewall is on.

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/store"
 )
 
@@ -108,5 +109,86 @@ func TestReadLogKeepsCharactersWhole(t *testing.T) {
 	}
 	if got.String() != text {
 		t.Fatalf("read %d bytes back, want %d", got.Len(), len(text))
+	}
+}
+
+// stepHelper starts an operation for any action and answers each op.get
+// with the next answer the test sends.
+type stepHelper struct{ answers chan helperapi.OpGetResponse }
+
+func (h stepHelper) Call(_ context.Context, action string, _ helperapi.Caller, _, resp any) error {
+	if action == helperapi.ActionOpGet {
+		*resp.(*helperapi.OpGetResponse) = <-h.answers
+		return nil
+	}
+	*resp.(*helperapi.OpRef) = helperapi.OpRef{ID: "0123456789abcdef01234567"}
+	return nil
+}
+
+// A job whose helper operation waits for a lock (another package manager
+// transaction) shows as queued, with what the operation waits for in its
+// log, and as running again once the operation runs. An operation that is
+// only about to run does not make it queued.
+func TestJobFollowingAQueuedOperationIsQueued(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "cairn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	h := stepHelper{answers: make(chan helperapi.OpGetResponse)}
+	m := &Manager{DB: db, Dir: filepath.Join(dir, "jobs"), Helper: h, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := m.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := m.Start(ctx, Spec{Kind: "test", Permission: "x.read", ManagePermission: "x.manage"}, func(_ context.Context, j *Job) error {
+		return j.RunOp("test.op", nil, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		r, err := m.Get(ctx, rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.State
+	}
+	waitState := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for state() != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("state %s, want %s", state(), want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	const wait = "Waiting for another package manager transaction to finish (the transaction running in cairn-pkg.service).\n"
+	const work = "$ apt-get update\n"
+	answer := func(st string, waitingFor []string, log string, offset int) helperapi.OpGetResponse {
+		return helperapi.OpGetResponse{Op: helperapi.Op{State: st, WaitingFor: waitingFor, Cancelable: true},
+			Log: log, Offset: int64(offset + len(log)), LogSize: int64(offset + len(log))}
+	}
+	// Just started, about to take its locks: the second answer is taken
+	// once the first was dealt with.
+	h.answers <- answer(helperapi.OpQueued, nil, "", 0)
+	h.answers <- answer(helperapi.OpQueued, nil, "", 0)
+	if s := state(); s != Running {
+		t.Fatalf("an operation about to run made the job %s", s)
+	}
+	h.answers <- answer(helperapi.OpQueued, []string{"pkg"}, wait, 0)
+	waitState(Queued)
+	h.answers <- answer(helperapi.OpRunning, nil, work, len(wait))
+	waitState(Running)
+	h.answers <- answer(helperapi.OpSucceeded, nil, "", len(wait)+len(work))
+	waitState(Succeeded)
+	chunk, err := m.ReadLog(rec.ID, 0)
+	if err != nil || chunk.Log != wait+work {
+		t.Fatalf("log %q %v", chunk.Log, err)
 	}
 }

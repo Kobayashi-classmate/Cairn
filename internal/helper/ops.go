@@ -39,16 +39,20 @@ const (
 type Ops struct {
 	Dir string
 	Log *slog.Logger
-	// Busy reports lock holders outside this process; a queued operation
-	// waits while Busy[name]() is true (the online update holds "pkg" while
-	// its detached unit runs, and so does a package manager transaction
-	// that an earlier helper process started).
-	Busy map[string]func() bool
+	// Busy reports lock holders outside this process: Busy[name]() names
+	// what holds the lock, "" while nothing does. A queued operation waits
+	// while one of its locks is held there (the online update holds "pkg"
+	// while its detached unit runs, and so does a package manager
+	// transaction that an earlier helper process started).
+	Busy map[string]func() string
 
 	locks locks.Set
 	mu    sync.Mutex
 	live  map[string]*liveOp
-	now   func() time.Time
+	// holders names what holds each lock taken in this process, for the
+	// log of an operation that has to wait for it.
+	holders map[string]string
+	now     func() time.Time
 }
 
 type liveOp struct {
@@ -124,9 +128,11 @@ func (o *Ops) start(kind string, c helperapi.Caller, locks []string, cancelWhile
 	fn func(context.Context, io.Writer) (any, error)) (helperapi.OpRef, error) {
 	o.prune()
 	id := newOpID()
+	// WaitingFor is set once the operation finds a lock taken (acquire):
+	// until then it is about to run, not waiting.
 	op := helperapi.Op{
 		ID: id, Kind: kind, State: helperapi.OpQueued, CreatedAt: o.now().Unix(),
-		WaitingFor: locks, Cancelable: true, User: c.Username,
+		Cancelable: true, User: c.Username,
 	}
 	if err := os.WriteFile(o.logPath(id), nil, 0o600); err != nil {
 		return helperapi.OpRef{}, err
@@ -159,7 +165,7 @@ func (o *Ops) run(ctx context.Context, cancel context.CancelFunc, op helperapi.O
 	defer logFile.Close()
 	logw := &cappedLog{w: logFile, limit: maxOpLog}
 
-	release, err := o.locks.Acquire(ctx, lockNames, o.Busy)
+	release, err := o.acquire(ctx, &op, lockNames, logw)
 	if err != nil {
 		o.finish(op, nil, err)
 		return
@@ -179,6 +185,97 @@ func (o *Ops) run(ctx context.Context, cancel context.CancelFunc, op helperapi.O
 
 	result, err := safeRun(ctx, logw, fn)
 	o.finish(op, result, err)
+}
+
+// acquire takes the operation's locks. One that has to wait says so
+// first: its record names the locks taken and its log what holds them, so
+// that whoever follows it sees what it waits for rather than an empty log.
+func (o *Ops) acquire(ctx context.Context, op *helperapi.Op, names []string, log io.Writer) (func(), error) {
+	holder := "operation " + op.Kind
+	if op.User != "" {
+		holder += " started by " + op.User
+	}
+	taken := o.holdersOf(names)
+	if len(taken) == 0 {
+		if release, ok := o.locks.TryAcquire(names); ok {
+			return o.hold(names, holder, release), nil
+		}
+		// Taken in between.
+		taken = o.holdersOf(names)
+	}
+	if len(taken) > 0 {
+		op.WaitingFor = nil
+		for _, h := range taken {
+			op.WaitingFor = append(op.WaitingFor, h.lock)
+			_, _ = fmt.Fprintln(log, waitLine(h))
+		}
+		if err := o.save(*op); err != nil {
+			o.Log.Error("saving operation state failed", "id", op.ID, "err", err)
+		}
+		o.Log.Info("operation waiting", "id", op.ID, "kind", op.Kind, "locks", strings.Join(op.WaitingFor, ","))
+	}
+	busy := make(map[string]func() bool, len(o.Busy))
+	for name, f := range o.Busy {
+		busy[name] = func() bool { return f() != "" }
+	}
+	release, err := o.locks.Acquire(ctx, names, busy)
+	if err != nil {
+		return nil, err
+	}
+	return o.hold(names, holder, release), nil
+}
+
+// lockHolder is a lock that is taken and what holds it.
+type lockHolder struct{ lock, holder string }
+
+// holdersOf lists the locks of names that are taken, in this process or
+// outside it (Busy).
+func (o *Ops) holdersOf(names []string) []lockHolder {
+	var out []lockHolder
+	for _, n := range names {
+		o.mu.Lock()
+		h := o.holders[n]
+		o.mu.Unlock()
+		if h == "" && o.locks.Held(n) {
+			h = "another task of the helper" // between taking the lock and saying who has it
+		}
+		if f := o.Busy[n]; h == "" && f != nil {
+			h = f()
+		}
+		if h != "" {
+			out = append(out, lockHolder{n, h})
+		}
+	}
+	return out
+}
+
+// hold records holder as what holds names until the returned function
+// releases them.
+func (o *Ops) hold(names []string, holder string, release func()) func() {
+	o.mu.Lock()
+	if o.holders == nil {
+		o.holders = map[string]string{}
+	}
+	for _, n := range names {
+		o.holders[n] = holder
+	}
+	o.mu.Unlock()
+	return func() {
+		o.mu.Lock()
+		for _, n := range names {
+			delete(o.holders, n)
+		}
+		o.mu.Unlock()
+		release()
+	}
+}
+
+// waitLine is the line an operation's log gets when it waits for h.
+func waitLine(h lockHolder) string {
+	if h.lock == LockPkg {
+		return fmt.Sprintf("Waiting for another package manager transaction to finish (%s).", h.holder)
+	}
+	return fmt.Sprintf("Waiting for %s to finish (it holds the lock %q).", h.holder, h.lock)
 }
 
 // safeRun turns a panic in an operation into a failure instead of taking
@@ -319,12 +416,17 @@ func (o *Ops) Held(name string) bool { return o.locks.Held(name) }
 
 // TryLock takes name if it is free, in this process and outside it (used by
 // work that is not an operation, such as the online update while it
-// prepares). The returned function releases it.
-func (o *Ops) TryLock(name string) (func(), bool) {
-	if busy := o.Busy[name]; busy != nil && busy() {
+// prepares); holder says what holds it to operations that wait for it.
+// The returned function releases it.
+func (o *Ops) TryLock(name, holder string) (func(), bool) {
+	if busy := o.Busy[name]; busy != nil && busy() != "" {
 		return nil, false
 	}
-	return o.locks.TryAcquire([]string{name})
+	release, ok := o.locks.TryAcquire([]string{name})
+	if !ok {
+		return nil, false
+	}
+	return o.hold([]string{name}, holder, release), true
 }
 
 func (o *Ops) records() []helperapi.Op {

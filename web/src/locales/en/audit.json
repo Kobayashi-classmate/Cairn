@@ -239,7 +239,8 @@
       "forward_add": "Added port forward: {protocol} {port} to port {toPort} of this server",
       "forward_update": "Changed port forward: {protocol} {port} to port {toPort} of this server",
       "forward_delete": "Deleted a port forward",
-      "rollback": "Rolled back a firewall change"
+      "rollback": "Rolled back a firewall change",
+      "ssh_ports": "Let SSH through the firewall on {ports} (moved outside the panel)"
     },
     "ssh": {
       "key_add": "Authorized an SSH key for {user}",

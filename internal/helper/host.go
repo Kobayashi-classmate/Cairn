@@ -63,7 +63,7 @@ func RegisterHost(r *Registry, o *Ops, h *Host) {
 	Register(r, helperapi.ActionHostSwappiness, h.setSwappiness)
 	h.pkgBusy = func() bool {
 		busy := o.Busy[LockPkg] // set once the helper has its updater
-		return o.Held(LockPkg) || busy != nil && busy()
+		return o.Held(LockPkg) || busy != nil && busy() != ""
 	}
 	Register(r, helperapi.ActionHostReboot, h.reboot)
 	RegisterOp(r, o, helperapi.ActionHostSwap, OpSpec[helperapi.SwapRequest]{

@@ -239,7 +239,8 @@
       "forward_add": "添加了端口转发：{protocol} {port} → 本机端口 {toPort}",
       "forward_update": "修改了端口转发：{protocol} {port} → 本机端口 {toPort}",
       "forward_delete": "删除了端口转发",
-      "rollback": "回滚了防火墙修改"
+      "rollback": "回滚了防火墙修改",
+      "ssh_ports": "防火墙放行了在面板外改动的 SSH 端口 {ports}"
     },
     "ssh": {
       "key_add": "为 {user} 授权了 SSH 密钥",

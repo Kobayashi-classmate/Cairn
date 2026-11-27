@@ -27,6 +27,7 @@ const (
 	ActionFirewallForwardDelete = "firewall.forward.delete" // synchronous
 	ActionFirewallConfirm       = "firewall.confirm"        // synchronous: keep a pending change
 	ActionFirewallRollback      = "firewall.rollback"       // synchronous: undo a pending change now
+	ActionFirewallSSHSync       = "firewall.ssh.sync"       // synchronous: let through SSH ports the rules miss
 	ActionFirewallEnable        = "firewall.enable"         // operation: may install the backend
 	ActionFirewallDisable       = "firewall.disable"        // operation
 )
@@ -195,6 +196,16 @@ type FirewallStatus struct {
 	// (an empty state file): the firewall counts as off and the panel does
 	// not change it until an administrator switches it on again.
 	StateLost bool `json:"stateLost,omitempty"`
+	// SSHMissing are SSH ports (among SSHPorts) that the rules in force do
+	// not let through yet: SSH was moved outside the panel since they were
+	// made. ActionFirewallSSHSync lets them through.
+	SSHMissing []int `json:"sshMissing,omitempty"`
+}
+
+// FirewallSSHSync is the answer to ActionFirewallSSHSync: the SSH ports it
+// let through (none when nothing was missing).
+type FirewallSSHSync struct {
+	Opened []int `json:"opened,omitempty"`
 }
 
 // FirewallChange is the answer to a change: the pending confirmation (nil

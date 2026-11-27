@@ -208,7 +208,13 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   outside the panel, and the panel never switches its own nftables rules
   back on without the rollback window. When the panel's record of the
   firewall is lost, it leaves the running firewall as it is and says so
-  until an administrator switches it on again.
+  until an administrator switches it on again. SSH moved to another port
+  outside the panel (a port set on ssh.socket, a Port line edited by
+  hand) is let through the firewall within a minute, without closing the
+  ports open before, and recorded in the audit log; the firewall page
+  says so until then. Only SSH servers running as root count. Cancelling
+  or finishing a change of the SSH port closes the port it gives up also
+  when its Port line was taken out by hand.
 - SSH changes and key removals are refused when nobody could log in
   afterwards, judged by the SSH server's actual configuration and by
   which passwords are usable. The SSH sign-in history and its
@@ -227,8 +233,10 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   are not installed on a data directory that a newer version or the other
   product left. Package transactions are no longer cut off after 30
   minutes, one left unfinished is completed first, and the server is not
-  restarted while the package manager is busy. Source addresses are shown
-  without the user name and password in them.
+  restarted while the package manager is busy. A task that waits for
+  another package manager transaction shows as queued and says in its
+  log which one it waits for. Source addresses are shown without the
+  user name and password in them.
 - Database users the panel did not create are changed and removed by
   administrators only, and the panel never acts on an account with more
   than single-database rights. A restore first keeps a copy of the

@@ -43,11 +43,13 @@ func (s fakeSocket) line() string {
 		procHex(l.Addr().String()), l.Port(), procHex(r.Addr().String()), r.Port(), s.state, s.inode)
 }
 
-// fakeProcess is a process of the fake /proc with the sockets it holds.
+// fakeProcess is a process of the fake /proc with the sockets it holds; it
+// runs as root unless uid says otherwise.
 type fakeProcess struct {
 	pid, parent int
 	name        string
 	sockets     []uint64
+	uid         int
 }
 
 func writeProcNet(t *testing.T, root, name string, sockets ...fakeSocket) {
@@ -81,6 +83,10 @@ func writeProcesses(t *testing.T, root string, procs ...fakeProcess) {
 		}
 		stat := fmt.Sprintf("%d (%s) S %d %d %d 0 -1 4194560 100 0 0 0 0 0 0 0 20 0 1 0 100 1000 100\n", p.pid, p.name, p.parent, p.pid, p.pid)
 		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		status := fmt.Sprintf("Name:\t%s\nUid:\t%d\t%d\t%d\t%d\n", p.name, p.uid, p.uid, p.uid, p.uid)
+		if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		_ = os.Symlink("/dev/null", filepath.Join(dir, "fd", "0"))
@@ -231,6 +237,21 @@ func TestDetectSSH(t *testing.T) {
 		}
 		if !slices.Contains(stub.ran, "systemctl show --property=ActiveState --property=Listen ssh.socket sshd.socket") {
 			t.Fatalf("ran: %q", stub.ran)
+		}
+	})
+	t.Run("a process of another user named like an SSH server", func(t *testing.T) {
+		// Anyone can start a program called sshd: its port is no SSH port.
+		root := t.TempDir()
+		(&sshdStub{out: "port 22\n"}).use(t, root, false)
+		writeProcNet(t, root, "tcp",
+			fakeSocket{local: "0.0.0.0:22", remote: "0.0.0.0:0", state: tcpListen, inode: 5},
+			fakeSocket{local: "0.0.0.0:4444", remote: "0.0.0.0:0", state: tcpListen, inode: 6},
+			fakeSocket{local: "0.0.0.0:4445", remote: "0.0.0.0:0", state: tcpListen, inode: 7})
+		writeProcesses(t, root, fakeProcess{pid: 700, parent: 1, name: "sshd", sockets: []uint64{5}},
+			fakeProcess{pid: 900, parent: 1, name: "sshd", sockets: []uint64{6}, uid: 1001},
+			fakeProcess{pid: 901, parent: 1, name: "dropbear", sockets: []uint64{7}, uid: 33})
+		if d := detectSSH(ctx, root); !slices.Equal(d.Ports, []int{22}) {
+			t.Fatalf("%+v", d)
 		}
 	})
 	t.Run("another SSH server", func(t *testing.T) {

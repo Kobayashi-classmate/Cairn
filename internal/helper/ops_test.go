@@ -202,18 +202,91 @@ func TestOperationWaitsForExternalHolder(t *testing.T) {
 	o, r := newTestOps(t)
 	var updating atomic.Bool
 	updating.Store(true)
-	o.Busy = map[string]func() bool{LockPkg: updating.Load}
+	o.Busy = map[string]func() string{LockPkg: func() string {
+		if updating.Load() {
+			return "the transaction running in " + pkgUnit
+		}
+		return ""
+	}}
 	RegisterOp(r, o, "test.install", OpSpec[testReq]{
 		Locks: func(testReq) []string { return []string{LockPkg} },
-		Run:   func(context.Context, helperapi.Caller, testReq, io.Writer) (any, error) { return nil, nil },
+		Run: func(_ context.Context, _ helperapi.Caller, _ testReq, log io.Writer) (any, error) {
+			_, _ = io.WriteString(log, "$ apt-get install -y nginx\n")
+			return nil, nil
+		},
 	})
 	ref, _ := call[helperapi.OpRef](t, r, "test.install", testReq{})
 	time.Sleep(100 * time.Millisecond)
-	if op, _ := o.Get(ref.ID, 0); op.Op.State != helperapi.OpQueued {
-		t.Fatalf("ran while the update held the package manager: %s", op.Op.State)
+	op, _ := o.Get(ref.ID, 0)
+	if op.Op.State != helperapi.OpQueued || len(op.Op.WaitingFor) != 1 || op.Op.WaitingFor[0] != LockPkg {
+		t.Fatalf("ran while the update held the package manager: %+v", op.Op)
+	}
+	// Whoever follows it learns what it waits for.
+	want := "Waiting for another package manager transaction to finish (the transaction running in cairn-pkg.service).\n"
+	if op.Log != want {
+		t.Fatalf("log while waiting: %q", op.Log)
 	}
 	updating.Store(false)
 	waitOp(t, o, ref.ID, helperapi.OpSucceeded)
+	if op, _ := o.Get(ref.ID, 0); op.Log != want+"$ apt-get install -y nginx\n" || op.Op.WaitingFor != nil {
+		t.Fatalf("after waiting: %+v %q", op.Op, op.Log)
+	}
+}
+
+// An operation that waits for another one of this process names it in its
+// log; one that finds its locks free goes ahead without a word.
+func TestOperationLogNamesTheOperationItWaitsFor(t *testing.T) {
+	o, r := newTestOps(t)
+	gate := make(chan struct{})
+	RegisterOp(r, o, "test.refresh", OpSpec[testReq]{
+		Locks: func(testReq) []string { return []string{LockPkg, "firewall"} },
+		Run: func(_ context.Context, _ helperapi.Caller, req testReq, log io.Writer) (any, error) {
+			if req.Name == "block" {
+				<-gate
+			}
+			_, _ = io.WriteString(log, "$ apt-get update\n")
+			return nil, nil
+		},
+	})
+	first, _ := call[helperapi.OpRef](t, r, "test.refresh", testReq{Name: "block"})
+	waitOp(t, o, first.ID, helperapi.OpRunning)
+	if op, _ := o.Get(first.ID, 0); op.Log != "" || op.Op.WaitingFor != nil {
+		t.Fatalf("the first did not wait: %+v %q", op.Op, op.Log)
+	}
+	second, _ := call[helperapi.OpRef](t, r, "test.refresh", testReq{})
+	deadline := time.Now().Add(5 * time.Second)
+	var op helperapi.OpGetResponse
+	for op, _ = o.Get(second.ID, 0); op.Log == "" && time.Now().Before(deadline); op, _ = o.Get(second.ID, 0) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	want := "Waiting for another package manager transaction to finish (operation test.refresh started by admin).\n" +
+		"Waiting for operation test.refresh started by admin to finish (it holds the lock \"firewall\").\n"
+	if op.Op.State != helperapi.OpQueued || op.Log != want || strings.Join(op.Op.WaitingFor, ",") != "pkg,firewall" {
+		t.Fatalf("second while waiting: %+v %q", op.Op, op.Log)
+	}
+	close(gate)
+	waitOp(t, o, second.ID, helperapi.OpSucceeded)
+	if op, _ := o.Get(second.ID, 0); op.Log != want+"$ apt-get update\n" {
+		t.Fatalf("second's log: %q", op.Log)
+	}
+	if op, _ := o.Get(first.ID, 0); op.Log != "$ apt-get update\n" {
+		t.Fatalf("first's log: %q", op.Log)
+	}
+	// Work that is not an operation names itself when it takes a lock.
+	release, ok := o.TryLock(LockPkg, "the panel's update")
+	if !ok {
+		t.Fatal("lock")
+	}
+	third, _ := call[helperapi.OpRef](t, r, "test.refresh", testReq{})
+	deadline = time.Now().Add(5 * time.Second)
+	for op, _ = o.Get(third.ID, 0); op.Log == "" && time.Now().Before(deadline); op, _ = o.Get(third.ID, 0) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if op.Log != "Waiting for another package manager transaction to finish (the panel's update).\n" {
+		t.Fatalf("third: %q", op.Log)
+	}
+	release()
+	waitOp(t, o, third.ID, helperapi.OpSucceeded)
 }
 
 func TestUnfinishedOperationsAreInterruptedOnStart(t *testing.T) {
@@ -275,7 +348,7 @@ func TestPkgRefresh(t *testing.T) {
 
 func TestUpdateRefusedWhilePackageOperationRuns(t *testing.T) {
 	o, _ := newTestOps(t)
-	release, ok := o.TryLock(LockPkg)
+	release, ok := o.TryLock(LockPkg, "a test")
 	if !ok {
 		t.Fatal("lock")
 	}

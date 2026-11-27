@@ -336,8 +336,9 @@ func (s *SSH) commentPorts(f string, log io.Writer) error {
 }
 
 // apply writes the drop-in, checks it, keeps the firewall and SELinux in
-// step and reloads sshd. On failure the previous drop-in comes back.
-func (s *SSH) apply(ctx context.Context, log io.Writer, st sshState, opened []int) error {
+// step and reloads sshd. opened are the ports the change adds, closed the
+// ones it takes away. On failure the previous drop-in comes back.
+func (s *SSH) apply(ctx context.Context, log io.Writer, st sshState, opened, closed []int) error {
 	if !s.installed() {
 		return sshErr(helperapi.CodeSSHNotInstalled, nil)
 	}
@@ -404,7 +405,7 @@ func (s *SSH) apply(ctx context.Context, log io.Writer, st sshState, opened []in
 			return err
 		}
 	}
-	portsChanged := !slices.Equal(before.ports(), after.ports())
+	portsChanged := !slices.Equal(before.ports(), after.ports()) || s.stillOpen(ctx, closed, after)
 	if portsChanged && s.Firewall != nil {
 		// The SSH ports are protected rules: opening the new one before
 		// sshd listens on it, closing the old one after.
@@ -455,6 +456,25 @@ func (s *SSH) apply(ctx context.Context, log io.Writer, st sshState, opened []in
 		}
 	}
 	return nil
+}
+
+// stillOpen reports whether a port the change closes is kept open although
+// sshd's configuration no longer has it: taken out of the drop-in by hand
+// since the port change began, it may still be where sshd or its socket
+// unit listens, and the firewall's rules still let it through. The change
+// then goes through as a port change all the same: sshd reloads and the
+// rules are made again for the ports SSH uses afterwards, which keep the
+// port only if it still is one of them.
+func (s *SSH) stillOpen(ctx context.Context, closed []int, after sshdConfig) bool {
+	if len(closed) == 0 {
+		return false
+	}
+	kept := sshDetect(ctx, s.Root).Ports
+	if s.Firewall != nil {
+		kept = addPorts(slices.Clone(kept), s.Firewall.sshOnRecord()...)
+	}
+	configured := after.listenPorts()
+	return slices.ContainsFunc(closed, func(p int) bool { return slices.Contains(kept, p) && !slices.Contains(configured, p) })
 }
 
 // included reports whether sshd_config reads sshd_config.d (Debian 12+,
@@ -646,7 +666,7 @@ func (s *SSH) settings(ctx context.Context, _ helperapi.Caller, q helperapi.SSHS
 	}
 	st := s.load()
 	st.Password, st.RootLogin = &q.PasswordAuthentication, q.PermitRootLogin
-	if err := s.apply(ctx, log, st, nil); err != nil {
+	if err := s.apply(ctx, log, st, nil, nil); err != nil {
 		return nil, err
 	}
 	return nil, s.save(st)
@@ -1049,7 +1069,7 @@ func (s *SSH) addPort(ctx context.Context, _ helperapi.Caller, q helperapi.SSHPo
 	closeAt := s.clock().Add(time.Duration(q.CloseAfterMinutes) * time.Minute)
 	next.Pending = &helperapi.SSHPortPending{OldPorts: current, NewPort: q.Port, CloseAt: closeAt.Unix()}
 	_, _ = fmt.Fprintf(log, "Adding SSH port %d next to %v; the old ports close at %s.\n", q.Port, current, closeAt.UTC().Format(time.RFC3339))
-	if err := s.apply(ctx, log, next, []int{q.Port}); err != nil {
+	if err := s.apply(ctx, log, next, []int{q.Port}, nil); err != nil {
 		return nil, err
 	}
 	if err := s.save(next); err != nil {
@@ -1105,7 +1125,7 @@ func (s *SSH) FinishPort(ctx context.Context, log io.Writer, unattended bool) er
 	next.Ports = []int{st.Pending.NewPort}
 	next.Pending = nil
 	_, _ = fmt.Fprintf(log, "Closing the old SSH ports %v; SSH stays on %d.\n", st.Pending.OldPorts, st.Pending.NewPort)
-	if err := s.apply(ctx, log, next, nil); err != nil {
+	if err := s.apply(ctx, log, next, nil, st.Pending.OldPorts); err != nil {
 		return err
 	}
 	s.stopTimer(ctx)
@@ -1207,7 +1227,9 @@ func (s *SSH) cancelPort(ctx context.Context, _ helperapi.Caller, _ helperapi.Em
 	next.Ports = st.Pending.OldPorts
 	next.Pending = nil
 	_, _ = fmt.Fprintf(log, "Keeping SSH on %v; port %d closes.\n", st.Pending.OldPorts, st.Pending.NewPort)
-	if err := s.apply(ctx, log, next, nil); err != nil {
+	// The port to close is the one on record: sshd's configuration may
+	// have lost it already, while the firewall still lets it through.
+	if err := s.apply(ctx, log, next, nil, []int{st.Pending.NewPort}); err != nil {
 		return nil, err
 	}
 	s.stopTimer(ctx)
