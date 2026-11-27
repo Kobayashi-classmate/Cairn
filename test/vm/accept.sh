@@ -163,7 +163,11 @@ print((d.get("error") or {}).get("code", "") if isinstance(d, dict) else "")'
 }
 # fattr path: mode, owner and SELinux label ("?" without SELinux).
 # shellcheck disable=SC2012 # ls is what shows the label
-fattr() { printf '%s %s' "$(stat -c '%a %U:%G' "$1")" "$(ls -Zd "$1" | awk '{print $1}')"; }
+# fattr PATH: mode, owners and SELinux type ("?" without SELinux). The
+# SELinux user is left out: a file made from a root shell has
+# unconfined_u, one the helper writes system_u, and the policy goes by the
+# type alone.
+fattr() { printf '%s %s' "$(stat -c '%a %U:%G' "$1")" "$(ls -Zd "$1" | awk '{n = split($1, c, ":"); print (n >= 3 ? c[3] : $1)}')"; }
 # shellcheck disable=SC2012 # likewise
 setype() { ls -Zd "$1" | awk '{print $1}' | cut -d: -f3; }
 wait_web() {

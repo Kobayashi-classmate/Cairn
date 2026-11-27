@@ -233,8 +233,14 @@ part_first() {
 	sh /root/install.sh --mirror "$R" --lang en --yes >/root/install.log 2>&1 || { tail -30 /root/install.log >&2; fail "install.sh"; }
 	panel
 	token=$(grep -o 'token=[A-Za-z0-9_-]*' /root/install.log | head -1 | cut -d= -f2)
-	req -X POST "$base/api/v1/setup" -d "{\"token\":\"$token\",\"username\":\"admin\",\"password\":\"$pw\",\"locale\":\"en\"}" | keep_key |
-		grep_q '"username":"admin"' || fail "setup"
+	[ -n "$token" ] || { tail -30 /root/install.log >&2; fail "no setup link in the installer's output"; }
+	# The first answer may come while the panel still starts its parts.
+	for try in 1 2 3; do
+		r=$(req -X POST "$base/api/v1/setup" -d "{\"token\":\"$token\",\"username\":\"admin\",\"password\":\"$pw\",\"locale\":\"en\"}" | keep_key)
+		if printf '%s' "$r" | grep_q '"username":"admin"'; then break; fi
+		[ "$try" != 3 ] || fail "setup: $r"
+		sleep 5
+	done
 	sign_in
 	fw=$(api "$base/api/v1/firewall")
 	backend=$(printf '%s' "$fw" | json 'd["backend"] if d["enabled"] and d["loaded"] else ""')
