@@ -198,7 +198,10 @@ helper_pid=$(systemctl show -p MainPID --value cairn-helper.service)
 apply 0.2.0
 [ "$(wait_update)" = succeeded ] || fail "update to 0.2.0"
 is_version 0.2.0 || fail "0.2.0 not installed: $(pkg_state)"
-journal_has 'Started cairn-update-[0-9]*.service' || fail "no transient update unit"
+# EL's systemd names a unit by its description alone in "Started": the
+# unit's own journal lines are matched instead.
+journalctl --no-pager -o cat -u 'cairn-update-[0-9]*.service' >/root/journal-update.txt 2>/dev/null || true
+grep -q '^Started ' /root/journal-update.txt || fail "no transient update unit: $(tail -5 /root/journal-update.txt)"
 wait_web
 api "$base/api/v1/meta" | grep_q '"version":"0.2.0"' || fail "cairn-web was not restarted into 0.2.0"
 [ "$(systemctl show -p MainPID --value cairn-helper.service)" != "$helper_pid" ] || fail "helper was not restarted"
