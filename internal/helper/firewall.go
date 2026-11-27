@@ -78,6 +78,12 @@ type fwConfig struct {
 	// SSHKeep are ports an administrator was connected through (at install
 	// time) that the detection did not find; they stay open until it does.
 	SSHKeep []int `json:"sshKeep,omitempty"`
+	// Lost is set when the state file was found empty: the rules and
+	// addresses on record are gone, so the panel leaves a running ufw or
+	// firewalld alone (its rules Cairn wrote are not on record either, and
+	// rewriting it from the empty record would remove them) until an
+	// administrator switches the firewall on again.
+	Lost bool `json:"lost,omitempty"`
 }
 
 // fwPending is a change waiting for confirmation, with the configuration
@@ -246,9 +252,10 @@ func (f *Firewall) load() (fwConfig, error) {
 		// their writes left such files): no state, like a missing file,
 		// rather than every firewall action failing until root removes it.
 		if f.Log != nil && !f.emptyStateSeen.Swap(true) {
-			f.Log.Warn("the firewall's state file is empty: its rules and addresses are no longer on record, and the firewall counts as off until it is switched on again",
+			f.Log.Warn("the firewall's state file is empty: its rules and addresses are no longer on record, and the panel leaves the firewall as it is until it is switched on again",
 				"path", f.stateDir("state.json"))
 		}
+		cfg.Lost = true
 		return cfg, nil
 	}
 	return cfg, json.Unmarshal(data, &cfg)
@@ -528,6 +535,10 @@ func (f *Firewall) check(cfg fwConfig, remote string, ssh []int) error {
 // table would put its rules, which deny by default, in force without
 // anyone asking for it.
 func (f *Firewall) active(_ context.Context, cfg *fwConfig, sys fwSystem) bool {
+	if cfg.Lost {
+		cfg.Enabled = false
+		return false
+	}
 	cfg.Enabled = sys.active
 	if sys.active {
 		cfg.Backend = sys.backend
@@ -990,6 +1001,11 @@ func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, l
 	}
 	f.active(ctx, &cfg, sys)
 	prev := cfg.clone()
+	// Switching on is the administrator's word that the record, empty as
+	// it may be, is what the firewall is to hold: it applies with the
+	// rollback window like any other start, and a rollback goes back to
+	// the lost record.
+	cfg.Lost = false
 	b := f.backend(sys.backend)
 	if !b.installed() {
 		if f.Software == nil || f.Software.Manager == "" {
@@ -1247,7 +1263,7 @@ func (f *Firewall) Status(ctx context.Context) helperapi.FirewallStatus {
 		f.Log.Warn("reading the firewall state failed", "err", err)
 	}
 	ssh := f.sshKept(ctx, cfg)
-	st := helperapi.FirewallStatus{Systemd: systemdRunning(), BlockPing: cfg.BlockPing, PanelPort: f.PanelPort,
+	st := helperapi.FirewallStatus{Systemd: systemdRunning(), BlockPing: cfg.BlockPing, PanelPort: f.PanelPort, StateLost: cfg.Lost,
 		SSHPorts: ssh.ports, SSHUnread: ssh.unread != "", Rules: []helperapi.FirewallRule{}, Addresses: []helperapi.FirewallAddress{},
 		External: []string{}, LastRollback: cfg.LastRollback}
 	if st.SSHPorts == nil {

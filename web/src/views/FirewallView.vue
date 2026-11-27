@@ -336,6 +336,7 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
         <template v-if="view">
           <Notice v-if="!view.systemd" tone="warning">{{ t('firewall.noSystemd') }}</Notice>
           <Notice v-if="view.conflict" tone="destructive">{{ t('firewall.conflict', { conflict: view.conflict }) }}</Notice>
+          <Notice v-if="view.stateLost" tone="warning">{{ t('firewall.stateLost') }}</Notice>
           <Notice v-if="!view.backend" tone="warning">{{ t('firewall.noBackend') }}</Notice>
           <Notice v-if="view.enabled && !view.loaded" tone="warning">
             {{ t('firewall.notLoaded') }}

@@ -91,6 +91,12 @@ export interface FirewallView {
   loaded: boolean
   /** Two firewalls are active at once ("ufw_and_firewalld", …); changes are refused. */
   conflict: string
+  /**
+   * The panel's record of the firewall was lost (an empty state file): it
+   * counts as off and the panel does not change the running firewall
+   * until it is switched on again.
+   */
+  stateLost?: boolean
   /** Without systemd the firewall cannot be managed. */
   systemd: boolean
   blockPing: boolean

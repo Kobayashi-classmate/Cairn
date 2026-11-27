@@ -82,6 +82,10 @@ func writeError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err er
 
 const maxJSONBody = 1 << 20
 
+// bodyReadTimeout is how long a request with a JSON body may take to send
+// it (replaceable in tests).
+var bodyReadTimeout = 30 * time.Second
+
 // DecodeJSON strictly decodes the request body into v: at most 1 MiB, no
 // unknown fields, exactly one JSON value.
 func DecodeJSON(r *http.Request, v any) error {
@@ -389,6 +393,14 @@ func (rt *Router) Handle(pattern string, h HandlerFunc, opts ...RouteOption) {
 	gate := rt.gate
 	rt.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if isStateChanging(method) && cfg.rawBody == "" {
+			// A JSON body is small (DecodeJSON reads at most 1 MiB): a
+			// client that has not sent it in time loses the connection
+			// instead of holding it open, signed in or not. Uploads
+			// (RawBody) take as long as they need; GET requests, which
+			// carry no body, keep long polls and WebSockets.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadTimeout))
+		}
 		if isStateChanging(method) {
 			if err := checkCSRF(r); err != nil {
 				writeError(w, r, rt.log, err)

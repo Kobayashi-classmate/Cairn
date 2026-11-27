@@ -225,6 +225,7 @@
     "empty": "None"
   },
   "conflict": "Two firewalls are active at once ({conflict}). Turn one of them off on the server before managing the firewall here.",
+  "stateLost": "The panel's record of this firewall was lost: its rules and blocked addresses are no longer known here. The panel leaves the firewall that runs on the server as it is. Check its rules, then switch the firewall on here to apply the rules listed on this page; until you confirm, the change rolls back by itself.",
   "unsupportedReason": {
     "firewalld_old": "firewalld {version} is too old",
     "nft_missing": "with ufw, port forwards need the nft command (package nftables), which is not installed",

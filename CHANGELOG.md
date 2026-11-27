@@ -206,7 +206,9 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   self-signed one.
 - The firewall shows as off when ufw or firewalld was switched off
   outside the panel, and the panel never switches its own nftables rules
-  back on without the rollback window.
+  back on without the rollback window. When the panel's record of the
+  firewall is lost, it leaves the running firewall as it is and says so
+  until an administrator switches it on again.
 - SSH changes and key removals are refused when nobody could log in
   afterwards, judged by the SSH server's actual configuration and by
   which passwords are usable. The SSH sign-in history and its
@@ -214,10 +216,11 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 - Sign-in records stay clean: impossible user names fail like wrong
   passwords, tried names are recorded shortened, the first-run setup is
   rate-limited, lockout notices come once per address, and a failed
-  sign-in is recorded even when the client hangs up. Downloads from a URL
-  keep only scheme, host and path in the audit, jobs and logs, URL tasks
-  log only scheme and host, and the audit masks values named like
-  passwords, tokens or secrets.
+  sign-in is recorded even when the client hangs up. A request that does
+  not send its body within 30 seconds is dropped (uploads excepted).
+  Downloads from a URL keep only scheme, host and path in the audit, jobs
+  and logs, URL tasks log only scheme and host, and the audit masks
+  values named like passwords, tokens or secrets.
 - Removing software removes the whole server, not only a metapackage
   (MySQL from Ubuntu or Oracle, MariaDB 10.6 on Ubuntu 22.04, the
   system's nginx), and checks that its service is gone. MariaDB and MySQL

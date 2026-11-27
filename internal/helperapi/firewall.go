@@ -191,6 +191,10 @@ type FirewallStatus struct {
 	External     []string          `json:"external"`
 	Pending      *FirewallPending  `json:"pending"`
 	LastRollback *FirewallRollback `json:"lastRollback"`
+	// StateLost reports that the panel's record of the firewall was lost
+	// (an empty state file): the firewall counts as off and the panel does
+	// not change it until an administrator switches it on again.
+	StateLost bool `json:"stateLost,omitempty"`
 }
 
 // FirewallChange is the answer to a change: the pending confirmation (nil

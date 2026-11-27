@@ -159,3 +159,51 @@ func TestFirewallEmptyStateReadsAsNone(t *testing.T) {
 		t.Fatalf("broken state: %v", err)
 	}
 }
+
+// A lost record (an empty state file) while ufw runs: the rules Cairn put
+// into ufw are not on record any more, so nothing may rewrite ufw from the
+// empty record behind the administrator's back. The firewall shows as off,
+// with the loss, until an administrator switches it on, which applies with
+// the rollback window.
+func TestFirewallLostStateLeavesARunningBackendAlone(t *testing.T) {
+	f, ufw, nft := debianFirewall(t)
+	ctx := context.Background()
+	if err := os.WriteFile(f.stateDir("state.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.Status(ctx); st.Enabled || !st.StateLost || st.Backend != helperapi.FirewallUFW {
+		t.Fatalf("status: %+v", st)
+	}
+	ch, err := f.setRule(ctx, fwAdmin, helperapi.FirewallRule{Action: "allow", Protocol: "tcp", Ports: []string{"8080"}})
+	if err != nil || ch.Pending != nil {
+		t.Fatalf("change: %+v %v", ch, err)
+	}
+	if err := f.SetManaged(ctx, io.Discard, "site:shop", "tcp", []string{"80", "443"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Reapply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(ufw.applied) != 0 || !ufw.on || nft.on || len(nft.applied) != 0 {
+		t.Fatalf("a firewall was changed from the lost record: ufw %v (%d applies), nft %v (%d)", ufw.on, len(ufw.applied), nft.on, len(nft.applied))
+	}
+	if cfg := storedConfig(t, f); !cfg.Lost || cfg.Enabled || len(cfg.Rules) != 2 {
+		t.Fatalf("stored: %+v", cfg)
+	}
+	// Switched on by an administrator: applied, with the rollback window,
+	// and the loss is no longer reported.
+	p, err := f.Enable(ctx, fwAdmin, false, io.Discard)
+	if err != nil || p == nil || len(ufw.applied) != 1 {
+		t.Fatalf("enable: %+v %v (%d applies)", p, err, len(ufw.applied))
+	}
+	if st := f.Status(ctx); !st.Enabled || st.StateLost {
+		t.Fatalf("after switching on: %+v", st)
+	}
+	// Rolled back, the record is the lost one again.
+	if err := f.RollbackNow(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := storedConfig(t, f); !cfg.Lost {
+		t.Fatalf("after the rollback: %+v", cfg)
+	}
+}
