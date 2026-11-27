@@ -27,8 +27,11 @@
 # for a person to try, its ports published on this machine's 127.0.0.1
 # only (reach them through an SSH tunnel). KEEP=1 SCRIPT=accept.sh runs the
 # acceptance first and keeps its sites and data (signed in as admin with
-# the password in accept.sh), for screenshots and UI tests. HOLD_ON_FAIL=N
-# keeps a VM whose script failed up for N seconds, for a look inside.
+# the password in accept.sh), for screenshots and UI tests. KEEP_PORTS
+# publishes it on other ports than "28443 28080 28444" (panel, HTTP,
+# HTTPS), "none" on none: test/ui/run.sh reaches it from inside the QEMU
+# container. HOLD_ON_FAIL=N keeps a VM whose script failed up for N
+# seconds, for a look inside.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # shellcheck source=test/lib/images.sh
@@ -39,6 +42,12 @@ script=${SCRIPT:-inside.sh}
 # kept one (KEEP=1).
 vm=${VM_NAME:-cairn-vm}
 keep=${KEEP:-0}
+read -r -a keep_ports <<<"${KEEP_PORTS:-28443 28080 28444}"
+case "${keep_ports[*]}" in
+	none) ;;
+	*[!0-9\ ]* | "") echo "KEEP_PORTS: three port numbers, or none" >&2; exit 2 ;;
+	*) [ ${#keep_ports[@]} = 3 ] || { echo "KEEP_PORTS: three port numbers, or none" >&2; exit 2; } ;;
+esac
 [ "$keep" = 1 ] && [ "$script" != accept.sh ] && script=keep.sh
 case "$target" in
 	debian-13 | debian-12) ;;
@@ -86,7 +95,10 @@ echo "== $target VM"
 run=(--rm)
 if [ "$keep" = 1 ]; then
 	docker rm -f "$vm" >/dev/null 2>&1 || true
-	run=(-d -p 127.0.0.1:28443:28443 -p 127.0.0.1:28080:28080 -p 127.0.0.1:28444:28444)
+	run=(-d)
+	if [ "${keep_ports[*]}" != none ]; then
+		run+=(-p "127.0.0.1:${keep_ports[0]}:28443" -p "127.0.0.1:${keep_ports[1]}:28080" -p "127.0.0.1:${keep_ports[2]}:28444")
+	fi
 fi
 docker run "${run[@]}" --name "$vm" -e VM_NAME="$vm" \
 	-v "$PWD/test/vm:/t:ro" -v "$PWD/test/files:/f:ro" -v "$work:/work" -v cairn-vm-images:/images \
@@ -105,5 +117,10 @@ if [ "$keep" = 1 ]; then
 	done
 	docker logs "$vm" 2>&1 | sed -n '/^== READY/,$p'
 	echo
+	case "${keep_ports[*]}" in
+		"28443 28080 28444") ;;
+		none) echo "Published on no port of this machine: reach it with test/ui/run.sh (VM_NAME=$vm)." ;;
+		*) echo "Published on 127.0.0.1 instead: panel ${keep_ports[0]} (for 28443), HTTP ${keep_ports[1]} (28080), HTTPS ${keep_ports[2]} (28444)." ;;
+	esac
 	echo "Stop it with: docker rm -f $vm && rm -rf $work"
 fi

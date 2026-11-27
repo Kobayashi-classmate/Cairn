@@ -1,0 +1,9 @@
+{
+  "name": "cairn-ui-tests",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "devDependencies": {
+    "@playwright/test": "1.65.0"
+  }
+}
