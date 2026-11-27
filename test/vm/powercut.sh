@@ -181,7 +181,7 @@ lazy_fs() {
 # Power off in a second: sysrq b resets the machine at once, without
 # syncing or unmounting anything. It runs in a unit of its own, so that
 # this part ends first and its output reaches host.sh.
-cut() { # the part after the boot
+power_cut() { # the part after the boot
 	echo 1 >/proc/sys/kernel/sysrq
 	systemd-run --quiet --no-block --unit=cairn-vm-cut /bin/sh -c 'sleep 1; echo b >/proc/sysrq-trigger' || fail "setting the power cut off"
 	echo "== NEXT reboot $1 $(cat /proc/sys/kernel/random/boot_id)"
@@ -253,7 +253,7 @@ part_first() {
 	id=$(printf '%s' "$r" | json 'd["pending"]["id"]') || fail "rule 8095: $r"
 	confirm "$id" "rule 8095"
 	step "file systems made lazy:$lazy; a firewall rule for 8095 added and confirmed; the power goes a second later"
-	cut rule
+	power_cut rule
 }
 
 part_rule() {
@@ -278,7 +278,7 @@ part_rule() {
 	done
 	[ "$(ssh_ports)" = ":22 :2222 " ] || fail "sshd ports before the cut: $(ssh_ports)"
 	step "file systems made lazy again; the SSH port 2222 added next to 22 through the panel; the power goes a second later"
-	cut port
+	power_cut port
 }
 
 part_port() {
@@ -320,7 +320,7 @@ part_port() {
 	confirm "$id" "switching the firewall on"
 	[ -s /etc/cairn-firewall/cairn.nft ] || fail "no cairn.nft after switching on"
 	step "the firewall switched off, cairn.nft removed (on the disk), switched on again through the panel (a new cairn.nft) and confirmed; the power goes a second later"
-	cut enabled
+	power_cut enabled
 }
 
 part_enabled() {

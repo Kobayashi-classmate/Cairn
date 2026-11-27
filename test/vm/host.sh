@@ -135,7 +135,10 @@ qemu-system-x86_64 -machine q35 -accel tcg,thread=multi -cpu max -smp 4 -m 2048 
 	-drive file=disk.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw \
 	-nic "user,model=virtio-net-pci,$fwd" -monitor unix:/work/qemu.mon,server,nowait \
 	-display none -serial file:/work/serial.log -daemonize
-ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR)
+# Keepalives end a session whose guest went away (a reset) instead of
+# leaving it waiting.
+ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR
+	-o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 for _ in $(seq 120); do ssh "${ssh_opts[@]}" tester@127.0.0.1 true 2>/dev/null && break; sleep 5; done
 ssh "${ssh_opts[@]}" tester@127.0.0.1 true || { tail -30 /work/serial.log; echo "VM did not come up"; exit 1; }
 echo "   VM reachable after $(($(date +%s) - t0))s"
