@@ -13,12 +13,11 @@ lines = [
   { version = "3.13", eol = "2029-10-31" },
   { version = "3.12", eol = "2028-10-31" },
   { version = "3.11", eol = "2027-10-31" },
-  { version = "3.10", eol = "2026-10-31" },
 ]
 
 [[sources]]
 method = "standalone"
 provider = "python-build-standalone"
 releases = ["*"]
-lines = ["3.14", "3.13", "3.12", "3.11", "3.10"]
+lines = ["3.14", "3.13", "3.12", "3.11"]
 arch = ["amd64", "arm64"]
