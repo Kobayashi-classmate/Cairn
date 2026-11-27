@@ -11,6 +11,14 @@
 # authoritative BIND for "test." on 53 (TSIG dynamic updates), and an
 # S3 bucket (rclone serve s3) on 8081. With KEEP=1 the VM stays up and its
 # panel, HTTP and HTTPS ports are forwarded on 28443, 28080 and 28444.
+#
+# IMAGE_BASE and IMAGE_FILE boot another image of the target instead of the
+# newest one (an older one, which has updates to install): the directory
+# it is in, with its checksum file, and its file name.
+#
+# A script in parts (forward.sh, kernel.sh, powercut.sh) ends each part
+# with a "== NEXT" line, and this side does what it says before running the
+# next part (see below).
 set -euo pipefail
 t0=$(date +%s)
 export DEBIAN_FRONTEND=noninteractive
@@ -32,6 +40,10 @@ case "$TARGET" in
 	alma-10) base=https://repo.almalinux.org/almalinux/10/cloud/x86_64/images img=AlmaLinux-10-GenericCloud-latest.x86_64.qcow2
 		sumfile=CHECKSUM ;;
 esac
+if [ -n "${IMAGE_BASE:-}" ]; then
+	base=$IMAGE_BASE img=${IMAGE_FILE:?IMAGE_FILE names the image in IMAGE_BASE}
+	[ "$TARGET" != rocky-9 ] || sumfile=$img.CHECKSUM
+fi
 # SHA512SUMS / SHA256SUMS ("hash  file", "hash *file") or BSD style
 # ("SHA256 (file) = hash").
 sums=$(curl -fsSL --retry 5 --retry-all-errors "$base/$sumfile")
@@ -117,6 +129,8 @@ cloud-localds seed.img user-data meta-data
 fwd="hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18081-:8081,hostfwd=tcp:127.0.0.1:18083-:8083"
 fwd="$fwd,hostfwd=tcp:127.0.0.1:18080-:80"
 [ "${KEEP:-0}" = 1 ] && fwd="$fwd,hostfwd=tcp:0.0.0.0:28080-:80,hostfwd=tcp:0.0.0.0:28444-:443"
+# forward.sh: its two port forwards and a container's published port.
+[ "$SCRIPT" = forward.sh ] && fwd="$fwd,hostfwd=tcp:127.0.0.1:18090-:8090,hostfwd=tcp:127.0.0.1:18091-:8091,hostfwd=tcp:127.0.0.1:18093-:8093"
 qemu-system-x86_64 -machine q35 -accel tcg,thread=multi -cpu max -smp 4 -m 2048 \
 	-drive file=disk.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw \
 	-nic "user,model=virtio-net-pci,$fwd" -monitor unix:/work/qemu.mon,server,nowait \
@@ -126,11 +140,59 @@ for _ in $(seq 120); do ssh "${ssh_opts[@]}" tester@127.0.0.1 true 2>/dev/null &
 ssh "${ssh_opts[@]}" tester@127.0.0.1 true || { tail -30 /work/serial.log; echo "VM did not come up"; exit 1; }
 echo "   VM reachable after $(($(date +%s) - t0))s"
 
-files=(/t/inside.sh /t/security.sh /t/reboot.sh /t/sites.sh /t/accept.sh /t/keep.sh /f/ws.py)
+files=(/t/inside.sh /t/security.sh /t/reboot.sh /t/sites.sh /t/accept.sh /t/keep.sh /t/update.sh /t/forward.sh /t/kernel.sh /t/powercut.sh /f/ws.py)
 [ "${SERVICES:-0}" = 1 ] && cp /work/tools/pebble-test/certs/pebble.minica.pem /work/minica.pem && files+=(/work/minica.pem)
 scp -q -P 2222 -i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "${files[@]}" tester@127.0.0.1:/tmp/
 status=0
 ssh "${ssh_opts[@]}" tester@127.0.0.1 "sudo TRUSTED_KEY='$TRUSTED_KEY' TSIG_SECRET='$tsig' bash /tmp/$SCRIPT" | tee /work/guest.log || status=$?
+# A script in parts says at the end of each what comes before the next:
+#   == NEXT probe <part> <port>...   connect from here, outside the VM, to
+#       the guest's ports (forwarded from 127.0.0.1:1<port>), then run
+#       <part> with the answers as arguments, "<port>=<HTTP code>" (000:
+#       no answer)
+#   == NEXT reboot <part> <boot id>  the guest restarts by itself (through
+#       the panel, or a power cut it set off): wait until it is back with
+#       another boot id, then run <part>
+# The other scripts print no such line.
+next=$(grep -a '^== NEXT ' /work/guest.log | tail -1 || true)
+while [ $status = 0 ] && [ -n "$next" ]; do
+	read -r _ _ what part rest <<<"$next"
+	args=()
+	case "$what" in
+		probe)
+			for p in $rest; do
+				case "$p" in [1-9][0-9][0-9][0-9]) ;; *) echo "FAIL: the guest asked to probe port '$p'"; status=1; break 2 ;; esac
+				args+=("$p=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:1$p/" || true)")
+			done
+			echo "   from outside the VM: ${args[*]}"
+			;;
+		reboot)
+			booted=""
+			for _ in $(seq 120); do
+				booted=$(timeout 30 ssh "${ssh_opts[@]}" tester@127.0.0.1 cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)
+				[ -n "$booted" ] && [ "$booted" != "$rest" ] && break
+				sleep 5
+			done
+			if [ -z "$booted" ] || [ "$booted" = "$rest" ]; then
+				tail -30 /work/serial.log
+				echo "FAIL: the VM did not come back after it restarted"
+				status=1
+				break
+			fi
+			echo "   the VM restarted ($(($(date +%s) - t0))s)"
+			# /tmp does not keep the scripts over a reboot everywhere.
+			scp -q -P 2222 -i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "/t/$SCRIPT" tester@127.0.0.1:/tmp/ || { status=1; break; }
+			;;
+		*)
+			echo "FAIL: the guest asked for '$next'"
+			status=1
+			break
+			;;
+	esac
+	ssh "${ssh_opts[@]}" tester@127.0.0.1 "sudo bash /tmp/$SCRIPT $part ${args[*]}" | tee /work/part.log || status=$?
+	cat /work/part.log >>/work/guest.log
+	next=$(grep -a '^== NEXT ' /work/part.log | tail -1 || true)
+done
 if [ "$SCRIPT" = security.sh ] && [ $status = 0 ]; then
 	# From outside the VM (QEMU forwards from 10.0.2.2): the firewall lets
 	# 8081 through and drops 8083.

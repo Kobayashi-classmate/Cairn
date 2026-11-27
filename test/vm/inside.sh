@@ -306,6 +306,7 @@ systemctl is-enabled --quiet "cairn-cron-$t.timer" || fail "timer not enabled"
 set -- $(lastrun "$t")
 [ "$1" = success ] || fail "shell run: $*"
 api "$base/api/v1/cron/$t/runs/$3/log" | grep_q "hello from alice" || fail "run output"
+hinv=$3
 [ "$(waitjob "$(cronjob '{"name":"broken","type":"shell","schedule":"daily","user":"alice","script":"echo oops; exit 3","enabled":true}')")" = succeeded ] || fail "failing task"
 b=$(taskid broken)
 api -X POST "$base/api/v1/cron/$b/run" >/dev/null
@@ -323,6 +324,16 @@ set -- $(lastrun "$k")
 api "$base/api/v1/backups/plans/$plan/files" | grep_q '"local":true' || fail "no backup from the task"
 api "$base/api/v1/logs/journal?unit=cairn-web.service&limit=5" | grep_q '"entries":\[{' || fail "journal browser"
 step "scheduled tasks with systemd: alice's script ran (output in the journal), a failing one recorded exit 3, a root task refused while root access is off; a backup task ran its plan; the journal browser reads cairn-web's journal"
+
+# A run's output is read from the journal by the task's unit and the run's
+# invocation together: journald gives the lines of the script's stdout the
+# unit field, and an invocation of one task asked for under another task's
+# id finds nothing.
+journalctl --no-pager --output=cat "_SYSTEMD_UNIT=cairn-cron-$t.service" "_SYSTEMD_INVOCATION_ID=$hinv" >/root/cron-run.txt 2>&1 || true
+grep_q 'hello from alice' /root/cron-run.txt || fail "the run's lines lack the unit field: $(cat /root/cron-run.txt)"
+code=$(api -o /root/cron-log.json -w '%{http_code}' "$base/api/v1/cron/$b/runs/$hinv/log")
+[ "$code" = 404 ] && grep_q '"code":"cron.not_found"' /root/cron-log.json || fail "another task's run read under task $b: $code $(cat /root/cron-log.json)"
+step "a run's output is matched on _SYSTEMD_UNIT and _SYSTEMD_INVOCATION_ID; hello's invocation under the broken task's id is 404 cron.not_found"
 
 # Online update in a transient unit: the package restarts both services.
 api -X POST "$base/api/v1/updates/check" | grep_q '"status":"available"' || fail "no update offered"
@@ -347,6 +358,23 @@ api "$base/api/v1/meta" | grep_q '"version":"0.2.0"' || fail "cairn-web was not 
 grep -q 0.2.0 "$updates/current" || fail "rollback pointer"
 step "online update to 0.2.0 in a transient unit; both services restarted into 0.2.0"
 
+# The run stopped cairn-web before it installed, copied the database while
+# nothing wrote it, and counted the update as done only once 0.2.0
+# answered. The copy is root's alone and records the version it came from.
+json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
+api "$base/api/v1/updates" >/root/updates.json
+json 'd["job"]["log"]' </root/updates.json >/root/update-log.txt
+for want in "== stopping cairn-web.service" "== copying the panel database to $updates/database" "== version 0.2.0 answers"; do
+	grep_q -F -- "$want" /root/update-log.txt || { cat /root/update-log.txt; fail "update log: no \"$want\""; }
+done
+[ "$(stat -c '%U %a' "$updates/database")" = "root 700" ] || fail "database copy directory: $(stat -c '%U %a' "$updates/database")"
+[ -f "$updates/database/cairn.db" ] && [ -f "$updates/database/manifest.json" ] || fail "database copy: $(ls -l "$updates/database")"
+for f in "$updates/database"/*; do
+	[ "$(stat -c '%U %a' "$f")" = "root 600" ] || fail "database copy $f: $(stat -c '%U %a' "$f")"
+done
+[ "$(json 'd["version"]' <"$updates/database/manifest.json")" = 0.1.0 ] || fail "manifest: $(cat "$updates/database/manifest.json")"
+step "update log: cairn-web stopped, the database copied, 0.2.0 answering; the copy root 700/600, its manifest from 0.1.0"
+
 login
 code=$(api -o /root/apply.json -w '%{http_code}' -X POST "$base/api/v1/updates/apply" -d '{"version":"0.3.0"}')
 [ "$code" = 202 ] || fail "apply 0.3.0: $code $(cat /root/apply.json)"
@@ -356,6 +384,158 @@ is_version 0.2.0 || fail "0.2.0 not restored"
 wait_web
 systemctl is-active --quiet cairn-web.service || fail "cairn-web not running after the rollback"
 step "update to 0.3.0 failed and 0.2.0 was restored; panel running"
+
+# The pre-release 0.4.0-beta.1 (test/lib/release-fixture.sh) installs but
+# does not run. The helper reads the channel from the configuration each
+# time an update starts.
+bad=0.4.0-beta.1
+sed -i 's/^channel = "stable"$/channel = "beta"/' /etc/cairn/config.toml
+grep_q '^channel = "beta"$' /etc/cairn/config.toml || fail "channel not switched to beta"
+
+# An update run killed half-way, here while it stops cairn-web: a request
+# whose body never arrives keeps cairn-web stopping for the 15 seconds it
+# waits for the requests in flight, so the kill lands before anything is
+# installed. The unit's ExecStopPost starts cairn-web again, and the job,
+# still marked running, becomes interrupted once no update unit is left.
+login
+rm -f /root/held
+python3 -I -c '
+import socket, ssl, sys, time
+ctx = ssl.create_default_context()
+ctx.check_hostname = False
+ctx.verify_mode = ssl.CERT_NONE
+s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", int(sys.argv[1]))))
+s.sendall(b"POST /api/v1/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Cairn-Request: 1\r\n"
+          b"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+open(sys.argv[2], "w").close()
+time.sleep(300)
+' "${base##*:}" /root/held >/root/held.log 2>&1 &
+holder=$!
+for _ in $(seq 50); do [ -e /root/held ] && break; sleep 0.2; done
+[ -e /root/held ] || fail "the held request did not get through: $(cat /root/held.log)"
+web_inv=$(systemctl show -p InvocationID --value cairn-web.service)
+code=$(api -o /root/apply.json -w '%{http_code}' -X POST "$base/api/v1/updates/apply" -d "{\"version\":\"$bad\"}")
+[ "$code" = 202 ] || fail "apply $bad: $code $(cat /root/apply.json)"
+unit=""
+for _ in $(seq 300); do
+	unit=$(systemctl list-units --type=service --plain --no-legend 'cairn-update-*' | awk 'NR == 1 {print $1}')
+	[ -n "$unit" ] && [ "$(systemctl is-active cairn-web.service)" = deactivating ] && break
+	unit=""
+	sleep 0.2
+done
+[ -n "$unit" ] || fail "cairn-web not seen stopping while an update unit ran: $(systemctl list-units --all --no-legend 'cairn-update-*'; systemctl is-active cairn-web.service)"
+systemctl show "$unit" -p RuntimeMaxUSec -p ExecStopPost >/root/update-unit.txt
+systemctl kill -s KILL "$unit"
+kill "$holder" 2>/dev/null || true
+wait "$holder" 2>/dev/null || true
+grep_q -x 'RuntimeMaxUSec=1h 21min' /root/update-unit.txt && grep_q -F 'argv[]=/usr/bin/systemctl --no-block start cairn-web.service' /root/update-unit.txt ||
+	fail "update unit properties: $(cat /root/update-unit.txt)"
+step "update unit accepted by systemd $(systemctl --version | awk 'NR==1 {print $2}'): RuntimeMaxUSec=1h 21min, ExecStopPost starts cairn-web.service"
+for _ in $(seq 60); do systemctl is-active --quiet cairn-web.service && break; sleep 1; done
+systemctl is-active --quiet cairn-web.service || fail "cairn-web not started again after the update unit was killed: $(systemctl status cairn-web.service --no-pager 2>&1 | head -5)"
+[ "$(systemctl show -p InvocationID --value cairn-web.service)" != "$web_inv" ] || fail "cairn-web was never stopped"
+wait_web
+[ "$(wait_update)" = interrupted ] || fail "killed update: $(api "$base/api/v1/updates")"
+api "$base/api/v1/updates" >/root/updates.json
+json 'd["job"]["error"]' </root/updates.json | grep_q -F 'dpkg --audit' || fail "interrupted without the dpkg hint: $(cat /root/updates.json)"
+api "$base/api/v1/audit?action=update.finish&limit=20" >/root/audit.json
+python3 -c '
+import json, sys
+e = json.load(open(sys.argv[1]))["entries"]
+sys.exit(0 if any(x["result"] == "update.interrupted" and (x.get("params") or {}).get("version") == sys.argv[2] for x in e) else 1)' /root/audit.json "$bad" ||
+	fail "interruption not audited: $(cat /root/audit.json)"
+is_version 0.2.0 && [ -z "$(dpkg --audit 2>&1)" ] || fail "the killed update changed the package: $(dpkg-query -W cairn) $(dpkg --audit 2>&1)"
+journal_has 'update interrupted: its run ended without finishing' || fail "the helper did not log the interruption"
+api "$base/api/v1/meta" | grep_q '"version":"0.2.0"' || fail "panel version after the interruption: $(api "$base/api/v1/meta")"
+step "update to $bad killed while it stopped cairn-web: cairn-web started again by ExecStopPost, the job interrupted (hint: dpkg --audit), update.finish audited as update.interrupted, 0.2.0 untouched"
+
+# Tried again, the same version installs, but its cairn-web commits one
+# migration and fails on the next. Once the health check gives up (two
+# minutes), the run installs 0.2.0 again and puts back the database from
+# before the update: 0.2.0 refuses the migrated one.
+dbq() { runuser -u cairn -- python3 -I -c 'import sqlite3, sys; print(sqlite3.connect("/var/lib/cairn/cairn.db").execute(sys.argv[1]).fetchone()[0])' "$1"; }
+login
+schema=$(dbq 'SELECT MAX(version) FROM schema_migrations')
+t0=$(date +%s)
+code=$(api -o /root/apply.json -w '%{http_code}' -X POST "$base/api/v1/updates/apply" -d "{\"version\":\"$bad\"}")
+[ "$code" = 202 ] || fail "apply $bad again: $code $(cat /root/apply.json)"
+[ "$(wait_update)" = failed ] || fail "$bad did not fail: $(api "$base/api/v1/updates")"
+api "$base/api/v1/updates" >/root/updates.json
+json 'd["job"]["error"]' </root/updates.json >/root/update-error.txt
+for want in "version $bad was installed but does not run" "the previous version was restored, with the database from before the update"; do
+	grep_q -F -- "$want" /root/update-error.txt || fail "rollback of $bad: no \"$want\" in: $(cat /root/update-error.txt)"
+done
+json 'd["job"]["log"]' </root/updates.json >/root/update-log.txt
+grep_q -F '== putting back the database from before the update' /root/update-log.txt || fail "update log: $(cat /root/update-log.txt)"
+is_version 0.2.0 || fail "0.2.0 not installed again: $(dpkg-query -W cairn)"
+wait_web
+api "$base/api/v1/meta" | grep_q '"version":"0.2.0"' || fail "panel version after the rollback: $(api "$base/api/v1/meta")"
+journalctl -u cairn-web.service --since "@$t0" --no-pager >/root/web-journal.txt 2>&1 || true
+grep_q -E 'migration [0-9]+_acc_fail\.sql' /root/web-journal.txt || fail "$bad did not stop at its failing migration: $(tail -20 /root/web-journal.txt)"
+[ "$(dbq 'SELECT MAX(version) FROM schema_migrations')" = "$schema" ] || fail "schema after the rollback: $(dbq 'SELECT MAX(version) FROM schema_migrations'), was $schema"
+[ "$(dbq "SELECT COUNT(*) FROM sqlite_master WHERE name = 'acc_probe'")" = 0 ] || fail "the table made by $bad is still there"
+for f in /var/lib/cairn/cairn.db*; do
+	[ "$(stat -c '%U:%G %a' "$f")" = "cairn:cairn 600" ] || fail "$f after the rollback: $(stat -c '%U:%G %a' "$f")"
+done
+[ "$(json 'd["version"]' <"$updates/database/manifest.json")" = 0.2.0 ] || fail "manifest: $(cat "$updates/database/manifest.json")"
+login
+step "$bad installed but did not run (stopped at its second migration): 0.2.0 back with the database from before the update (schema $schema, no acc_probe), cairn.db* cairn:cairn 600, admin signs in"
+
+# A database a newer version migrated: cairn-web and the cairn command
+# refuse it and leave it as it is; without that row the panel runs again.
+systemctl stop cairn-web.service
+runuser -u cairn -- python3 -I -c 'import sqlite3; c = sqlite3.connect("/var/lib/cairn/cairn.db"); c.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (9999, 0)"); c.commit()'
+t0=$(date +%s)
+systemctl start cairn-web.service
+newer='migrated by a newer version of Cairn (schema version 9999'
+for _ in $(seq 30); do
+	journalctl -u cairn-web.service --since "@$t0" --no-pager >/root/web-journal.txt 2>&1 || true
+	grep_q -F "$newer" /root/web-journal.txt && break
+	sleep 1
+done
+grep_q -F "$newer" /root/web-journal.txt || fail "cairn-web on a newer schema: $(tail -20 /root/web-journal.txt)"
+! curl -sk -m 5 -o /dev/null "$base/api/v1/meta" || fail "cairn-web answers on a newer schema"
+if cairn setup-link --hint --lang en >/root/cli.txt 2>&1; then fail "the cairn command ran on a newer schema: $(cat /root/cli.txt)"; fi
+grep_q -F 'migrated by a newer version of Cairn' /root/cli.txt || fail "the cairn command on a newer schema: $(cat /root/cli.txt)"
+systemctl stop cairn-web.service
+[ "$(dbq 'SELECT MAX(version) FROM schema_migrations')" = 9999 ] || fail "the refused database was changed"
+runuser -u cairn -- python3 -I -c 'import sqlite3; c = sqlite3.connect("/var/lib/cairn/cairn.db"); c.execute("DELETE FROM schema_migrations WHERE version = 9999"); c.commit()'
+systemctl reset-failed cairn-web.service 2>/dev/null || true
+systemctl start cairn-web.service
+wait_web
+cairn setup-link --hint --lang en >/root/cli.txt 2>&1 || fail "the cairn command after the row was removed: $(cat /root/cli.txt)"
+login
+step "a database a newer version migrated (schema 9999): cairn-web stops with the reason in its journal and does not answer, the cairn command refuses it, it is left as it is; without that row the panel runs again"
+
+# Removed without purging, then installed again: the package's scripts
+# turn off the services and every task timer (the helper they run goes
+# away) and remember which were on; installing again turns on exactly
+# those, not a task the user had turned off.
+api -X PUT "$base/api/v1/cron/$b" -d '{"name":"broken","type":"shell","schedule":"daily","user":"alice","script":"echo oops; exit 3","enabled":false}' >/root/cron-put.json
+[ "$(waitjob "$(json 'd["job"]["id"]' </root/cron-put.json)")" = succeeded ] || fail "turning the broken task off: $(cat /root/cron-put.json)"
+! systemctl is-enabled --quiet "cairn-cron-$b.timer" || fail "the broken task's timer is still enabled"
+units="cairn-helper.socket cairn-web.service cairn-firewall.service cairn-forward.service cairn-cron-$t.timer cairn-cron-$b.timer cairn-cron-$k.timer"
+unit_states() { for u in $units; do printf '%s=%s\n' "$u" "$(systemctl is-enabled "$u" 2>/dev/null || true)"; done; }
+unit_states >/root/units-before.txt
+grep_q -x "cairn-cron-$t.timer=enabled" /root/units-before.txt && grep_q -x 'cairn-web.service=enabled' /root/units-before.txt || fail "units before the removal: $(cat /root/units-before.txt)"
+apt-get remove -y cairn >/root/remove.log 2>&1 || fail "remove: $(tail -20 /root/remove.log)"
+grep_q 'configuration and data were kept' /root/remove.log || fail "remove did not say what it kept: $(cat /root/remove.log)"
+[ -z "$(systemctl list-timers --no-legend 'cairn-cron-*')" ] || fail "task timers still active after the removal: $(systemctl list-timers --no-legend 'cairn-cron-*')"
+for u in "cairn-cron-$t.timer" "cairn-cron-$k.timer"; do
+	! systemctl is-enabled --quiet "$u" 2>/dev/null || fail "$u still enabled after the removal"
+done
+! systemctl is-active --quiet cairn-web.service && ! systemctl is-active --quiet cairn-helper.socket || fail "services still running after the removal"
+[ -f /var/lib/cairn/cairn.db ] && [ -f /etc/cairn/config.toml ] && [ -s /var/lib/cairn-helper/enabled-before-remove ] || fail "remove did not keep the data and the list of enabled units"
+curl -fsSL -o /root/cairn_0.2.0-1_amd64.deb "$R/download/v0.2.0/cairn_0.2.0-1_amd64.deb" || fail "download 0.2.0"
+apt-get install -y /root/cairn_0.2.0-1_amd64.deb >/root/reinstall.log 2>&1 || fail "installing again: $(tail -20 /root/reinstall.log)"
+is_version 0.2.0 || fail "0.2.0 not installed again"
+unit_states >/root/units-after.txt
+cmp -s /root/units-before.txt /root/units-after.txt || fail "units after installing again: $(diff /root/units-before.txt /root/units-after.txt)"
+systemctl is-active --quiet "cairn-cron-$t.timer" || fail "hello's timer not started again"
+[ ! -e /var/lib/cairn-helper/enabled-before-remove ] || fail "the list of enabled units was left behind"
+wait_web
+login
+step "apt-get remove: cairn-web, the helper socket and the task timers turned off, data kept; installed again: the units enabled before are enabled again (hello's and the backup task's timers, not the task turned off), panel answers"
 
 apt-get purge -y cairn >/root/purge.log 2>&1 || fail "purge"
 for u in cairn-web.service cairn-helper.service cairn-helper.socket; do

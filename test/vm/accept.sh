@@ -11,6 +11,17 @@
 # dynamic updates) and the bucket run in the QEMU container, 10.0.2.2 for
 # the guest.
 #
+# Along the way: a session is refused on its cookie alone; an interrupted
+# dpkg transaction is finished by the first installation (Debian and
+# Ubuntu); the file manager on the real file system (name conflicts, the
+# trash, a zip made on Windows, a move to another file system, downloads
+# refused for local IPv6 addresses with a zone, one from the internet when
+# the guest reaches it); the panel's own certificate, its fallbacks and
+# `cairn reset-panel-cert`; restores in place and into another site with
+# the sites' owners; configuration files saved with their mode, owner and
+# SELinux label, a service that does not start again, and a file swapped
+# for a link to /etc/shadow.
+#
 #   SCRIPT=accept.sh bash test/vm/run.sh <target>
 set -euo pipefail
 grep_q() { grep "$@" >/dev/null; }
@@ -105,23 +116,59 @@ login
 # panel rather than read it).
 fw=$(api "$base/api/v1/firewall")
 [ "$(printf '%s' "$fw" | json 'd["enabled"] and d["loaded"]')" = True ] || fail "the installer did not switch the firewall on: $fw"
-follow() {
-	local r id state offset=0
+# run_to_end method path [body]: starts a job and follows it to its end,
+# whatever that is: sets job_id and job_state, the log in /root/job.log.
+run_to_end() {
+	local r offset=0
 	r=$(api -X "$1" "$base$2" ${3:+-d "$3"})
-	id=$(printf '%s' "$r" | json 'd.get("job",{}).get("id","")' 2>/dev/null)
-	[ -n "$id" ] || fail "$1 $2 not started: $r"
+	job_id=$(printf '%s' "$r" | json 'd.get("job",{}).get("id","")' 2>/dev/null) || job_id=""
+	[ -n "$job_id" ] || fail "$1 $2 not started: $r"
 	: >/root/job.log
+	job_state=""
 	for _ in $(seq 400); do
-		r=$(api "$base/api/v1/jobs/$id/log?offset=$offset&wait=20")
+		r=$(api "$base/api/v1/jobs/$job_id/log?offset=$offset&wait=20")
 		printf '%s' "$r" | json 'd["log"]' >>/root/job.log
 		offset=$(printf '%s' "$r" | json 'd["offset"]')
-		state=$(printf '%s' "$r" | json 'd["job"]["state"]')
-		case "$state" in succeeded | failed | canceled | interrupted) break ;; esac
+		job_state=$(printf '%s' "$r" | json 'd["job"]["state"]')
+		case "$job_state" in succeeded | failed | canceled | interrupted) break ;; esac
 	done
-	if [ "$state" != succeeded ]; then
-		api "$base/api/v1/jobs/$id/log?offset=0" | json 'd["log"]' | tail -40 >&2 || true
-		fail "$1 $2 ended $state: $(api "$base/api/v1/jobs/$id")"
+}
+follow() {
+	run_to_end "$@"
+	if [ "$job_state" != succeeded ]; then
+		api "$base/api/v1/jobs/$job_id/log?offset=0" | json 'd["log"]' | tail -40 >&2 || true
+		fail "$1 $2 ended $job_state: $(api "$base/api/v1/jobs/$job_id")"
 	fi
+}
+# job_err [param]: the error code of the job run_to_end followed last, or
+# that parameter of its error.
+job_err() {
+	api "$base/api/v1/jobs/$job_id" | python3 -c '
+import json, sys
+e = json.load(sys.stdin)["job"].get("error") or {}
+print(e.get("params", {}).get(sys.argv[1], "") if len(sys.argv) > 1 else e.get("code", ""))' "$@"
+}
+# job_log: the log of that job from its start, its lines whole (the pieces
+# follow reads may cut one).
+job_log() { api "$base/api/v1/jobs/$job_id/log?offset=0" | json 'd["log"]'; }
+# err_code: the error code of the answer on stdin ("" when there is none).
+err_code() {
+	python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    d = {}
+print((d.get("error") or {}).get("code", "") if isinstance(d, dict) else "")'
+}
+# fattr path: mode, owner and SELinux label ("?" without SELinux).
+# shellcheck disable=SC2012 # ls is what shows the label
+fattr() { printf '%s %s' "$(stat -c '%a %U:%G' "$1")" "$(ls -Zd "$1" | awk '{print $1}')"; }
+# shellcheck disable=SC2012 # likewise
+setype() { ls -Zd "$1" | awk '{print $1}' | cut -d: -f3; }
+wait_web() {
+	for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && return 0; sleep 1; done
+	fail "the panel does not answer: $(journalctl -u cairn-web --no-pager -n 20)"
 }
 recommended() {
 	api "$base/api/v1/software" | python3 -c '
@@ -132,6 +179,55 @@ print(r[0] if r else "")' "$1"
 }
 newest_cert() { api "$base/api/v1/certs" | json 'sorted(d["certs"], key=lambda c: c["createdAt"])[-1]["id"]'; }
 step "installed (firewall on), first-run setup done, the ACME resolver points at the test zone"
+# A session takes both halves: the cookie alone, or with a wrong key, is
+# refused, and so is the cookie with the header that stands in for a key
+# before sign-in (it only passes the CSRF check).
+status_of() { curl -sk -o /dev/null -w '%{http_code}' -b "$jar" "$@" || true; }
+s=$(status_of "$base/api/v1/auth/me")
+s="$s $(status_of -H 'X-Cairn-Session: not-the-session-key' "$base/api/v1/auth/me")"
+s="$s $(status_of -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' -X POST --data-binary "{\"password\":\"$pw\"}" "$base/api/v1/auth/elevate")"
+s="$s $(req -o /dev/null -w '%{http_code}' "$base/api/v1/auth/me")"
+[ "$s" = "401 401 401 200" ] || fail "sessions: cookie alone, wrong key, cookie with X-Cairn-Request, cookie with the key answered $s (want 401 401 401 200)"
+step "a session needs its key: the cookie alone, with a wrong key or with X-Cairn-Request is refused (401); with the key /auth/me answers 200"
+
+# A dpkg transaction cut short (Debian and Ubuntu): a package whose
+# configuration step waits while /root/acc-hold exists, its dpkg killed
+# there. The software installation below is the panel's first transaction,
+# which must finish that one first; so this comes right before it.
+interrupted=no
+if [ "$family" = debian ]; then
+	rm -rf /root/slow && mkdir -p /root/slow/DEBIAN
+	printf 'Package: cairn-acc-slow\nVersion: 1.0\nArchitecture: all\nMaintainer: Cairn tests <tests@example.invalid>\nDescription: acceptance test package\n Its configuration waits while /root/acc-hold exists.\n' >/root/slow/DEBIAN/control
+	printf '#!/bin/sh\nwhile [ -e /root/acc-hold ]; do sleep 1; done\n' >/root/slow/DEBIAN/postinst
+	chmod 755 /root/slow/DEBIAN/postinst
+	dpkg-deb --root-owner-group --build /root/slow /root/slow.deb >/dev/null || fail "building the test package"
+	# shellcheck disable=SC2016 # a dpkg-query format
+	slow_state() { dpkg-query -W -f '${db:Status-Abbrev}' cairn-acc-slow 2>/dev/null | tr -d ' ' || true; }
+	touch /root/acc-hold
+	dpid=""
+	for _ in 1 2 3 4 5; do
+		dpkg -i /root/slow.deb >/root/slow.log 2>&1 &
+		dpid=$!
+		for _ in $(seq 120); do
+			[ "$(slow_state)" = iF ] && break
+			kill -0 "$dpid" 2>/dev/null || break
+			sleep 1
+		done
+		[ "$(slow_state)" = iF ] && break
+		# dpkg ended first: apt's daily run held the lock. Again.
+		wait "$dpid" || true
+		sleep 15
+	done
+	[ "$(slow_state)" = iF ] || fail "the test package did not stop half-configured: $(cat /root/slow.log)"
+	kill -9 "$dpid" 2>/dev/null || true
+	pkill -9 -f 'cairn-acc-slow[.]postinst' || true
+	wait "$dpid" 2>/dev/null || true
+	rm -f /root/acc-hold
+	dpkg --audit | grep_q cairn-acc-slow || fail "dpkg --audit does not report the interrupted package: $(dpkg --audit)"
+	interrupted=yes
+else
+	step "skipped on $ID: the interrupted transaction finished first is dpkg's (Debian and Ubuntu)"
+fi
 
 # Software for both sites and the databases, in one go.
 php=$(recommended php) node=$(recommended nodejs)
@@ -145,6 +241,27 @@ if [ "$family" = debian ]; then
 	items="$items,{\"software\":\"postgresql\",\"line\":\"$pg\"}"
 fi
 follow POST /api/v1/software/install "{\"items\":[$items]}"
+if [ "$interrupted" = yes ]; then
+	# What dpkg --audit said, then the repair, then the installation.
+	job_log >/root/install-job.log
+	python3 - /root/install-job.log <<'PY' || fail "the installation did not finish the interrupted transaction first: $(head -40 /root/install-job.log); dpkg.log: $(grep cairn-acc-slow /var/log/dpkg.log | tail -5)"
+import sys
+lines = open(sys.argv[1]).read().splitlines()
+def at(what, start):
+    for i in range(start, len(lines)):
+        if what(lines[i]):
+            return i
+    sys.exit("no line after line %d" % start)
+a = at(lambda l: l.startswith("An earlier package manager transaction did not finish:"), 0)
+at(lambda l: "cairn-acc-slow" in l, a + 1)
+b = at(lambda l: l.strip() == "$ dpkg --configure -a", a + 1)
+at(lambda l: l.startswith("$ apt-get ") and " install " in l + " ", b + 1)
+PY
+	[ -z "$(dpkg --audit)" ] || fail "dpkg --audit after the installation: $(dpkg --audit)"
+	[ "$(slow_state)" = ii ] || fail "the interrupted package is $(slow_state), not configured"
+	dpkg --purge cairn-acc-slow >/dev/null
+	step "an interrupted dpkg transaction: the installation logged what dpkg --audit said, ran dpkg --configure -a, then installed; dpkg --audit is empty"
+fi
 step "installed through the panel: nginx, PHP $php, Node.js $node, MariaDB, $redis_sw${pg:+, PostgreSQL $pg}"
 
 # The custom CA: Pebble, whose HTTPS is signed by its test root.
@@ -192,6 +309,148 @@ if [ "$family" = debian ]; then
 	step "7z through unar $(recommended unar) in its own unit: extracted for the site owner; archive and entry names with %h and \${HOME} taken as they are"
 fi
 
+# The file manager on this system's own file system (XFS on EL, ext4
+# elsewhere; the container suite only sees overlayfs and tmpfs), in acc/
+# of the PHP site, made by its owner. Here, before the backup below, which
+# then holds acc/ too.
+sd=/srv/www/site-test acc=/srv/www/site-test/app/acc
+grp=$(stat -c %G "$sd/app")
+fs_type=$(stat -f -c %T "$sd/app")
+as_owner() { runuser -u cw-site-test -- "$@"; }
+# shellcheck disable=SC2016 # the shell given the paths expands them
+as_owner sh -c 'mkdir -p "$1/src/d" "$1/dst/d" && echo a >"$1/a.txt" && echo b >"$1/b.txt" &&
+	echo new >"$1/src/d/marker" && echo old >"$1/dst/d/marker" && echo zip >"$1/taken.zip"' sh "$acc"
+# A name that is taken: renaming onto it, and compressing onto it, fail
+# with file.exists and leave both alone; a free name works.
+r=$(api -X POST "$base/api/v1/files/rename" -d '{"root":"sites","path":"site-test/app/acc/a.txt","name":"b.txt"}')
+[ "$(printf '%s' "$r" | err_code)" = file.exists ] || fail "rename onto an existing name: $r"
+[ "$(cat "$acc/a.txt") $(cat "$acc/b.txt")" = "a b" ] || fail "rename onto an existing name changed the files"
+r=$(api -X POST "$base/api/v1/files/rename" -d '{"root":"sites","path":"site-test/app/acc/a.txt","name":"c.txt"}')
+[ "$(cat "$acc/c.txt" 2>/dev/null)" = a ] && [ ! -e "$acc/a.txt" ] || fail "rename to a free name: $r"
+run_to_end POST /api/v1/files/compress '{"root":"sites","dir":"site-test/app/acc","names":["b.txt"],"format":"zip","name":"taken.zip"}'
+[ "$job_state" = failed ] && [ "$(job_err)" = file.exists ] || fail "compress onto an existing name: $job_state $(job_err)"
+[ "$(cat "$acc/taken.zip")" = zip ] || fail "compress onto an existing name replaced it"
+follow POST /api/v1/files/compress '{"root":"sites","dir":"site-test/app/acc","names":["b.txt","c.txt"],"format":"zip","name":"made.zip"}'
+python3 -c 'import sys, zipfile; n = sorted(zipfile.ZipFile(sys.argv[1]).namelist()); assert n == ["b.txt", "c.txt"], n' "$acc/made.zip" || fail "made.zip"
+[ "$(stat -c %U:%G "$acc/made.zip")" = "cw-site-test:$grp" ] || fail "made.zip is $(stat -c %U:%G "$acc/made.zip")"
+[ -z "$(find "$acc" -maxdepth 1 -name '.cairn-*')" ] || fail "temporary files left: $(find "$acc" -maxdepth 1 -name '.cairn-*')"
+# Copying a directory onto one of the same name: refused, then with
+# "replace" done, the one that was there in the trash, and back from it.
+run_to_end POST /api/v1/files/copy '{"root":"sites","paths":["site-test/app/acc/src/d"],"dest":"site-test/app/acc/dst"}'
+[ "$job_state" = failed ] && [ "$(job_err)" = file.exists ] || fail "copy onto an existing directory: $job_state $(job_err)"
+[ "$(cat "$acc/dst/d/marker")" = old ] || fail "copy onto an existing directory without replacing changed it"
+trash_ids() { api "$base/api/v1/files/trash?root=sites" | python3 -c 'import json, sys; print(" ".join(e["id"] for e in json.load(sys.stdin)["entries"] if e["path"] == sys.argv[1]))' "$1"; }
+[ -z "$(trash_ids site-test/app/acc/dst/d)" ] || fail "the trash already holds site-test/app/acc/dst/d"
+follow POST /api/v1/files/copy '{"root":"sites","paths":["site-test/app/acc/src/d"],"dest":"site-test/app/acc/dst","overwrite":true}'
+[ "$(cat "$acc/dst/d/marker") $(cat "$acc/src/d/marker")" = "new new" ] || fail "copy with replace: $(cat "$acc/dst/d/marker")"
+tid=$(trash_ids site-test/app/acc/dst/d)
+[ "$(printf '%s' "$tid" | wc -w)" = 1 ] || fail "the trash after replacing: $(api "$base/api/v1/files/trash?root=sites")"
+follow POST /api/v1/files/trash/restore "{\"root\":\"sites\",\"ids\":[\"$tid\"],\"overwrite\":true}"
+[ "$(cat "$acc/dst/d/marker")" = old ] || fail "restored from the trash: $(cat "$acc/dst/d/marker")"
+[ "$(stat -c %U:%G "$acc/dst/d/marker")" = "cw-site-test:$grp" ] || fail "restored from the trash as $(stat -c %U:%G "$acc/dst/d/marker")"
+step "files on $fs_type: rename and compress onto a taken name fail with file.exists, free names work; a directory copied over one (replace) puts that one in the trash, and it comes back"
+
+# A zip made on Windows (MS-DOS attributes, which read as writable by
+# everyone) extracts without the group's and others' write permission; a
+# Unix entry keeps its execute bits.
+python3 - /root/win.zip <<'PY' || fail "making the zip"
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1], "w")
+def add(name, data, system, attr):
+    i = zipfile.ZipInfo(name)
+    i.create_system, i.external_attr = system, attr
+    z.writestr(i, data)
+add("win/", "", 0, 0x10)                              # a directory, MS-DOS
+add("win/f.txt", "x", 0, 0x20 | 0o777 << 16)          # a file, MS-DOS
+add("win/run.sh", "#!/bin/sh\n", 3, 0o100775 << 16)  # Unix, group-writable
+z.close()
+PY
+install -o cw-site-test -g "$grp" -m 0640 /root/win.zip "$acc/win.zip"
+follow POST /api/v1/files/extract '{"root":"sites","path":"site-test/app/acc/win.zip","dest":"site-test/app/acc"}'
+m=$(stat -c '%a %U' "$acc/win" "$acc/win/f.txt" "$acc/win/run.sh" | tr '\n' ' ')
+[ "$m" = "755 cw-site-test 644 cw-site-test 755 cw-site-test " ] || fail "extracted the zip made on Windows as $m (want 755, 644, 755, all cw-site-test)"
+step "a zip made on Windows: its directory extracted 755, its file 644 (group and others' write dropped), a Unix 775 entry 755"
+
+# A move to another file system (a tmpfs in the site): a directory with a
+# FIFO in it, which is not copied, stays whole where it was and the move
+# reports file.move_incomplete; one without moves and is gone from there.
+xdev="$sd/app/xdev"
+# shellcheck disable=SC2016 # the shell given the paths expands them
+as_owner sh -c 'mkdir -p "$1/mv1/sub" "$1/mv2/sub" "$2" && echo one >"$1/mv1/sub/f" && mkfifo "$1/mv1/p" &&
+	echo two >"$1/mv2/sub/f"' sh "$acc" "$xdev"
+mount -t tmpfs -o "size=16m,mode=$(stat -c %a "$sd/app"),uid=$(id -u cw-site-test),gid=$(stat -c %g "$sd/app")" tmpfs "$xdev" || fail "mounting a tmpfs on $xdev"
+run_to_end POST /api/v1/files/move '{"root":"sites","paths":["site-test/app/acc/mv1"],"dest":"site-test/app/xdev"}'
+[ "$job_state" = failed ] && [ "$(job_err)" = file.move_incomplete ] || fail "moving a directory with a FIFO: $job_state $(job_err)"
+src=$(cd "$acc" && find mv1 | LC_ALL=C sort | tr '\n' ' ') dst=$(cd "$xdev" && find mv1 | LC_ALL=C sort | tr '\n' ' ')
+[ "$src" = "mv1 mv1/p mv1/sub mv1/sub/f " ] && [ -p "$acc/mv1/p" ] && [ "$(cat "$acc/mv1/sub/f")" = one ] ||
+	fail "the source after the incomplete move: $src"
+[ "$dst" = "mv1 mv1/sub mv1/sub/f " ] || fail "the copy after the incomplete move: $dst"
+follow POST /api/v1/files/move '{"root":"sites","paths":["site-test/app/acc/mv2"],"dest":"site-test/app/xdev"}'
+[ ! -e "$acc/mv2" ] && [ "$(cat "$xdev/mv2/sub/f")" = two ] || fail "moving a directory to the tmpfs: $(find "$acc/mv2" "$xdev/mv2" 2>&1 | head)"
+[ "$(stat -c %U "$xdev/mv2/sub/f")" = cw-site-test ] || fail "moved as $(stat -c %U:%G "$xdev/mv2/sub/f")"
+{ umount "$xdev" && rmdir "$xdev" && rm -rf "$acc/mv1"; } || fail "unmounting $xdev"
+step "a move to another file system (tmpfs): with a FIFO inside, file.move_incomplete, the source whole and the rest copied; without, moved and gone from $fs_type"
+
+# "Download from a URL" never connects to this host: not through an IPv6
+# literal with a zone either ([::%25<interface>] reaches ::1). A server
+# that listens on ::1 only is not asked.
+if ip -6 addr show dev lo 2>/dev/null | grep_q 'inet6 ::1'; then
+	ifc=$(ip -o route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
+	mkdir -p /root/acc-www && echo local-only >/root/acc-www/probe.txt
+	python3 -u -m http.server 8099 --bind ::1 --directory /root/acc-www >/root/acc-http.log 2>&1 &
+	hpid=$!
+	for _ in $(seq 30); do curl -gsf -o /dev/null 'http://[::1]:8099/probe.txt' && break; sleep 1; done
+	asked() { grep -c 'GET /probe.txt' /root/acc-http.log || true; }
+	n0=$(asked)
+	[ "$n0" -ge 1 ] || fail "the test server on [::1]:8099 does not answer: $(cat /root/acc-http.log)"
+	for u in "http://[::%25${ifc:-lo}]:8099/probe.txt" 'http://[::1%25lo]:8099/probe.txt'; do
+		run_to_end POST /api/v1/files/fetch "{\"root\":\"sites\",\"dir\":\"site-test/app/acc\",\"url\":\"$u\",\"name\":\"zoned.txt\"}"
+		d=$(job_err detail)
+		[ "$job_state" = failed ] && [ "$(job_err)" = file.fetch_failed ] || fail "download from $u: $job_state $(job_err): $d"
+		case "$d" in *"is not allowed"*) ;; *) fail "download from $u failed, but not as refused: $d" ;; esac
+		[ ! -e "$acc/zoned.txt" ] || fail "download from $u wrote $acc/zoned.txt"
+	done
+	n1=$(asked)
+	kill "$hpid" 2>/dev/null || true
+	[ "$n1" = "$n0" ] || fail "the local-only server was asked $((n1 - n0)) times by the panel: $(cat /root/acc-http.log)"
+	step "download from a URL refused for [::%25${ifc:-lo}] and [::1%25lo] (\"connecting to ... is not allowed\"); the server on ::1 was not asked"
+else
+	step "skipped: no IPv6 loopback address here, so no zone address to refuse"
+fi
+
+# Download from a URL that works: a small file from the internet (the
+# guest reaches it, as its packages come from there), checked against the
+# same file fetched directly, and the site owner's. Skipped when nothing
+# answers.
+# global HOST: whether every address HOST resolves to here is a public one.
+# A resolver that answers with addresses of its own (a proxy's "fake IP"
+# range such as 198.18.0.0/15) leaves the panel nothing it may connect to.
+global() {
+	getent ahosts "$1" | awk '{print $1}' | sort -u | python3 -c '
+import ipaddress, sys
+a = [ipaddress.ip_address(x.strip()) for x in sys.stdin if x.strip()]
+sys.exit(0 if a and all(x.is_global for x in a) else 1)'
+}
+pub="" local_dns=""
+for u in https://nginx.org/keys/nginx_signing.key https://deb.debian.org/debian/README; do
+	h=${u#https://} h=${h%%/*}
+	if ! global "$h"; then
+		local_dns="$h -> $(getent ahosts "$h" | awk '{print $1}' | sort -u | tr '\n' ' ')"
+		continue
+	fi
+	if curl -fsSL --max-time 30 -o /root/acc-public "$u" && [ -s /root/acc-public ]; then pub=$u; break; fi
+done
+if [ -z "$pub" ] && [ -n "$local_dns" ]; then
+	step "skipped: this network resolves public names to non-public addresses ($local_dns), which the panel refuses to fetch from"
+elif [ -n "$pub" ]; then
+	follow POST /api/v1/files/fetch "{\"root\":\"sites\",\"dir\":\"site-test/app/acc\",\"url\":\"$pub\",\"name\":\"public.txt\"}"
+	[ "$(sha256sum <"$acc/public.txt")" = "$(sha256sum </root/acc-public)" ] || fail "the downloaded $pub differs from the one fetched directly"
+	[ "$(stat -c %U:%G "$acc/public.txt")" = "cw-site-test:$grp" ] || fail "downloaded as $(stat -c %U:%G "$acc/public.txt")"
+	step "download from $pub: the same bytes as fetched directly, the site owner's"
+else
+	step "skipped: the guest does not reach the internet, so nothing to download from it"
+fi
+
 # A Node.js project with DNS-01 (RFC 2136 to the test zone) and HTTPS.
 follow POST /api/v1/sites "{\"type\":\"app\",\"domains\":[\"app.test\"],\"writable\":[\"data\"],\"app\":{\"runtime\":\"nodejs\",\"line\":\"$node\",\"command\":\"node server.js\",\"port\":0}}"
 runuser -u cw-app-test -- tee /srv/www/app-test/app/server.js >/dev/null <<'JS'
@@ -205,6 +464,79 @@ for _ in $(seq 60); do curl -sf -o /dev/null --cacert /root/pebble-root.pem --re
 out=$(curl -s --cacert /root/pebble-root.pem --resolve app.test:443:127.0.0.1 https://app.test/)
 printf '%s' "$out" | grep_q "^node app, v$node\." || fail "Node.js over HTTPS: $out"
 step "Node.js project app.test: certificate over DNS-01 (TXT through RFC 2136), HTTPS verified"
+
+# The panel's own certificate, after the sites' ones: an uploaded P-256
+# certificate set for the panel; a deployed file that does not load, then
+# a self-signed pair that does not load, each with cairn-web restarted
+# (it starts either way); an Ed25519 certificate refused; `cairn
+# reset-panel-cert`, with the helper and without. It ends where it began,
+# on the self-signed certificate.
+tls=/var/lib/cairn/tls
+served() { timeout 30 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 -noout -subject 2>/dev/null || true; }
+upload_body() { python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "certPem": open(sys.argv[2]).read(), "keyPem": open(sys.argv[3]).read()}))' "$@"; }
+restart_web() {
+	systemctl restart cairn-web.service || fail "cairn-web does not start again: $(journalctl -u cairn-web --no-pager -n 20)"
+	wait_web
+	systemctl is-active --quiet cairn-web.service || fail "cairn-web is not running: $(journalctl -u cairn-web --no-pager -n 20)"
+}
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj '/O=Cairn acceptance/CN=panel.test' \
+	-addext 'subjectAltName=DNS:panel.test' -keyout /root/p256.key -out /root/p256.crt 2>/dev/null || fail "making the P-256 certificate"
+follow POST /api/v1/certs/upload "$(upload_body acc-panel /root/p256.crt /root/p256.key)"
+pc=$(api "$base/api/v1/certs" | json '[c["id"] for c in d["certs"] if c["name"] == "acc-panel"][0]') || fail "the uploaded certificate: $(api "$base/api/v1/certs")"
+follow PUT /api/v1/certs/panel "{\"id\":\"$pc\"}"
+[ "$(find "$tls" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')" = "cert.pem key.pem panel.pem " ] || fail "$tls holds $(ls -lA "$tls")"
+[ "$(stat -c '%A %U %G' "$tls/panel.pem")" = "-rw------- cairn cairn" ] || fail "panel.pem: $(stat -c '%A %U %G' "$tls/panel.pem")"
+served | grep_q 'Cairn acceptance' || fail "the panel serves $(served), not the uploaded certificate"
+[ "$(api "$base/api/v1/certs" | json 'd["panel"]')" = "$pc" ] || fail "the certificates page: $(api "$base/api/v1/certs" | json 'd["panel"]')"
+since=$(date '+%Y-%m-%d %H:%M:%S')
+echo junk >"$tls/panel.pem"
+restart_web
+served | grep_q 'Cairn self-signed' || fail "with a broken panel.pem the panel serves $(served)"
+journalctl -u cairn-web --since "$since" --no-pager | grep_q "panel.s certificate does not load" ||
+	fail "no word of the broken panel.pem: $(journalctl -u cairn-web --since "$since" --no-pager | tail -10)"
+fp0=$(openssl x509 -noout -fingerprint -sha256 -in "$tls/cert.pem")
+since=$(date '+%Y-%m-%d %H:%M:%S')
+: >"$tls/key.pem"
+rm -f "$tls/panel.pem"
+restart_web
+[ -s "$tls/key.pem" ] && [ "$(openssl x509 -noout -fingerprint -sha256 -in "$tls/cert.pem")" != "$fp0" ] ||
+	fail "no new self-signed pair: $(ls -l "$tls")"
+[ "$(stat -c %U "$tls/cert.pem") $(stat -c %U "$tls/key.pem")" = "cairn cairn" ] || fail "the new self-signed pair: $(ls -l "$tls")"
+served | grep_q 'Cairn self-signed' || fail "after an empty key.pem the panel serves $(served)"
+journalctl -u cairn-web --since "$since" --no-pager | grep_q "self-signed certificate does not load" ||
+	fail "no word of the broken self-signed pair: $(journalctl -u cairn-web --since "$since" --no-pager | tail -10)"
+step "panel certificate: an uploaded P-256 one served from $tls/panel.pem (-rw------- cairn); a broken panel.pem and then an empty key.pem leave cairn-web running on a self-signed certificate (made anew the second time)"
+openssl req -x509 -newkey ed25519 -nodes -days 30 -subj '/CN=ed.test' -addext 'subjectAltName=DNS:ed.test' \
+	-keyout /root/ed.key -out /root/ed.crt 2>/dev/null || fail "making the Ed25519 certificate"
+n0=$(api "$base/api/v1/certs" | json 'len(d["certs"])')
+run_to_end POST /api/v1/certs/upload "$(upload_body acc-ed25519 /root/ed.crt /root/ed.key)"
+[ "$job_state" = failed ] && [ "$(job_err)" = cert.key_unsupported ] && [ "$(job_err keyType)" = ed25519 ] ||
+	fail "uploading an Ed25519 certificate: $job_state $(job_err) $(job_err keyType)"
+[ "$(api "$base/api/v1/certs" | json 'len(d["certs"])')" = "$n0" ] || fail "the refused Ed25519 certificate was kept"
+command -v cairn >/dev/null || fail "no cairn command"
+follow PUT /api/v1/certs/panel "{\"id\":\"$pc\"}"
+served | grep_q 'Cairn acceptance' || fail "the panel serves $(served), not the uploaded certificate"
+[ -e /var/lib/cairn-helper/panel-cert ] || fail "the helper keeps no record of the panel certificate"
+t0=$(date +%s)
+out=$(cairn reset-panel-cert --lang en 2>&1) || fail "cairn reset-panel-cert: $out"
+printf '%s' "$out" | grep_q 'self-signed certificate again' || fail "cairn reset-panel-cert said: $out"
+[ ! -e "$tls/panel.pem" ] && [ ! -e /var/lib/cairn-helper/panel-cert ] || fail "left after reset-panel-cert: $(ls -l "$tls" /var/lib/cairn-helper/panel-cert 2>&1)"
+for _ in $(seq 30); do served | grep_q 'Cairn self-signed' && break; sleep 1; done
+took=$(($(date +%s) - t0))
+served | grep_q 'Cairn self-signed' || fail "after reset-panel-cert the panel serves $(served)"
+[ "$took" -le 15 ] || fail "the self-signed certificate came back only after ${took}s"
+api "$base/api/v1/audit?action=cert.panel&limit=1" | python3 -c '
+import json, sys
+e = json.load(sys.stdin)["entries"][0]
+assert e["source"] == "cli" and e["result"] == "ok" and e["params"].get("cert") == "", e' || fail "audit: $(api "$base/api/v1/audit?action=cert.panel&limit=3")"
+[ "$(api "$base/api/v1/certs" | json 'd["panel"]')" = "" ] || fail "the certificates page still names a panel certificate"
+systemctl stop cairn-helper.service cairn-helper.socket
+rc=0
+out=$(cairn reset-panel-cert --lang en 2>&1) || rc=$?
+systemctl start cairn-helper.socket
+[ "$rc" -ne 0 ] || fail "cairn reset-panel-cert without the helper exited 0: $out"
+[ "$(api "$base/api/v1/certs" | json 'd["statusAvailable"]')" = True ] || fail "the helper did not come back"
+step "an Ed25519 certificate refused (cert.key_unsupported); cairn reset-panel-cert removed panel.pem and the helper's record, self-signed again within ${took}s, audited from the command line; without the helper it exits $rc"
 
 # Databases.
 login
@@ -223,6 +555,17 @@ step "databases: MariaDB shop with its user${pg:+, PostgreSQL crm}, $redis_sw wi
 storage="{\"name\":\"bucket\",\"endpoint\":\"$H:8081\",\"bucket\":\"cairn-backups\",\"prefix\":\"$ID-$VERSION_ID\",\"accessKey\":\"TESTKEY\",\"secretKey\":\"TESTSECRET\",\"pathStyle\":true,\"insecure\":true}"
 sid=$(api -X POST "$base/api/v1/backups/storages" -d "$storage" | json 'd["id"]') || fail "storage"
 plan=$(api -X POST "$base/api/v1/backups/plans" -d "{\"name\":\"nightly\",\"targets\":[{\"kind\":\"site\",\"site\":\"site-test\"},{\"kind\":\"database\",\"engine\":\"mysql\",\"database\":\"shop\"}],\"storageId\":\"$sid\",\"keepLocal\":true,\"retention\":{\"last\":3,\"daily\":0,\"weekly\":0,\"monthly\":0}}" | json 'd["id"]') || fail "plan"
+# For the restores in place and into another site further down: a file
+# of the site's runner, and a directory shared with the site's group
+# (2770) holding a file (660). How these and the site's own entries look
+# now is what a restore in place must bring back.
+# shellcheck disable=SC2016 # the shell given the path expands it
+runuser -u cw-site-test-run -- sh -c 'echo u >"$1"' sh "$sd/app/uploads/u"
+# shellcheck disable=SC2016 # likewise
+as_owner sh -c 'mkdir -p "$1" && echo s >"$1/f" && chmod 2770 "$1" && chmod 660 "$1/f"' sh "$acc/shared"
+site_paths=("$sd" "$sd/app" "$sd/app/index.php" "$sd/app/uploads" "$sd/app/uploads/u" "$sd/app/uploads/x.txt" "$acc/shared" "$acc/shared/f")
+site_attrs() { for p in "${site_paths[@]}"; do printf '%s %s\n' "$p" "$(fattr "$p")"; done; }
+site_attrs >/root/site-before.txt
 follow POST "/api/v1/backups/plans/$plan/run"
 api "$base/api/v1/backups/plans/$plan/files" >/root/files.json
 python3 - /root/files.json <<'PY' || fail "backups: $(cat /root/files.json)"
@@ -237,6 +580,54 @@ api -X POST "$base/api/v1/files/mkdir" -d '{"root":"sites","dir":"","name":"rest
 follow POST "/api/v1/backups/plans/$plan/restore" "{\"name\":\"$site_file\",\"dest\":{\"root\":\"sites\",\"path\":\"restored\"}}"
 grep -rq "php site" /srv/www/restored || fail "restored site: $(find /srv/www/restored | head -20)"
 step "backup plan: site and database to the bucket and locally; the site restored into /srv/www/restored"
+
+# The same backup restored in place over a changed site: index.php
+# rewritten, the runner's file and the 660 file removed, the 2770
+# directory's group write and setgid taken away. Everything comes back
+# with its owner (the runner's file the runner's), mode and, under
+# SELinux, the type a file made there directly has; the site's own
+# directory is left alone and its settings stay root's.
+# shellcheck disable=SC2016 # the shell given the path expands it
+as_owner sh -c 'printf "<?php echo \"changed\";\n" >"$1/index.php" && rm -f "$1/acc/shared/f" && chmod g-ws "$1/acc/shared"' sh "$sd/app"
+runuser -u cw-site-test-run -- rm -f "$sd/app/uploads/u"
+follow POST "/api/v1/backups/plans/$plan/restore" "{\"name\":\"$site_file\",\"dest\":{\"root\":\"sites\",\"path\":\"site-test\"},\"overwrite\":true}"
+site_attrs >/root/site-after.txt
+diff /root/site-before.txt /root/site-after.txt >&2 || fail "the restore in place left other owners, modes or labels (above: before, after)"
+[ "$(stat -c %U:%G "$sd/app/index.php")" = "cw-site-test:$grp" ] && [ "$(stat -c %U:%G "$sd/app/uploads/u")" = "cw-site-test-run:$grp" ] ||
+	fail "restored in place: index.php $(stat -c %U:%G "$sd/app/index.php"), uploads/u $(stat -c %U:%G "$sd/app/uploads/u")"
+[ "$(stat -c '%U:%G %a' "$sd/.cairn/site.json" 2>&1)" = "root:root 600" ] || fail "restored .cairn/site.json: $(stat -c '%U:%G %a' "$sd/.cairn/site.json" 2>&1)"
+[ $((0$(stat -c %a "$sd/app") & 02000)) -ne 0 ] || fail "app/ lost its setgid bit: $(stat -c %a "$sd/app")"
+[ "$(stat -c %a "$acc/shared") $(stat -c %a "$acc/shared/f") $(cat "$acc/shared/f")" = "2770 660 s" ] ||
+	fail "the shared directory came back as $(stat -c %a "$acc/shared") $(stat -c %a "$acc/shared/f" 2>&1)"
+[ -z "$(find "$sd" -name '.cairn-unpack-*')" ] || fail "temporary files left: $(find "$sd" -name '.cairn-unpack-*')"
+out=$(curl -s --cacert /root/pebble-root.pem --resolve site.test:443:127.0.0.1 https://site.test/)
+[ "$out" = "php site, uploads=yes" ] || fail "PHP site after the restore in place: $out"
+runuser -u cw-site-test-run -- touch "$sd/app/uploads/after-restore" || fail "the runner cannot write uploads/ after the restore"
+labels=""
+[ "$selinux" = yes ] && labels=", SELinux types as made directly ($(setype "$sd/app/index.php"), $(setype "$sd/app/uploads/u"))"
+step "restored in place: owners (runner's file to cw-site-test-run), 2770 and 660 modes, app/ setgid$labels as before; site directory untouched, .cairn/site.json root 600; the site serves and its runner writes uploads/"
+
+# The same backup into another site: what was the runner's goes to that
+# site's runner, the rest to its owner, all in its group; served from
+# there by that site's PHP-FPM, which can write the restored uploads/x.txt.
+follow POST /api/v1/sites "{\"type\":\"php\",\"domains\":[\"blog.test\"],\"php\":\"$php\",\"writable\":[\"uploads\"]}"
+bd=/srv/www/blog-test
+bgrp=$(stat -c %G "$bd/app") broot=$(fattr "$bd")
+runuser -u cw-blog-test -- touch "$bd/app/made-here"
+runuser -u cw-blog-test-run -- touch "$bd/app/uploads/made-here"
+follow POST "/api/v1/backups/plans/$plan/restore" "{\"name\":\"$site_file\",\"dest\":{\"root\":\"sites\",\"path\":\"blog-test\"},\"overwrite\":true}"
+o=$(stat -c %U:%G "$bd/app/index.php" "$bd/app/acc/shared" "$bd/app/uploads" "$bd/app/uploads/u" "$bd/app/uploads/x.txt" | tr '\n' ' ')
+[ "$o" = "cw-blog-test:$bgrp cw-blog-test:$bgrp cw-blog-test-run:$bgrp cw-blog-test-run:$bgrp cw-blog-test-run:$bgrp " ] ||
+	fail "restored into blog-test: index.php, acc/shared, uploads, uploads/u, uploads/x.txt are $o"
+[ "$(stat -c '%U:%G %a' "$bd/.cairn/site.json" 2>&1)" = "root:root 600" ] || fail "restored into blog-test: .cairn/site.json $(stat -c '%U:%G %a' "$bd/.cairn/site.json" 2>&1)"
+[ "$(fattr "$bd")" = "$broot" ] || fail "the restore changed $bd: $(fattr "$bd"), was $broot"
+[ "$(setype "$bd/app/index.php") $(setype "$bd/app/uploads/u")" = "$(setype "$bd/app/made-here") $(setype "$bd/app/uploads/made-here")" ] ||
+	fail "restored files have other SELinux types than files made there: $(ls -Z "$bd/app" "$bd/app/uploads")"
+out=$(curl -s --resolve blog.test:80:127.0.0.1 http://blog.test/)
+[ "$out" = "php site, uploads=yes" ] || fail "blog.test after the restore: $out"
+labels=""
+[ "$selinux" = yes ] && labels=", SELinux types as made there"
+step "restored into another site: cw-blog-test and cw-blog-test-run$labels; blog.test serves it and writes its uploads/"
 
 # Installed lines: services, a PHP extension and configuration files, with
 # systemd. A restart that fails with a broken file puts the old one back.
@@ -263,8 +654,13 @@ save_config() { # software line config content-file -> sets job_state
 	body=$(python3 -c 'import json,sys; print(json.dumps({"content": open(sys.argv[1]).read(), "base": sys.argv[2]}))' "$4" "$sha")
 	follow PUT "$url" "$body"
 }
+# Saved files keep their mode, owner and SELinux label (copied onto the
+# new file through its descriptor): nginx.conf here, redis.conf and the
+# MariaDB server's file further down.
 cp /etc/nginx/nginx.conf /root/nginx.conf.new && printf '\n# acceptance\n' >>/root/nginx.conf.new
+a0=$(fattr /etc/nginx/nginx.conf)
 save_config nginx "$nginx_line" nginx.conf /root/nginx.conf.new
+[ "$(fattr /etc/nginx/nginx.conf)" = "$a0" ] || fail "nginx.conf was $a0, is $(fattr /etc/nginx/nginx.conf) after the save"
 grep_q "systemctl reload nginx" /root/job.log || fail "nginx not reloaded: $(tail -5 /root/job.log)"
 out=$(curl -s --cacert /root/pebble-root.pem --resolve site.test:443:127.0.0.1 https://site.test/)
 [ "$out" = "php site, uploads=yes" ] || fail "PHP site after the nginx.conf change: $out"
@@ -285,6 +681,80 @@ cmp -s /root/redis.orig "$redis_conf" || fail "$redis_conf not put back"
 systemctl is-active --quiet "$redis_unit" ||
 	fail "$redis_unit not running after the rollback: $(systemctl show -p ActiveState -p Result -p Restart -p NRestarts "$redis_unit" | tr '\n' ' ')"
 step "installed lines: nginx restarted, PHP $php has intl (PHP-FPM reloaded), nginx.conf saved and reloaded, a broken $(basename "$redis_conf") rolled back with $redis_unit running"
+
+# A good redis.conf and the MariaDB server's file saved, with what
+# nginx.conf showed: mode, owner and label as they were. MariaDB's file is
+# the one its source has (50-server.cnf, server.cnf or mariadb-server.cnf).
+config_body() { python3 -c 'import json, sys; print(json.dumps({"content": open(sys.argv[1]).read(), "base": sys.argv[2]}))' "$1" "$2"; }
+cp "$redis_conf" /root/redis.good && printf '\n# acceptance\n' >>/root/redis.good
+a0=$(fattr "$redis_conf")
+save_config "$redis_sw" "$redis_line" "$(basename "$redis_conf")" /root/redis.good
+cmp -s /root/redis.good "$redis_conf" || fail "$redis_conf not saved"
+[ "$(fattr "$redis_conf")" = "$a0" ] || fail "$redis_conf was $a0, is $(fattr "$redis_conf") after the save"
+systemctl is-active --quiet "$redis_unit" || fail "$redis_unit not running after a good save"
+read -r my_line my_conf my_path < <(api "$base/api/v1/software" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+o = [o for s in d["software"] if s["id"] == "mariadb" for o in s["offers"] if o["installed"]][0]
+print(o["line"], o["configs"][0]["id"], o["configs"][0]["path"])') || fail "the MariaDB server's configuration file: $(api "$base/api/v1/software" | head -c 400)"
+cp "$my_path" /root/my.cnf.new && printf '\n# acceptance\n' >>/root/my.cnf.new
+a0=$(fattr "$my_path")
+save_config mariadb "$my_line" "$my_conf" /root/my.cnf.new
+cmp -s /root/my.cnf.new "$my_path" || fail "$my_path not saved"
+[ "$(fattr "$my_path")" = "$a0" ] || fail "$my_path was $a0, is $(fattr "$my_path") after the save"
+[ "$(mariadb -ushopper -pshop-password-1 shop -Nse 'SELECT count(*) FROM t')" = 3 ] || fail "MariaDB after saving $my_path"
+labels="mode and owner"
+[ "$selinux" = yes ] && labels="mode, owner and SELinux label"
+step "nginx.conf, $(basename "$redis_conf") and $my_path saved with their $labels kept; $redis_unit and MariaDB running"
+
+# A service that does not start again with the previous file either: its
+# program unrunnable while a broken file is saved. The file is put back,
+# the job says the service is not running (pkg.config_restore_not_running).
+redis_bin=$(systemctl show -p ExecStart --value "$redis_unit" | sed -n 's/.*path=\([^ ;]*\).*/\1/p' | head -1)
+redis_bin=$(readlink -f "$redis_bin" || true)
+[ -f "$redis_bin" ] || fail "the program of $redis_unit: $(systemctl show -p ExecStart "$redis_unit")"
+bin_mode=$(stat -c %a "$redis_bin")
+{ cat /root/redis.good; printf 'bogus_directive 1\n'; } >/root/redis.bad
+url="/api/v1/software/$redis_sw/lines/$redis_line/configs/$(basename "$redis_conf")"
+sha=$(api "$base$url" | json 'd["sha256"]')
+chmod 000 "$redis_bin"
+run_to_end PUT "$url" "$(config_body /root/redis.bad "$sha")"
+chmod "$bin_mode" "$redis_bin"
+code=$(job_err) svc=$(job_err service)
+job_log >/root/job-full.log
+systemctl reset-failed "$redis_unit" 2>/dev/null || true
+systemctl start "$redis_unit" || true
+for _ in $(seq 30); do systemctl is-active --quiet "$redis_unit" && break; sleep 1; done
+[ "$job_state" = failed ] && [ "$code" = pkg.config_restore_not_running ] ||
+	fail "saving a broken file with $redis_bin unrunnable: $job_state $code; $(tail -20 /root/job-full.log)"
+[ "${svc%.service}" = "${redis_unit%.service}" ] || fail "the error names the service $svc, not $redis_unit"
+{ grep_q 'with the previous file' /root/job-full.log && grep_q 'did not start again' /root/job-full.log; } ||
+	fail "the log does not say the service was started with the previous file and did not start: $(tail -20 /root/job-full.log)"
+cmp -s /root/redis.good "$redis_conf" || fail "$redis_conf not put back"
+systemctl is-active --quiet "$redis_unit" || fail "$redis_unit does not run again once its program does: $(systemctl status "$redis_unit" --no-pager 2>&1 | tail -10)"
+step "a broken $(basename "$redis_conf") while $redis_unit cannot start: the file put back, pkg.config_restore_not_running; running again once its program is"
+
+# The account that owns the configuration's directory swaps the file for
+# a link to /etc/shadow: the panel neither reads it nor saves over it
+# (pkg.config_unsafe, reason link); /etc/shadow stays as it was.
+rdir=$(dirname "$redis_conf")
+rown=$(stat -c %U "$rdir")
+as_rown() { if [ "$rown" = root ]; then "$@"; else runuser -u "$rown" -- "$@"; fi; }
+shadow() { stat -c '%i %a %U:%G %s %Y %Z' /etc/shadow; sha256sum </etc/shadow; }
+shadow0=$(shadow)
+as_rown mv "$redis_conf" "$rdir/acc.bak"
+as_rown ln -s /etc/shadow "$redis_conf"
+r1=$(api "$base$url")
+r2=$(api -X PUT "$base$url" -d "{\"content\":\"x\\n\",\"base\":\"$(sha256sum </etc/shadow | cut -d' ' -f1)\"}")
+as_rown rm -f "$redis_conf"
+as_rown mv "$rdir/acc.bak" "$redis_conf"
+[ "$(printf '%s' "$r1" | err_code)" = pkg.config_unsafe ] && [ "$(printf '%s' "$r1" | json 'd["error"]["params"]["reason"]')" = link ] ||
+	fail "reading $redis_conf as a link to /etc/shadow: $(printf '%s' "$r1" | head -c 300)"
+! printf '%s' "$r1" | grep_q 'root:' || fail "the panel showed /etc/shadow"
+[ "$(printf '%s' "$r2" | err_code)" = pkg.config_unsafe ] || fail "saving $redis_conf as a link to /etc/shadow: $r2"
+[ "$(shadow)" = "$shadow0" ] || fail "/etc/shadow changed: was $shadow0, is $(shadow)"
+{ cmp -s /root/redis.good "$redis_conf" && systemctl is-active --quiet "$redis_unit"; } || fail "$redis_conf not back, or $redis_unit not running"
+step "$redis_conf swapped for a link to /etc/shadow (as $rown): reading and saving refused (pkg.config_unsafe, link), /etc/shadow untouched"
 
 # The firewall: changes confirmed over a new connection; SSH stays
 # reachable (run.sh logs in again afterwards).

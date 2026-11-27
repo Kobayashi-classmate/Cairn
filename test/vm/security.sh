@@ -6,11 +6,19 @@
 # (run over SSH with nobody at a terminal: the connection it runs in stays
 # open), changes confirmed over a new connection, one rolled back by its
 # timer, one whose timer was lost taken over the way a boot does, a rollback
-# that fails and is tried again; the SSH port moved in two steps (and back;
-# the old port only closes by itself once the new one was reached from
-# outside), a port set on ssh.socket, keys, the login log; host
-# name, time zone, swap, updates, automatic updates and a switch of the
-# system source with its restore.
+# that fails and is tried again (with its notifications), an empty state
+# file, a firewall switched off or unloaded outside the panel; the SSH port
+# moved in two steps (and back; the old port only closes by itself once the
+# new one was reached from outside, and never while the new one does not
+# answer), ports set on ssh.socket, sshd -T's format, keys added and made
+# on the server, the login log (and lines forged into it), nobody locked
+# out by a setting or a deleted key; host name, time zone, swap, updates
+# (the package manager in a unit of its own, which outlives a helper
+# restart, can be canceled, and keeps the server from restarting),
+# automatic updates (needrestart leaves the unit alone), a switch of the
+# system source with its restore; terminals (their unit, shells that
+# ignore the hang-up, a site owner kept off TCP ports) and scheduled tasks
+# (a site owner's, a URL task's log without the query).
 #
 #   security.sh          the checks; the panel stays installed, with two
 #                        listeners (8081 allowed, 8083 not) for run.sh to
@@ -31,9 +39,22 @@ fail() {
 		printf -- '--- recent AVC denials:\n%s\n' "${d:-(none)}" >&2
 	fi
 	tail -30 /root/install.log >&2 2>/dev/null || true
-	journalctl -u cairn-web -u cairn-helper -u 'cairn-fw-*' -u 'cairn-ssh-*' --no-pager -n 80 >&2 || true
+	journalctl -u cairn-web -u cairn-helper -u 'cairn-fw-*' -u 'cairn-ssh-*' -u cairn-pkg --no-pager -n 80 >&2 || true
 	exit 1
 }
+# What a section must put back should the script stop half-way through it
+# (tester's key, which host.sh logs in with; sshd's ports; files made
+# immutable; a masked reboot.target): set when the section changes it,
+# cleared when the section has put it back itself.
+undo=""
+on_exit() {
+	local u=$undo
+	undo=""
+	[ -n "$u" ] || return 0
+	printf -- '--- putting back: %s\n' "$u" >&2
+	eval "$u" >&2 || true
+}
+trap on_exit EXIT
 family=debian
 case " $ID ${ID_LIKE:-} " in *" rhel "* | *" fedora "* | *" rocky "* | *" almalinux "*) family=el ;; esac
 export DEBIAN_FRONTEND=noninteractive
@@ -166,6 +187,19 @@ run_job() { # method path body what
 	state=$(wait_job "$id")
 	[ "$state" = succeeded ] || { cat /root/job.log; api "$base/api/v1/jobs/$id" >&2; fail "$4: job $state"; }
 }
+# start_job starts a job without waiting for it; try_job waits and tells
+# how it ended: "state error-code".
+start_job() { # method path [body] -> job id
+	local r
+	r=$(api -X "$1" "$base$2" ${3:+-d "$3"})
+	printf '%s' "$r" | json 'd["job"]["id"]' 2>/dev/null || { printf 'FAIL: %s %s did not start a job: %s\n' "$1" "$2" "$r" >&2; return 1; }
+}
+job_error() { api "$base/api/v1/jobs/$1" | json '(d["job"].get("error") or {}).get("code", "")'; }
+try_job() { # method path [body] -> "state code"
+	local id
+	id=$(start_job "$@") || return 1
+	printf '%s %s\n' "$(wait_job "$id")" "$(job_error "$id")"
+}
 rules() {
 	case "$backend" in
 		nftables) nft list table inet cairn ;;
@@ -173,23 +207,39 @@ rules() {
 		firewalld) firewall-cmd --info-policy=cairn ;;
 	esac
 }
+# confirm keeps a pending firewall change as the page does: a second after
+# the change, then again while the server asks to retry (every curl run
+# opens a new connection, and only one opened from the second after the
+# change counts).
+confirm() { # pending change id
+	local r tries
+	sleep 1
+	for tries in $(seq 20); do
+		r=$(api -X POST "$base/api/v1/firewall/confirm" -d "{\"id\":\"$1\"}")
+		printf '%s' "$r" | grep_q '^{}' && return 0
+		printf '%s' "$r" | grep_q '"firewall.confirm_retry"' || fail "confirm: $r"
+		sleep 1.5
+	done
+	fail "confirm: still asked to retry after $tries tries: $r"
+}
+# The helper restarted, answering again; the firewall's state as a file.
+restart_helper() {
+	systemctl restart cairn-helper.service
+	for _ in $(seq 60); do
+		api "$base/api/v1/firewall" | json 'd["systemd"]' 2>/dev/null | grep_q True && return 0
+		sleep 1
+	done
+	fail "the helper did not answer after its restart"
+}
+fwstate=/var/lib/cairn-helper/firewall/state.json
+urlq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 
 # Firewall: a change is kept when confirmed over a new connection, and
-# rolled back by its timer when not. Only a connection opened from the
-# second after the change counts: confirm as the page does, a second
-# after the change, then again while the server asks to retry (every curl
-# run opens a new connection).
+# rolled back by its timer when not.
 r=$(api -X POST "$base/api/v1/firewall/rules" -d '{"action":"allow","protocol":"tcp","ports":["8081"],"note":"vm"}')
 pending=$(printf '%s' "$r" | json 'd["pending"]["id"]') || fail "rule: $r"
 systemctl list-timers --all | grep_q "cairn-fw-rollback-$pending" || fail "no rollback timer"
-sleep 1
-for tries in $(seq 20); do
-	r=$(api -X POST "$base/api/v1/firewall/confirm" -d "{\"id\":\"$pending\"}")
-	printf '%s' "$r" | grep_q '^{}' && break
-	printf '%s' "$r" | grep_q '"firewall.confirm_retry"' || fail "confirm: $r"
-	[ "$tries" -lt 20 ] || fail "confirm: still asked to retry after $tries tries: $r"
-	sleep 1.5
-done
+confirm "$pending"
 rules | grep_q 8081 || fail "rule 8081 missing"
 ! systemctl list-timers --all | grep_q "cairn-fw-rollback-$pending" || fail "rollback timer left after the confirmation"
 r=$(api -X POST "$base/api/v1/firewall/rules" -d '{"action":"allow","protocol":"tcp","ports":["8083"]}')
@@ -239,6 +289,7 @@ pending=$(printf '%s' "$r" | json 'd["pending"]["id"]') || fail "rule 8086: $r"
 chattr +i $locked || fail "chattr +i $locked"
 # shellcheck disable=SC2086
 unlock() { chattr -i $locked; }
+undo=unlock
 r=$(api -X POST "$base/api/v1/firewall/rollback" -d "{\"id\":\"$pending\"}")
 printf '%s' "$r" | grep_q '"firewall.rollback_failed"' || { unlock; fail "a rollback that cannot work answered: $r"; }
 api "$base/api/v1/firewall" | json "d[\"pending\"][\"id\"] == \"$pending\" and d[\"pending\"][\"rollbackFailed\"][\"attempts\"] >= 1 and (d[\"lastRollback\"] or {}).get(\"id\") != \"$pending\"" |
@@ -253,14 +304,215 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 printf '%s' "$ov" | grep_q '"firewall.rollback_failed"' || { unlock; fail "the overview does not show the failed rollback: $ov"; }
 unlock
+undo=""
 # (Its own timer may have got there first once the files could be written.)
 api -X POST "$base/api/v1/firewall/rollback" -d "{\"id\":\"$pending\"}" | grep -E '^\{\}|"firewall.no_pending"' >/dev/null || fail "the second rollback: $(api "$base/api/v1/firewall")"
 api "$base/api/v1/firewall" | json "d[\"pending\"] is None and d[\"lastRollback\"][\"id\"] == \"$pending\"" | grep_q True || fail "after the second rollback: $(api "$base/api/v1/firewall")"
 ! rules | grep_q 8086 || fail "rule 8086 still there after the second rollback"
 step "firewall: a rollback that failed stayed pending with the failure on record (overview: firewall.rollback_failed); the retry rolled it back"
 
+# The same failure left to the change's own timer, with a notification
+# channel (ACC-045): a webhook to a receiver on this host that writes down
+# every message, subscribed to the firewall's and SSH's events (the SSH
+# login checks below use it too). Nobody rolls the change back this time:
+# the timer tries three times, 10 and 30 seconds apart, and gives up with
+# the unit failed and three attempts on record; the panel sends a critical
+# firewall.rollback_failed. Once the files can be written again,
+# cairn-firewall-recover.service (what runs at boot) rolls the change back,
+# and firewall.rolled_back goes out.
+hooklog=/root/hook.log
+cat >/root/cairn-vm-hook.py <<'EOF'
+import http.server
+import sys
+
+
+class Hook(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with open(sys.argv[2], "ab") as f:
+            f.write(body.replace(b"\n", b" ") + b"\n")
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Hook).serve_forever()
+EOF
+nohup python3 /root/cairn-vm-hook.py 8095 "$hooklog" >/dev/null 2>&1 &
+hookpid=$!
+for _ in $(seq 30); do curl -s -o /dev/null --data-binary '{}' http://127.0.0.1:8095/ && break; sleep 0.5; done
+: >"$hooklog"
+r=$(api -X POST "$base/api/v1/notify/channels" -d '{"type":"webhook","name":"vm receiver","locale":"en","enabled":true,"events":["firewall.","ssh."],"minLevel":"info","config":{"url":"http://127.0.0.1:8095/"}}')
+channel=$(printf '%s' "$r" | json 'd["channel"]["id"]') || fail "notification channel: $r"
+code=$(api -o /root/notify-test.json -w '%{http_code}' -X POST "$base/api/v1/notify/channels/$channel/test")
+[ "$code" = 204 ] || fail "test message: $code $(cat /root/notify-test.json)"
+for _ in $(seq 20); do [ -s "$hooklog" ] && break; sleep 0.5; done
+[ -s "$hooklog" ] || fail "the test message did not reach the receiver"
+notified() { # event seconds [text]: a message for the event (with the text) reached the receiver
+	for _ in $(seq "$2"); do
+		grep -F "\"event\":\"$1\"" "$hooklog" | grep_q -F -- "${3:-}" && return 0
+		sleep 1
+	done
+	return 1
+}
+levels() { api "$base/api/v1/notify/deliveries?limit=100" | json "' '.join(x['level'] for x in d['deliveries'] if x['event'] == '$1')"; }
+r=$(api -X POST "$base/api/v1/firewall/rules" -d '{"action":"allow","protocol":"tcp","ports":["8092"]}')
+pending=$(printf '%s' "$r" | json 'd["pending"]["id"]') || fail "rule 8092: $r"
+# shellcheck disable=SC2086
+chattr +i $locked || fail "chattr +i $locked"
+undo=unlock
+attempts=0
+for _ in $(seq 240); do
+	attempts=$(api "$base/api/v1/firewall" | json '((d["pending"] or {}).get("rollbackFailed") or {}).get("attempts", 0)' 2>/dev/null) || attempts=0
+	[ "$attempts" -ge 3 ] && break
+	sleep 1
+done
+[ "$attempts" = 3 ] || { unlock; fail "the timer's tries: $attempts attempts on record, want 3: $(api "$base/api/v1/firewall")"; }
+for _ in $(seq 60); do systemctl is-active --quiet "cairn-fw-rollback-$pending.service" || break; sleep 1; done
+journalctl -u "cairn-fw-rollback-$pending.service" -o short-unix --no-pager >/root/rollback-unit.log 2>&1 || true
+[ "$(grep -c 'undoing a firewall change failed' /root/rollback-unit.log || true)" = 3 ] ||
+	{ unlock; cat /root/rollback-unit.log >&2; fail "the rollback unit did not log three failed tries"; }
+grep -E "Failed with result|status=1/FAILURE" /root/rollback-unit.log >/dev/null || { unlock; cat /root/rollback-unit.log >&2; fail "the rollback unit did not end as failed"; }
+read -r gap1 gap2 <<<"$(awk '/undoing a firewall change failed/ { t[++n] = $1 } END { printf "%d %d\n", t[2] - t[1], t[3] - t[2] }' /root/rollback-unit.log)"
+[ "$gap1" -ge 9 ] && [ "$gap2" -ge 29 ] || { unlock; cat /root/rollback-unit.log >&2; fail "the tries were ${gap1}s and ${gap2}s apart, want 10 s and 30 s at least"; }
+rules | grep_q 8092 || { unlock; fail "rule 8092 is gone although its rollback failed"; }
+notified firewall.rollback_failed 100 || { unlock; cat "$hooklog" >&2; fail "no firewall.rollback_failed notification: $(api "$base/api/v1/notify/deliveries")"; }
+levels firewall.rollback_failed | grep_q critical || { unlock; fail "firewall.rollback_failed is not critical: $(api "$base/api/v1/notify/deliveries")"; }
+unlock
+undo=""
+systemctl start cairn-firewall-recover.service
+api "$base/api/v1/firewall" | json "d[\"pending\"] is None and d[\"lastRollback\"][\"id\"] == \"$pending\" and not d[\"lastRollback\"].get(\"requested\")" |
+	grep_q True || fail "cairn-firewall-recover.service did not roll the change back: $(api "$base/api/v1/firewall")"
+! rules | grep_q 8092 || fail "rule 8092 still there after the recovery"
+notified firewall.rolled_back 100 || { cat "$hooklog" >&2; fail "no firewall.rolled_back notification: $(api "$base/api/v1/notify/deliveries")"; }
+step "firewall: the timer of a change it could not undo tried 3 times (${gap1}s, ${gap2}s apart) and failed; a critical firewall.rollback_failed and, after cairn-firewall-recover.service rolled it back, firewall.rolled_back reached a webhook"
+
+# An empty state file, as a write cut short by a power cut used to leave
+# (ACC-048): the firewall page still loads, the helper says so once (the
+# warning of the process started on it, however often it reads the file),
+# a rule is accepted and the file is valid JSON again. A firewall that runs
+# on its own (ufw, firewalld) applies the rule as a change, which is
+# rolled back; then the real state is put back and the helper's start
+# brings the rules in place up to it.
+cp -a "$fwstate" /root/fw-state.json
+undo="cp -a /root/fw-state.json $fwstate; systemctl restart cairn-helper.service"
+t0=$(date +%s)
+: >"$fwstate"
+restart_helper
+for _ in 1 2 3; do
+	code=$(api -o /root/fw.json -w '%{http_code}' "$base/api/v1/firewall")
+	[ "$code" = 200 ] || fail "the firewall page on an empty state file: $code $(cat /root/fw.json)"
+done
+pid=$(systemctl show -p MainPID --value cairn-helper.service)
+n=0
+for _ in $(seq 20); do
+	n=$(journalctl _PID="$pid" --since "@$t0" --no-pager | grep -c "state file is empty" || true)
+	[ "$n" -ge 1 ] && break
+	sleep 1
+done
+[ "$n" = 1 ] || fail "the helper said $n times that the state file is empty, want once"
+r=$(api -X POST "$base/api/v1/firewall/rules" -d '{"action":"allow","protocol":"tcp","ports":["8091"]}')
+printf '%s' "$r" | json '"pending" in d' | grep_q True || fail "a rule on the empty state file: $r"
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if any(r["ports"] == ["8091"] for r in d.get("rules") or []) else 1)' "$fwstate" ||
+	fail "the state file after the rule: $(cat "$fwstate")"
+p=$(printf '%s' "$r" | json '(d["pending"] or {}).get("id", "")')
+if [ -n "$p" ]; then
+	api -X POST "$base/api/v1/firewall/rollback" -d "{\"id\":\"$p\"}" | grep_q '^{}' || fail "rolling back the rule on the empty state"
+fi
+cp -a /root/fw-state.json "$fwstate"
+restart_helper
+undo=""
+for _ in $(seq 60); do rules | grep_q 8081 && break; sleep 1; done
+rules | grep_q 8081 || fail "rule 8081 not back in place after the state was put back"
+api "$base/api/v1/firewall" | json 'd["enabled"] and d["loaded"] and d["pending"] is None' | grep_q True || fail "after the state was put back: $(api "$base/api/v1/firewall")"
+step "firewall: an empty state file: the page loads, the helper warned once, a rule was accepted$([ -n "$p" ] && echo ' (as a change, rolled back)') and the file is valid JSON; the real state put back"
+
+# Cairn's nftables table removed outside the panel (ACC-047): the helper's
+# start does not put it back (its rules deny by default, and nobody asked
+# for them), the page tells the firewall is on with its rules not in
+# force, a change of the SSH port (which updates the firewall) leaves the
+# table out too, and starting cairn-firewall.service brings it back.
+if [ "$backend" = nftables ]; then
+	systemctl stop cairn-firewall.service
+	undo="systemctl start cairn-firewall.service"
+	! nft list table inet cairn >/dev/null 2>&1 || fail "the table is still there after cairn-firewall.service stopped"
+	t0=$(date +%s)
+	restart_helper
+	sleep 5
+	! nft list table inet cairn >/dev/null 2>&1 || fail "the helper put the table back at its start"
+	! journalctl -u cairn-helper.service --since "@$t0" --no-pager | grep_q "rewritten in this version's form" || fail "the helper rewrote the rules of a table that is gone"
+	[ "$(api "$base/api/v1/firewall" | json '(d["enabled"], d["loaded"])')" = "(True, False)" ] || fail "the page: $(api "$base/api/v1/firewall")"
+	run_job POST /api/v1/ssh/port '{"port":2222,"closeAfterMinutes":5}' "ssh port 2222 while the table is gone"
+	! nft list table inet cairn >/dev/null 2>&1 || fail "the SSH port change put the table back"
+	run_job POST /api/v1/ssh/port/cancel '' "ssh port cancel while the table is gone"
+	! nft list table inet cairn >/dev/null 2>&1 || fail "the SSH port cancel put the table back"
+	systemctl start cairn-firewall.service
+	undo=""
+	rules | grep_q 8081 || fail "the table came back without rule 8081"
+	api "$base/api/v1/firewall" | json 'd["enabled"] and d["loaded"]' | grep_q True || fail "after cairn-firewall.service started: $(api "$base/api/v1/firewall")"
+	step "firewall: the nftables table removed outside the panel stayed out after a helper restart and an SSH port change (page: on, rules not in force); cairn-firewall.service brought it back"
+else
+	step "firewall: the nftables table removed outside the panel: the backend is $backend, skipped"
+fi
+
+# ufw switched off outside the panel (ACC-046, Ubuntu; Debian 13 with ufw
+# installed is a manual check): the helper's start records the firewall as
+# off and says so, nothing switches Cairn's own nftables table on in its
+# place, and a rule is only stored. Switched on again from the panel, as a
+# change confirmed like any other, with the rules on record.
+if [ "$backend" = ufw ]; then
+	ufw disable >/dev/null
+	undo="ufw --force enable >/dev/null"
+	t0=$(date +%s)
+	restart_helper
+	off=""
+	for _ in $(seq 30); do
+		off=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["enabled"])' "$fwstate" 2>/dev/null) || off=""
+		[ "$off" = False ] && break
+		sleep 1
+	done
+	[ "$off" = False ] || fail "the state file still says the firewall is on: $(cat "$fwstate")"
+	! nft list table inet cairn >/dev/null 2>&1 || fail "Cairn's nftables table was switched on in place of ufw"
+	[ "$(systemctl is-enabled cairn-firewall.service 2>/dev/null || true)" != enabled ] || fail "cairn-firewall.service was enabled"
+	journalctl -u cairn-helper.service --since "@$t0" --no-pager | grep_q 'the firewall was switched off outside the panel' || fail "the helper did not say the firewall was switched off"
+	api "$base/api/v1/firewall" | json 'not d["enabled"]' | grep_q True || fail "the page shows the firewall on: $(api "$base/api/v1/firewall")"
+	r=$(api -X POST "$base/api/v1/firewall/rules" -d '{"action":"allow","protocol":"tcp","ports":["8089"]}')
+	printf '%s' "$r" | json 'd["pending"] is None' | grep_q True || fail "a rule while the firewall is off waits for confirmation: $r"
+	rid=$(api "$base/api/v1/firewall" | json '[x["id"] for x in d["rules"] if x["ports"] == ["8089"]][0]') || fail "rule 8089 not stored"
+	! nft list ruleset | grep_q 'table inet cairn' || fail "Cairn's nftables table appeared with the rule"
+	ufw status | grep_q 'Status: inactive' || fail "ufw was switched on by the rule"
+	api -X DELETE "$base/api/v1/firewall/rules/$rid" | json 'd["pending"] is None' | grep_q True || fail "deleting rule 8089"
+	id=$(start_job POST /api/v1/firewall/enable) || exit 1
+	[ "$(wait_job "$id")" = succeeded ] || { cat /root/job.log; fail "switching the firewall on again"; }
+	p=$(api "$base/api/v1/jobs/$id" | json 'd["job"]["params"]["pending"]') || fail "no pending change from switching on: $(api "$base/api/v1/jobs/$id")"
+	confirm "$p"
+	undo=""
+	ufw status | grep_q 'Status: active' || fail "ufw not active after switching on"
+	rules | grep_q 8081 || fail "rule 8081 not back after switching on"
+	step "firewall: ufw switched off outside the panel: recorded as off (no nftables table instead), a rule only stored; switched on again from the panel and confirmed"
+else
+	step "firewall: ufw switched off outside the panel: the backend is $backend, skipped (Debian 13 with ufw installed: manual)"
+fi
+
 # SSH: a second port next to 22, then back; then moved and back again.
 ssh_ports() { ss -Htln | awk '{print $4}' | grep -oE ':(22|2222)$' | sort -u | tr '\n' ' '; }
+# Another host: a network namespace of its own, whose address is not one of
+# this host's.
+netns_up() {
+	ip netns add cairn-probe
+	ip link add cairn-p0 type veth peer name cairn-p1
+	ip link set cairn-p1 netns cairn-probe
+	ip addr add 10.99.0.1/30 dev cairn-p0
+	ip link set cairn-p0 up
+	ip netns exec cairn-probe ip addr add 10.99.0.2/30 dev cairn-p1
+	ip netns exec cairn-probe ip link set cairn-p1 up
+}
+netns_down() {
+	ip netns del cairn-probe 2>/dev/null || true
+	ip link del cairn-p0 2>/dev/null || true
+}
 run_job POST /api/v1/ssh/port '{"port":2222,"closeAfterMinutes":5}' "ssh port 2222"
 [ "$(ssh_ports)" = ":22 :2222 " ] || fail "sshd ports: $(ssh_ports)"
 rules | grep_q 2222 || fail "firewall does not allow 2222"
@@ -281,29 +533,59 @@ api "$base/api/v1/ssh" | json 'd["pending"]["held"]' | grep_q unreached || { jou
 rules | grep -E '(^|[^0-9])22([^0-9]|$)' >/dev/null || fail "the firewall closed port 22"
 run_job POST /api/v1/ssh/port/cancel '' "ssh port cancel while held"
 [ "$(ssh_ports)" = ":22 " ] || fail "after the cancel: $(ssh_ports)"
-# Again, this time with a connection to 2222 from another host: a network
-# namespace of its own, whose address is not one of this host's.
+# Again, this time with a connection to 2222 from another host.
 run_job POST /api/v1/ssh/port '{"port":2222,"closeAfterMinutes":5}' "ssh port 2222 a third time"
-ip netns add cairn-probe
-ip link add cairn-p0 type veth peer name cairn-p1
-ip link set cairn-p1 netns cairn-probe
-ip addr add 10.99.0.1/30 dev cairn-p0
-ip link set cairn-p0 up
-ip netns exec cairn-probe ip addr add 10.99.0.2/30 dev cairn-p1
-ip netns exec cairn-probe ip link set cairn-p1 up
+netns_up
 ip netns exec cairn-probe timeout 40 bash -c 'exec 3<>/dev/tcp/10.99.0.1/2222 && head -c 4 <&3 && sleep 30' >/root/probe.log 2>&1 &
 for _ in $(seq 30); do api "$base/api/v1/ssh" | json '(d["pending"] or {}).get("reachedAt", 0) > 0' | grep_q True && break; sleep 1; done
 api "$base/api/v1/ssh" | json 'd["pending"]["reachedAt"] > 0' | grep_q True || { cat /root/probe.log >&2; fail "the connection from outside was not seen: $(api "$base/api/v1/ssh")"; }
 systemctl start cairn-ssh-port-close.service
 for _ in $(seq 30); do [ "$(ssh_ports)" = ":2222 " ] && break; sleep 1; done
 [ "$(ssh_ports)" = ":2222 " ] || { journalctl -u cairn-ssh-port-close.service --no-pager >&2; fail "after the timer: $(ssh_ports)"; }
-ip netns del cairn-probe
-ip link del cairn-p0 2>/dev/null || true
+netns_down
 run_job POST /api/v1/ssh/port '{"port":22,"closeAfterMinutes":5}' "ssh port back to 22"
 run_job POST /api/v1/ssh/port/finish '' "ssh port finish"
 [ "$(ssh_ports)" = ":22 " ] || fail "back on 22: $(ssh_ports)"
 sshd -T | grep_q '^port 22$' || fail "sshd -T"
 step "SSH: 2222 added next to 22 (firewall$( [ "$family" = el ] && echo ', SELinux')), cancelled; the timer's service kept 22 while nobody had reached 2222 from outside, and closed it once someone had; moved back to 22"
+
+# The new port does not answer (ACC-057): sshd stopped listening on it
+# behind the panel's back (its Port line taken out of the drop-in, sshd
+# reloaded). The timer's service keeps the old port and records why
+# ("not_listening"), and closing the old port by hand is refused too
+# (ssh.not_listening). With the drop-in put back, the move is cancelled.
+sshsvc=$(api "$base/api/v1/ssh" | json 'd["service"]')
+sshd_reload() {
+	if systemctl is-active --quiet ssh.socket; then
+		systemctl daemon-reload
+		systemctl restart ssh.socket
+	else
+		systemctl reload "$sshsvc"
+	fi
+}
+dropin=/etc/ssh/sshd_config.d/00-cairn.conf
+run_job POST /api/v1/ssh/port '{"port":2222,"closeAfterMinutes":5}' "ssh port 2222 (to stop answering)"
+cp -a "$dropin" /root/00-cairn.conf.saved
+undo="cp -a /root/00-cairn.conf.saved $dropin"
+sed -i '/^Port 2222$/d' "$dropin"
+sshd_reload
+for _ in $(seq 30); do [ "$(ssh_ports)" = ":22 " ] && break; sleep 1; done
+[ "$(ssh_ports)" = ":22 " ] || fail "sshd still listens on 2222 without its Port line: $(ssh_ports)"
+systemctl start cairn-ssh-port-close.service 2>/dev/null || true
+for _ in $(seq 60); do api "$base/api/v1/ssh" | json '(d["pending"] or {}).get("held")' | grep_q not_listening && break; sleep 1; done
+api "$base/api/v1/ssh" | json 'd["pending"]["held"]' | grep_q not_listening || { journalctl -u cairn-ssh-port-close.service --no-pager >&2; fail "the move is not held as not_listening: $(api "$base/api/v1/ssh")"; }
+[ "$(ssh_ports)" = ":22 " ] || fail "the old port was closed: $(ssh_ports)"
+rules | grep -E '(^|[^0-9])22([^0-9]|$)' >/dev/null || fail "the firewall closed port 22"
+read -r st code <<<"$(try_job POST /api/v1/ssh/port/finish)"
+[ "$st $code" = "failed ssh.not_listening" ] || fail "closing the old port while the new one does not answer: $st $code"
+[ "$(ssh_ports)" = ":22 " ] || fail "after the refused finish: $(ssh_ports)"
+cp -a /root/00-cairn.conf.saved "$dropin"
+undo=""
+run_job POST /api/v1/ssh/port/cancel '' "ssh port cancel (not answering)"
+[ "$(ssh_ports)" = ":22 " ] || fail "after the cancel: $(ssh_ports)"
+! rules | grep_q 2222 || fail "2222 still open after the cancel"
+api "$base/api/v1/ssh" | json 'd["pending"] is None' | grep_q True || fail "the move is still pending: $(api "$base/api/v1/ssh")"
+step "SSH: a new port sshd does not answer on: the timer's service kept 22 (held: not_listening), finishing by hand refused (ssh.not_listening); cancelled"
 
 # With socket activation the ports are the socket unit's: one set there
 # (as "systemctl edit ssh.socket" does) is kept open like the others,
@@ -311,16 +593,51 @@ step "SSH: 2222 added next to 22 (firewall$( [ "$family" = el ] && echo ', SELin
 if systemctl is-active --quiet ssh.socket; then
 	mkdir -p /etc/systemd/system/ssh.socket.d
 	printf '[Socket]\nListenStream=2223\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+	socket_back() {
+		rm -f /etc/systemd/system/ssh.socket.d/cairn-test.conf
+		rmdir /etc/systemd/system/ssh.socket.d 2>/dev/null || true
+		systemctl daemon-reload
+		systemctl restart ssh.socket
+	}
+	undo=socket_back
 	systemctl daemon-reload
 	systemctl restart ssh.socket
 	api "$base/api/v1/firewall" | json '2223 in d["sshPorts"] and 22 in d["sshPorts"]' | grep_q True || fail "the port of ssh.socket is not kept open: $(api "$base/api/v1/firewall" | json 'd["sshPorts"]')"
 	api "$base/api/v1/ssh" | json '2223 in d["ports"]' | grep_q True || fail "the SSH page does not list the port of ssh.socket"
-	rm -f /etc/systemd/system/ssh.socket.d/cairn-test.conf
-	rmdir /etc/systemd/system/ssh.socket.d 2>/dev/null || true
-	systemctl daemon-reload
-	systemctl restart ssh.socket
+	socket_back
+	undo=""
 	api "$base/api/v1/firewall" | json '2223 not in d["sshPorts"]' | grep_q True || fail "port 2223 stayed after the drop-in went"
 	step "SSH: a port set on ssh.socket (2223) shows on the firewall and SSH pages"
+
+	# The way the report did it (ACC-059): the socket's own list emptied and
+	# only 2223 left, so that sshd listens there alone. The ports kept open
+	# are sshd -T's (22) and the socket's (2223); once the rules are written
+	# again (here by the helper's start) 2223 answers from another host.
+	# Port 22 comes back with the drop-in gone.
+	mkdir -p /etc/systemd/system/ssh.socket.d
+	printf '[Socket]\nListenStream=\nListenStream=2223\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+	undo=socket_back
+	systemctl daemon-reload
+	systemctl restart ssh.socket
+	for _ in $(seq 20); do ss -Htln | awk '{print $4}' | grep_q ':2223$' && break; sleep 0.5; done
+	api "$base/api/v1/firewall" | json '2223 in d["sshPorts"] and 22 in d["sshPorts"]' | grep_q True || fail "with the socket on 2223 alone: $(api "$base/api/v1/firewall" | json 'd["sshPorts"]')"
+	restart_helper
+	for _ in $(seq 30); do rules | grep -E '(^|[^0-9])2223([^0-9]|$)' >/dev/null && break; sleep 1; done
+	rules | grep -E '(^|[^0-9])2223([^0-9]|$)' >/dev/null || fail "the firewall does not open 2223: $(rules)"
+	netns_up
+	ip netns exec cairn-probe timeout 20 bash -c 'exec 3<>/dev/tcp/10.99.0.1/2223 && head -c 4 <&3' >/root/probe.log 2>&1 || true
+	netns_down
+	[ "$(cat /root/probe.log)" = SSH- ] || fail "2223 does not answer from another host: $(cat /root/probe.log)"
+	socket_back
+	undo=""
+	for _ in $(seq 20); do ss -Htln | awk '{print $4}' | grep_q ':22$' && break; sleep 0.5; done
+	ss -Htln | awk '{print $4}' | grep_q ':22$' || fail "port 22 did not come back with the drop-in gone"
+	restart_helper
+	for _ in $(seq 30); do rules | grep -E '(^|[^0-9])2223([^0-9]|$)' >/dev/null || break; sleep 1; done
+	! rules | grep -E '(^|[^0-9])2223([^0-9]|$)' >/dev/null || fail "2223 still open with the drop-in gone"
+	step "SSH: ssh.socket on 2223 alone: 22 (sshd -T) and 2223 kept open, 2223 answered from another host; 22 back without the drop-in"
+else
+	step "SSH: ssh.socket is not active here: the ports of the socket unit skipped"
 fi
 
 run_job PUT /api/v1/ssh/settings '{"passwordAuthentication":false,"permitRootLogin":"no"}' "ssh settings"
@@ -333,12 +650,230 @@ k=$(cat /root/vmkey.pub)
 fp=$(api -X POST "$base/api/v1/ssh/keys" -d "{\"user\":\"tester\",\"key\":\"$k\"}" | json 'd["key"]["fingerprint"]') || fail "add key"
 api "$base/api/v1/ssh/keys?user=tester" | grep_q "$fp" || fail "key not listed"
 [ "$(stat -c '%U %a' /home/tester/.ssh/authorized_keys)" = "tester 600" ] || fail "authorized_keys owner/mode"
-api -X DELETE "$base/api/v1/ssh/keys?user=tester&fingerprint=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$fp")" | grep_q '^{}' || fail "delete key"
+api -X DELETE "$base/api/v1/ssh/keys?user=tester&fingerprint=$(urlq "$fp")" | grep_q '^{}' || fail "delete key"
 head -1 /home/tester/.ssh/authorized_keys | grep -qF "$key" || fail "the original key was lost"
 api "$base/api/v1/ssh/logins?limit=50" | json '[e for e in d["entries"] if e["user"] == "tester" and e["result"] == "accepted" and e["method"] == "publickey"][0]["ip"]' |
 	grep_q . || fail "login log: $(api "$base/api/v1/ssh/logins?limit=50")"
 run_job PUT /api/v1/ssh/settings '{"passwordAuthentication":true,"permitRootLogin":"prohibit-password"}' "ssh settings back"
 step "SSH: password and root login off and on again (sshd -T agrees); a key added and removed for tester; tester's publickey login in the log"
+
+# What the anti-lockout check reads from sshd -T (ACC-065): AllowUsers
+# values one per line, AuthorizedKeysFile's on one line, and the keys of
+# keyboard-interactive and PAM. A file of its own, read after Cairn's and
+# before the rest; sshd itself is not reloaded.
+fmt=/etc/ssh/sshd_config.d/01-cairn-vm-format.conf
+printf 'AllowUsers tester root\nAuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys2\n' >"$fmt"
+undo="rm -f $fmt"
+sshd -T >/root/sshd-T.txt 2>&1 || { rm -f "$fmt"; cat /root/sshd-T.txt >&2; fail "sshd -T"; }
+rm -f "$fmt"
+undo=""
+[ "$(grep -c '^allowusers ' /root/sshd-T.txt || true)" = 2 ] && grep_q '^allowusers tester$' /root/sshd-T.txt && grep_q '^allowusers root$' /root/sshd-T.txt ||
+	fail "sshd -T's AllowUsers: $(grep '^allowusers' /root/sshd-T.txt)"
+grep_q '^authorizedkeysfile \.ssh/authorized_keys \.ssh/authorized_keys2$' /root/sshd-T.txt || fail "sshd -T's AuthorizedKeysFile: $(grep '^authorizedkeysfile' /root/sshd-T.txt)"
+grep_q '^kbdinteractiveauthentication ' /root/sshd-T.txt && grep_q '^usepam ' /root/sshd-T.txt || fail "sshd -T has no kbdinteractiveauthentication or usepam"
+step "SSH: sshd -T prints AllowUsers one value per line, AuthorizedKeysFile on one line, kbdinteractiveauthentication and usepam"
+
+# A key pair made on the server (ACC-066): Ed25519 with a passphrase and
+# RSA (4096 bits) without; the public half is authorized at once, the
+# private half comes once, not to be stored (Cache-Control: no-store),
+# opens with the passphrase and is the public key's pair; the audit has
+# the user, the type and the fingerprint, nothing secret. Without a
+# step-up, and with an API token (which cannot step up), it is refused.
+tk=/home/tester/.ssh/authorized_keys
+n0=$(grep -c . "$tk")
+gen() { api -D /root/gen.h -X POST "$base/api/v1/ssh/keys/generate" -d "$1"; }
+private() { (umask 077 && python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["privateKey"])' >"$1"); }
+r=$(gen '{"user":"tester","type":"ed25519","passphrase":"vm-pass-phrase-77"}')
+gfp1=$(printf '%s' "$r" | json 'd["key"]["fingerprint"]') || fail "generate an Ed25519 key: $r"
+grep -qi '^cache-control: *no-store' /root/gen.h || fail "the private key may be stored: $(cat /root/gen.h)"
+[ "$(printf '%s' "$r" | json 'd["fileName"]')" = id_ed25519 ] || fail "file name: $r"
+pub=$(printf '%s' "$r" | json 'd["publicKey"]')
+printf '%s' "$r" | private /root/gen-ed
+[ "$(ssh-keygen -y -P vm-pass-phrase-77 -f /root/gen-ed | awk '{print $1, $2}')" = "$(printf '%s\n' "$pub" | awk '{print $1, $2}')" ] ||
+	fail "the private key does not open with its passphrase, or is not the public key's pair"
+! ssh-keygen -y -P wrong-pass -f /root/gen-ed >/dev/null 2>&1 || fail "the private key opens with a wrong passphrase"
+[ "$(grep -cF "$(printf '%s\n' "$pub" | awk '{print $2}')" "$tk")" = 1 ] || fail "the public key is not in tester's authorized_keys once"
+r=$(gen '{"user":"tester","type":"rsa"}')
+gfp2=$(printf '%s' "$r" | json 'd["key"]["fingerprint"]') || fail "generate an RSA key: $r"
+pub2=$(printf '%s' "$r" | json 'd["publicKey"]')
+printf '%s' "$r" | private /root/gen-rsa
+printf '%s\n' "$pub2" >/root/gen-rsa.pub
+[ "$(ssh-keygen -y -f /root/gen-rsa | awk '{print $1, $2}')" = "$(awk '{print $1, $2}' /root/gen-rsa.pub)" ] || fail "the RSA private key is not the public key's pair"
+[ "$(ssh-keygen -l -f /root/gen-rsa.pub | awk '{print $1}')" = 4096 ] || fail "RSA key: $(ssh-keygen -l -f /root/gen-rsa.pub)"
+grep_q -F "$(awk '{print $2}' /root/gen-rsa.pub)" "$tk" || fail "the RSA public key is not in tester's authorized_keys"
+api "$base/api/v1/audit?action=ssh.key_generate&limit=10" >/root/audit-gen.json
+grep_q -F "$gfp1" /root/audit-gen.json && grep_q -F "$gfp2" /root/audit-gen.json || fail "the audit lacks the fingerprints: $(cat /root/audit-gen.json)"
+api "$base/api/v1/audit?limit=100" >/root/audit-all.json
+! grep -E 'PRIVATE KEY|vm-pass-phrase-77' /root/audit-all.json >/dev/null || fail "the audit has a private key or the passphrase"
+# Without a step-up: a session of its own, signed in only.
+jar0=$jar
+jar=/root/jar-plain
+req -X POST "$base/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key | grep_q '"username":"admin"' || { jar=$jar0; fail "login without a step-up"; }
+code=$(req -o /root/gen-plain.json -w '%{http_code}' -X POST "$base/api/v1/ssh/keys/generate" -d '{"user":"tester","type":"ed25519"}')
+jar=$jar0
+rm -f /root/jar-plain /root/jar-plain.key
+[ "$code" = 403 ] && grep_q '"auth.step_up_required"' /root/gen-plain.json || fail "generating without a step-up: $code $(cat /root/gen-plain.json)"
+# An API token: the token alone, without the session's cookie, so not
+# through req.
+r=$(api -X POST "$base/api/v1/me/tokens" -d '{"name":"vm ssh","permissions":["ssh.read","ssh.manage"],"expiresInDays":1}')
+tok=$(printf '%s' "$r" | json 'd["token"]') || fail "API token: $r"
+tid=$(printf '%s' "$r" | json 'd["info"]["id"]')
+code=$(curl -sk -o /root/gen-token.json -w '%{http_code}' -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' \
+	-X POST "$base/api/v1/ssh/keys/generate" --data-binary '{"user":"tester","type":"ed25519"}')
+api -X DELETE "$base/api/v1/me/tokens/$tid" >/dev/null
+[ "$code" = 403 ] && grep_q '"auth.step_up_required"' /root/gen-token.json || fail "generating with an API token: $code $(cat /root/gen-token.json)"
+[ "$(grep -c . "$tk")" = $((n0 + 2)) ] || fail "tester's authorized_keys: $(grep -c . "$tk") keys, want $((n0 + 2))"
+for f in "$gfp1" "$gfp2"; do
+	api -X DELETE "$base/api/v1/ssh/keys?user=tester&fingerprint=$(urlq "$f")" | grep_q '^{}' || fail "deleting a generated key"
+done
+[ "$(grep -c . "$tk")" = "$n0" ] && head -1 "$tk" | grep -qF "$key" || fail "tester's authorized_keys after deleting the generated keys"
+rm -f /root/gen-ed /root/gen-rsa /root/gen-rsa.pub /root/gen.h
+step "SSH: key pairs made on the server (Ed25519 with a passphrase, RSA 4096): authorized at once, private key once with no-store, its pair; audit without secrets; refused without a step-up and to an API token"
+
+# The login log and its notifications (ACC-061, ACC-062). Lines forged
+# under sshd's names by another user go nowhere: neither into the log nor
+# out as ssh.login. Logins from another host, with a password: one that
+# works, a wrong password, an unknown user; their journal entries come
+# from sshd's unit, as root or sshd's own user (OpenSSH 10 writes some
+# through sshd-auth); the log has all three, and the successful one goes
+# out as ssh.login (the panel looks every minute).
+fake=www-data
+id -u www-data >/dev/null 2>&1 || fake=nobody
+t0=$(date +%s)
+runuser -u "$fake" -- logger -t sshd "Accepted publickey for root from 203.0.113.66 port 4242 ssh2"
+printf 'SYSLOG_IDENTIFIER=sshd-session\nMESSAGE=Accepted publickey for root from 203.0.113.67 port 4242 ssh2\n' | runuser -u "$fake" -- logger --journald
+sleep 1
+[ "$(journalctl --since "@$t0" --no-pager -o cat | grep -c '203\.0\.113\.6[67]' || true)" = 2 ] || fail "the forged lines are not in the journal"
+useradd -m -s /bin/bash sshprobe
+echo 'sshprobe:Vm-Probe-Pass-1' | chpasswd
+cat >/root/cairn-vm-askpass <<'EOF'
+#!/bin/sh
+printf '%s\n' "$CAIRN_VM_PW"
+EOF
+chmod 700 /root/cairn-vm-askpass
+sshpw() { # password user: one password login from the other host, running "true"
+	CAIRN_VM_PW="$1" SSH_ASKPASS=/root/cairn-vm-askpass SSH_ASKPASS_REQUIRE=force DISPLAY=none \
+		ip netns exec cairn-probe ssh -n -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+		-o ConnectTimeout=20 -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 \
+		"$2@10.99.0.1" true </dev/null
+}
+netns_up
+undo="netns_down; userdel -r sshprobe 2>/dev/null || true"
+sshpw Vm-Probe-Pass-1 sshprobe || fail "a password login of sshprobe from the other host"
+! sshpw wrong-password sshprobe 2>/dev/null || fail "a wrong password was accepted"
+! sshpw Vm-Probe-Pass-1 nosuchuser 2>/dev/null || fail "an unknown user logged in"
+netns_down
+sleep 2
+journalctl -o json --since "@$t0" --no-pager | python3 -c '
+import json, pwd, re, sys
+try:
+    uids = {"0", str(pwd.getpwnam("sshd").pw_uid)}
+except KeyError:
+    uids = {"0"}
+kinds, bad = set(), []
+for line in sys.stdin:
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    m = e.get("MESSAGE")
+    if not isinstance(m, str) or "10.99.0.2" not in m:
+        continue
+    kind = next((k for k, p in (("accepted", "Accepted "), ("failed", "Failed "), ("invalid", "Invalid user ")) if m.startswith(p)), None)
+    if kind is None:
+        continue
+    kinds.add(kind)
+    unit, uid = e.get("_SYSTEMD_UNIT", ""), e.get("_UID", "")
+    print(kind, e.get("SYSLOG_IDENTIFIER"), e.get("_COMM"), uid, unit)
+    if not re.match(r"^sshd?(@[^/]+)?\.service$", unit) or uid not in uids:
+        bad.append(m)
+if bad or kinds != {"accepted", "failed", "invalid"}:
+    print("lines from elsewhere:", bad, "kinds:", sorted(kinds))
+    sys.exit(1)
+' >/root/ssh-journal.txt || { cat /root/ssh-journal.txt >&2; fail "sshd's journal entries of the logins"; }
+comms=$(awk '{print $3}' /root/ssh-journal.txt | sort -u | tr '\n' ' ')
+for _ in $(seq 20); do
+	api "$base/api/v1/ssh/logins?limit=100" >/root/logins.json
+	python3 -c '
+import json, sys
+e = [(x["user"], x["result"]) for x in json.load(open(sys.argv[1]))["entries"] if x["ip"] == "10.99.0.2"]
+sys.exit(0 if {("sshprobe", "accepted"), ("sshprobe", "failed"), ("nosuchuser", "invalid_user")} <= set(e) else 1)' /root/logins.json && break
+	sleep 1
+done
+python3 -c '
+import json, sys
+e = [(x["user"], x["result"]) for x in json.load(open(sys.argv[1]))["entries"] if x["ip"] == "10.99.0.2"]
+sys.exit(0 if {("sshprobe", "accepted"), ("sshprobe", "failed"), ("nosuchuser", "invalid_user")} <= set(e) else 1)' /root/logins.json ||
+	fail "the login log lacks a login from the other host: $(cat /root/logins.json)"
+notified ssh.login 100 '"user":"sshprobe"' || { cat "$hooklog" >&2; fail "no ssh.login notification for sshprobe"; }
+grep -F '"event":"ssh.login"' "$hooklog" | grep -F '"user":"sshprobe"' | grep_q -F '10.99.0.2' || fail "the ssh.login notification: $(grep ssh.login "$hooklog")"
+! grep_q -F '203.0.113.6' /root/logins.json || fail "a forged line is in the login log"
+! grep_q -F '203.0.113.6' "$hooklog" || fail "a forged line went out as a notification"
+userdel -r sshprobe 2>/dev/null || userdel sshprobe
+undo=""
+! id sshprobe >/dev/null 2>&1 || fail "sshprobe is still there"
+code=$(api -o /dev/null -w '%{http_code}' -X DELETE "$base/api/v1/notify/channels/$channel")
+[ "$code" = 204 ] || fail "deleting the notification channel: $code"
+kill "$hookpid" 2>/dev/null || true
+step "SSH: logins from another host (accepted, wrong password, unknown user) from sshd's unit as root or sshd (${comms% }), in the log, ssh.login sent; forged sshd lines in neither"
+
+# Nobody is locked out (ACC-064): with root the only account that could
+# log in (a password, no key), root login "no" or "keys only" is refused
+# (ssh.no_login); with a key for root "keys only" goes through, and that
+# key cannot be deleted then; with root's password locked, root login
+# "yes" is refused. Meanwhile tester's key (host.sh logs in with it) is
+# moved aside, this connection staying; it is put back at the end, or by
+# the exit trap.
+others=$(api "$base/api/v1/ssh" | json '" ".join(u["name"] for u in d["users"] if u["name"] not in ("root", "tester"))')
+blocked=""
+for u in $others; do
+	h=$(getent shadow "$u" | cut -d: -f2)
+	case "$h" in "" | '!'* | '*'*) ;; *) blocked="$blocked $u" ;; esac
+	[ "$(api "$base/api/v1/ssh" | json "[x['keys'] for x in d['users'] if x['name'] == '$u'][0]")" = 0 ] || blocked="$blocked $u"
+done
+if [ -z "$blocked" ]; then
+	root_hash=$(getent shadow root | cut -d: -f2)
+	root_keys=no
+	[ ! -e /root/.ssh/authorized_keys ] || root_keys=yes
+	restore_logins() {
+		[ ! -e "$tk.cairn-vm" ] || mv -f "$tk.cairn-vm" "$tk"
+		usermod -p "$root_hash" root
+		if [ -e /root/.ssh/authorized_keys.cairn-vm ]; then
+			mv -f /root/.ssh/authorized_keys.cairn-vm /root/.ssh/authorized_keys
+		elif [ "$root_keys" = no ]; then
+			rm -f /root/.ssh/authorized_keys
+		fi
+	}
+	undo=restore_logins
+	mv "$tk" "$tk.cairn-vm"
+	[ "$root_keys" = no ] || mv /root/.ssh/authorized_keys /root/.ssh/authorized_keys.cairn-vm
+	echo 'root:Vm-Root-Pass-1' | chpasswd
+	api -X PUT "$base/api/v1/terminal/settings" -d '{"rootTerminal":true}' | json 'd["rootTerminal"]' | grep_q True || fail "root access on"
+	for v in no prohibit-password; do
+		read -r st code <<<"$(try_job PUT /api/v1/ssh/settings "{\"passwordAuthentication\":true,\"permitRootLogin\":\"$v\"}")"
+		[ "$st $code" = "failed ssh.no_login" ] || fail "root login '$v' while only root's password lets anyone in: $st $code"
+	done
+	rm -f /root/vmroot /root/vmroot.pub
+	ssh-keygen -q -t ed25519 -N '' -C vm-root -f /root/vmroot
+	rfp=$(api -X POST "$base/api/v1/ssh/keys" -d "{\"user\":\"root\",\"key\":\"$(cat /root/vmroot.pub)\"}" | json 'd["key"]["fingerprint"]') || fail "a key for root"
+	run_job PUT /api/v1/ssh/settings '{"passwordAuthentication":true,"permitRootLogin":"prohibit-password"}' "root login keys only, with a key for root"
+	r=$(api -X DELETE "$base/api/v1/ssh/keys?user=root&fingerprint=$(urlq "$rfp")")
+	printf '%s' "$r" | grep_q '"ssh.no_login"' || fail "deleting the only way in: $r"
+	grep_q -F "$(awk '{print $2}' /root/vmroot.pub)" /root/.ssh/authorized_keys || fail "root's key went although its deletion was refused"
+	rm -f /root/.ssh/authorized_keys /root/vmroot /root/vmroot.pub
+	passwd -l root >/dev/null
+	read -r st code <<<"$(try_job PUT /api/v1/ssh/settings '{"passwordAuthentication":true,"permitRootLogin":"yes"}')"
+	[ "$st $code" = "failed ssh.no_login" ] || fail "root login 'yes' with root's password locked and no key: $st $code"
+	restore_logins
+	undo=""
+	api -X PUT "$base/api/v1/terminal/settings" -d '{"rootTerminal":false}' | json 'd["rootTerminal"]' | grep_q False || fail "root access off"
+	head -1 "$tk" | grep -qF "$key" || fail "tester's key is not back"
+	[ "$(stat -c '%U %a' "$tk")" = "tester 600" ] || fail "tester's authorized_keys owner/mode after putting it back"
+	[ "$(api "$base/api/v1/ssh" | json 'd["permitRootLogin"], d["passwordAuthentication"]')" = "prohibit-password True" ] || fail "sshd's settings changed: $(api "$base/api/v1/ssh")"
+	step "SSH: with only root's password left, root login 'no' and 'keys only' refused (ssh.no_login); 'keys only' with a key for root accepted and that key's deletion refused; root login 'yes' with root's password locked refused"
+else
+	step "SSH: anti-lockout skipped: other accounts could log in ($blocked)"
+fi
 
 # Host.
 api -X PUT "$base/api/v1/host/hostname" -d '{"hostname":"cairn-vm"}' | grep_q '^{}' || fail "hostname"
@@ -359,26 +894,303 @@ step "host: host name, time zone, a 256 MiB swap file (0600, in fstab) and swapp
 # The package manager runs in a unit of its own (cairn-pkg.service), not in
 # the helper's sandbox, which hides the kernel modules: there a kernel
 # package cannot be installed and a rebuilt initramfs has no modules. An apt
-# hook tells what apt-get itself sees (Debian, Ubuntu).
+# hook tells what apt-get itself sees (Debian, Ubuntu). While the package
+# manager runs, what it runs in is written down (ACC-067): the unit's
+# control group, PID 1's mount namespace and bounding set, no seccomp, the
+# unit without a sandbox, and its time limit, 32 minutes for a refresh of
+# the indexes (ACC-068). On Debian and Ubuntu an apt hook holds apt-get
+# while $hold exists, so that it is seen for sure; on EL dnf is caught
+# while it runs.
 probe=/root/pkg-probe
+hold=/run/cairn-vm-hold
+pkgcg=/sys/fs/cgroup/system.slice/cairn-pkg.service
+# shellcheck disable=SC2016 # expanded by the hook's shell
+holdcmd='touch /run/cairn-vm-held; i=0; while [ -e /run/cairn-vm-hold ] && [ $i -lt 300 ]; do sleep 1; i=$((i+1)); done; rm -f /run/cairn-vm-held'
+pkg_procs() { for p in $(cat "$pkgcg/cgroup.procs" 2>/dev/null); do cat "/proc/$p/comm" 2>/dev/null || true; done; }
+# pkg_sample JOB: waits for the package manager in its unit (held by the
+# hook on Debian and Ubuntu) and writes down where it runs.
+pkg_sample() {
+	local pid="" any="" p i main
+	for i in $(seq 900); do
+		if [ "$family" != debian ] || [ -e /run/cairn-vm-held ]; then
+			for p in $(cat "$pkgcg/cgroup.procs" 2>/dev/null); do
+				any=${any:-$p}
+				case "$(cat "/proc/$p/comm" 2>/dev/null)" in apt-get | dnf*) pid=$p ;; esac
+			done
+		fi
+		[ -n "$pid" ] && break
+		if [ $((i % 10)) = 0 ]; then
+			case "$(api "$base/api/v1/jobs/$1" | json 'd["job"]["state"]' 2>/dev/null)" in succeeded | failed | canceled | interrupted) break ;; esac
+		fi
+		sleep 0.2
+	done
+	pid=${pid:-$any}
+	[ -n "$pid" ] || fail "the package manager was never seen in cairn-pkg.service (job $1: $(api "$base/api/v1/jobs/$1"))"
+	main=$(systemctl show -p MainPID --value cairn-pkg.service)
+	{
+		printf 'comm=%s\n' "$(cat "/proc/$pid/comm")"
+		printf 'cgroup=%s\n' "$(cat "/proc/$pid/cgroup")"
+		printf 'mnt=%s\n' "$(readlink "/proc/$pid/ns/mnt")"
+		printf 'capbnd=%s\n' "$(awk '/^CapBnd:/ {print $2}' "/proc/$pid/status")"
+		printf 'seccomp=%s\n' "$(awk '/^Seccomp:/ {print $2}' "/proc/$pid/status")"
+		systemctl show cairn-pkg.service -p RuntimeMaxUSec -p ProtectSystem -p ProtectKernelModules -p ProtectClock -p ProtectKernelLogs -p PrivateTmp
+		[ "$family" != el ] || printf 'label=%s\n' "$(ps -o label= -p "$main")"
+	} >/root/pkg-sample 2>&1 || true
+}
+pkg_check() { # time limit the unit must have
+	local s=/root/pkg-sample
+	grep_q '^cgroup=0::/system.slice/cairn-pkg.service$' "$s" &&
+		[ "$(sed -n 's/^mnt=//p' "$s")" = "$(readlink /proc/1/ns/mnt)" ] &&
+		[ "$(sed -n 's/^capbnd=//p' "$s")" = "$(awk '/^CapBnd:/ {print $2}' /proc/1/status)" ] &&
+		grep_q '^seccomp=0$' "$s" &&
+		grep_q "^RuntimeMaxUSec=$1\$" "$s" &&
+		[ "$(grep -cE '^(ProtectSystem|ProtectKernelModules|ProtectClock|ProtectKernelLogs|PrivateTmp)=no$' "$s")" = 5 ] ||
+		{ cat "$s" >&2; fail "the package manager's unit (want RuntimeMaxUSec=$1, no sandbox, PID 1's namespace and bounding set)"; }
+	if [ "$family" = el ]; then
+		grep_q '^label=.*:unconfined_service_t:' "$s" || { cat "$s" >&2; fail "run-pkg does not run as unconfined_service_t"; }
+	fi
+}
 : >/root/pkg-mark
+rm -f /run/cairn-vm-held
 if [ "$family" = debian ]; then
 	cat >/etc/apt/apt.conf.d/99cairn-vm-probe <<EOF
-APT::Update::Pre-Invoke { "if touch /usr/lib/modules/.cairn-vm-probe; then echo visible; else echo hidden; fi >$probe 2>&1; rm -f /usr/lib/modules/.cairn-vm-probe"; };
+APT::Update::Pre-Invoke { "if touch /usr/lib/modules/.cairn-vm-probe; then echo visible; else echo hidden; fi >$probe 2>&1; rm -f /usr/lib/modules/.cairn-vm-probe"; "$holdcmd"; };
 EOF
+	undo="rm -f $hold /etc/apt/apt.conf.d/99cairn-vm-probe"
+	touch "$hold"
 fi
-run_job POST /api/v1/host/updates/check '' "updates check"
+id=$(start_job POST /api/v1/host/updates/check) || exit 1
+pkg_sample "$id"
+rm -f "$hold"
+state=$(wait_job "$id")
+[ "$state" = succeeded ] || { cat /root/job.log; fail "updates check: job $state"; }
 if [ "$family" = debian ]; then
 	rm -f /etc/apt/apt.conf.d/99cairn-vm-probe
+	undo=""
 	[ "$(cat "$probe" 2>/dev/null)" = visible ] || fail "apt-get ran where /usr/lib/modules is hidden: $(cat "$probe" 2>&1)"
 fi
-[ -n "$(find /var/lib/cairn-helper/pkg -name '*.result.json' -newer /root/pkg-mark 2>/dev/null)" ] ||
+pkg_check 32min
+pkgdir=/var/lib/cairn-helper/pkg
+[ -n "$(find "$pkgdir" -name '*.result.json' -newer /root/pkg-mark 2>/dev/null)" ] ||
 	fail "the package manager did not run in a unit of its own"
+[ "$(stat -c %a "$pkgdir")" = 700 ] && [ -z "$(find "$pkgdir" -type f ! -perm 0600)" ] || fail "$pkgdir: $(ls -la "$pkgdir")"
+if [ "$family" = el ]; then
+	d=$({ ausearch -m AVC,USER_AVC -ts boot 2>/dev/null; journalctl -b _TRANSPORT=audit --no-pager 2>/dev/null; } | grep -E 'avc: +denied' | grep -E 'comm="(cairn-helper|dnf|rpm)' || true)
+	[ -z "$d" ] || fail "SELinux denied the package manager's unit: $d"
+fi
 api "$base/api/v1/host" | json 'd["updates"]["checkedAt"] > 0' | grep_q True || fail "no update list"
 n=$(api "$base/api/v1/host" | json 'len(d["updates"]["packages"])')
-run_job PUT /api/v1/host/updates/auto '{"enabled":true}' "auto updates"
+seen=$(sed -n 's/^comm=//p' /root/pkg-sample)
+step "updates: checked ($n pending); $seen ran in cairn-pkg.service (its control group, PID 1's mount namespace and bounding set, no seccomp, no sandbox, RuntimeMaxUSec=32min); $pkgdir 0700 with 0600 files"
+
+# no_reboot WHAT: the panel refuses to restart the server while the package
+# manager is at work (ACC-073). reboot.target is masked meanwhile, and a
+# restart the panel accepted anyway is called off at once: the machine is
+# never restarted here.
+no_reboot() {
+	local r prev=$undo
+	systemctl mask --runtime --quiet reboot.target
+	undo="${prev:+$prev; }systemctl stop cairn-reboot.timer 2>/dev/null; systemctl unmask --runtime --quiet reboot.target"
+	r=$(api -X POST "$base/api/v1/host/reboot")
+	if ! printf '%s' "$r" | grep_q '"host.reboot_busy"' || systemctl list-timers --all --no-legend | grep_q cairn-reboot; then
+		systemctl stop cairn-reboot.timer cairn-reboot.service 2>/dev/null || true
+		systemctl reset-failed cairn-reboot.timer cairn-reboot.service 2>/dev/null || true
+		systemctl unmask --runtime --quiet reboot.target
+		undo=$prev
+		fail "a restart was accepted during $1: $r"
+	fi
+	systemctl unmask --runtime --quiet reboot.target
+	undo=$prev
+}
+
+# The transaction outlives the helper (ACC-071; Debian and Ubuntu, where an
+# apt hook holds it): restarted while apt-get runs, the helper leaves
+# cairn-pkg.service alone, the operation that started it is recorded as
+# interrupted (op.interrupted) and its job ends, the next one waits for the
+# unit (its operation queued for the pkg lock, no "$ apt-get update" before
+# the first has finished) and both transactions end with exit code 0. A
+# canceled job stops the unit and everything in it. While the panel's own
+# transaction runs, a restart of the server is refused (ACC-073).
+# ops_with STATE [CODE]: a refresh operation of the helper in that state
+# (with that error code, or queued for the pkg lock).
+ops_with() {
+	python3 -c '
+import json, os, sys
+d, state, code = sys.argv[1], sys.argv[2], sys.argv[3]
+for f in os.listdir(d):
+    if not f.endswith(".json"):
+        continue
+    try:
+        o = json.load(open(os.path.join(d, f)))
+    except ValueError:
+        continue
+    if o.get("kind") != "host.updates.check" or o.get("state") != state:
+        continue
+    if state == "queued" and "pkg" in (o.get("waitingFor") or []) or (o.get("error") or {}).get("code") == code:
+        sys.exit(0)
+sys.exit(1)' /var/lib/cairn-helper/ops "$1" "${2:-}"
+}
+if [ "$family" = debian ]; then
+	cat >/etc/apt/apt.conf.d/99cairn-vm-hold <<EOF
+APT::Update::Pre-Invoke { "$holdcmd"; };
+EOF
+	undo="rm -f $hold /etc/apt/apt.conf.d/99cairn-vm-hold"
+	: >/root/pkg-mark
+	touch "$hold"
+	id1=$(start_job POST /api/v1/host/updates/check) || exit 1
+	pkg_sample "$id1"
+	no_reboot "a refresh of the package indexes"
+	systemctl restart cairn-helper.service
+	sleep 2
+	[ "$(systemctl is-active cairn-pkg.service)" = active ] || fail "the helper restart ended cairn-pkg.service"
+	pkg_procs | grep_q -x apt-get || fail "apt-get did not outlive the helper restart: $(pkg_procs | tr '\n' ' ')"
+	for _ in $(seq 30); do ops_with interrupted op.interrupted && break; sleep 1; done
+	ops_with interrupted op.interrupted || fail "the helper's operation was not recorded as interrupted: $(ls -l /var/lib/cairn-helper/ops)"
+	s1=$(wait_job "$id1")
+	e1=$(job_error "$id1")
+	case "$s1" in failed | interrupted) ;; *) fail "the job of the interrupted helper ended $s1 ($e1)" ;; esac
+	id2=$(start_job POST /api/v1/host/updates/check) || exit 1
+	for _ in $(seq 30); do ops_with queued && break; sleep 1; done
+	ops_with queued || fail "the next operation is not queued for the pkg lock"
+	sleep 3
+	api "$base/api/v1/jobs/$id2/log?offset=0" | json 'd["log"]' >/root/job2.log 2>/dev/null || true
+	! grep_q '^\$ apt-get update' /root/job2.log || { cat /root/job2.log >&2; fail "the next job ran apt-get while the first transaction runs"; }
+	[ "$(systemctl is-active cairn-pkg.service)" = active ] || fail "cairn-pkg.service ended before the hold was lifted"
+	rm -f "$hold"
+	s2=$(wait_job "$id2")
+	[ "$s2" = succeeded ] || { cat /root/job.log; fail "the job after the helper restart: $s2"; }
+	python3 -c '
+import json, os, sys
+d, mark = sys.argv[1], os.path.getmtime(sys.argv[2])
+codes = [json.load(open(os.path.join(d, f))).get("exitCode") for f in os.listdir(d)
+         if f.endswith(".result.json") and os.path.getmtime(os.path.join(d, f)) > mark]
+print(codes)
+sys.exit(0 if len(codes) >= 2 and all(c == 0 for c in codes) else 1)' "$pkgdir" /root/pkg-mark >/root/pkg-results.txt ||
+		fail "the transactions' results: $(cat /root/pkg-results.txt)"
+	rm -f /run/cairn-vm-held
+	touch "$hold"
+	id3=$(start_job POST /api/v1/host/updates/check) || exit 1
+	pkg_sample "$id3"
+	api -X POST "$base/api/v1/jobs/$id3/cancel" | grep_q '"job"' || fail "cancel"
+	for _ in $(seq 60); do
+		case "$(systemctl is-active cairn-pkg.service || true)" in active | activating | deactivating | reloading) sleep 0.5 ;; *) break ;; esac
+	done
+	case "$(systemctl is-active cairn-pkg.service || true)" in active | activating | deactivating | reloading) fail "cairn-pkg.service still runs after the cancel" ;; esac
+	[ -z "$(pkg_procs)" ] || fail "processes left in cairn-pkg.service: $(pkg_procs | tr '\n' ' ')"
+	s3=$(wait_job "$id3")
+	[ "$s3" = canceled ] || fail "the canceled job ended $s3"
+	rm -f "$hold" /run/cairn-vm-held /etc/apt/apt.conf.d/99cairn-vm-hold
+	undo=""
+	step "updates: apt-get in cairn-pkg.service outlived a helper restart (operation op.interrupted, job $s1${e1:+ $e1}), the next operation queued for it, both ended with exit code 0; a canceled job stopped the unit; restarting the server was refused meanwhile (host.reboot_busy)"
+else
+	step "updates: a helper restart and a cancel during a transaction need an apt hook to hold the package manager: skipped on $ID"
+fi
+
+# Automatic updates. Their tool is removed first, so that switching them on
+# installs it: a transaction of the panel's own, with the time limit of
+# transactions (a day and 2 minutes, ACC-068). On Debian and Ubuntu a dpkg
+# hook holds it, and the server may not be restarted meanwhile (ACC-073).
+# Where needrestart runs after dpkg (Ubuntu Server, ACC-072), the hook also
+# leaves a process in the unit whose program file was replaced, which
+# needrestart takes for one to restart; the package's needrestart file
+# keeps it from restarting the unit, so the transaction finishes.
+if [ "$family" = debian ]; then
+	tool=unattended-upgrades
+	if dpkg-query -W -f '${db:Status-Abbrev}' "$tool" 2>/dev/null | grep_q '^ii'; then
+		apt-get -o DPkg::Lock::Timeout=600 remove -y "$tool" >/root/tool-remove.log 2>&1 || { tail -20 /root/tool-remove.log; fail "removing $tool"; }
+	fi
+else
+	tool=dnf-automatic
+	if rpm -q "$tool" >/dev/null 2>&1; then
+		dnf remove -y "$tool" >/root/tool-remove.log 2>&1 || { tail -20 /root/tool-remove.log; fail "removing $tool"; }
+	fi
+fi
+nr=no
+if [ "$family" = debian ] && command -v needrestart >/dev/null && [ -e /usr/lib/needrestart/apt-pinvoke ]; then nr=yes; fi
+rm -f /run/cairn-vm-held
+if [ "$family" = debian ]; then
+	stale=""
+	[ "$nr" = no ] || stale="/usr/bin/sleep 600 </dev/null >/dev/null 2>&1 & cp -p /usr/bin/sleep /usr/bin/sleep.cairn-vm && mv -f /usr/bin/sleep.cairn-vm /usr/bin/sleep; "
+	cat >/etc/apt/apt.conf.d/99cairn-vm-hold <<EOF
+DPkg::Pre-Invoke { "$stale$holdcmd"; };
+EOF
+	undo="rm -f $hold /etc/apt/apt.conf.d/99cairn-vm-hold"
+	touch "$hold"
+fi
+t0=$(date +%s)
+id=$(start_job PUT /api/v1/host/updates/auto '{"enabled":true}') || exit 1
+pkg_sample "$id"
+if [ "$nr" = yes ]; then
+	# Batch mode only lists: the units it would restart, the excluded ones
+	# among them. Not listed, the test below would prove nothing.
+	needrestart -b -r l >/root/needrestart.out 2>&1 || true
+	grep_q '^NEEDRESTART-SVC: cairn-pkg.service$' /root/needrestart.out || { cat /root/needrestart.out >&2; fail "needrestart does not see cairn-pkg.service as one to restart: the check proves nothing"; }
+fi
+[ "$family" != debian ] || no_reboot "a transaction of the panel's own"
+rm -f "$hold"
+state=$(wait_job "$id")
+[ "$state" = succeeded ] || { cat /root/job.log; fail "auto updates: job $state"; }
+rm -f /etc/apt/apt.conf.d/99cairn-vm-hold
+undo=""
+pkg_check "1d 2min"
 api "$base/api/v1/host" | json 'd["autoUpdates"]["enabled"]' | grep_q True || fail "automatic updates not on"
-step "updates: checked ($n pending), automatic security updates on ($(api "$base/api/v1/host" | json 'd["autoUpdates"]["tool"]'))"
+if [ "$family" = debian ]; then dpkg-query -W -f '${db:Status-Abbrev}' "$tool" | grep_q '^ii' || fail "$tool not installed"; else rpm -q "$tool" >/dev/null || fail "$tool not installed"; fi
+if [ "$family" = debian ]; then
+	[ -f /etc/needrestart/conf.d/cairn.conf ] || fail "the package did not install /etc/needrestart/conf.d/cairn.conf"
+fi
+if [ "$nr" = yes ]; then
+	! journalctl -u cairn-pkg.service --since "@$t0" --no-pager | grep_q 'Stopping' || fail "cairn-pkg.service was stopped or restarted: $(journalctl -u cairn-pkg.service --since "@$t0" --no-pager)"
+	grep_q 'cairn-pkg.service' /root/job.log && deferred=" (deferred in the job log)" || deferred=""
+	step "updates: needrestart saw cairn-pkg.service using a replaced program and left it running$deferred; the transaction finished"
+elif [ "$family" = debian ]; then
+	step "updates: needrestart is not installed here: its check skipped (/etc/needrestart/conf.d/cairn.conf is in place)"
+fi
+step "updates: automatic security updates on ($(api "$base/api/v1/host" | json 'd["autoUpdates"]["tool"]'), installed by the panel in cairn-pkg.service with RuntimeMaxUSec=1d 2min)"
+
+# A package manager at work outside the panel keeps the server from being
+# restarted too (ACC-073): a write lock on apt's frontend lock or rpm's
+# lock, as they take it. With nothing holding the package manager the
+# restart is accepted; reboot.target is masked and the timer stopped at
+# once, so the machine is not restarted (a real restart from the panel is
+# a manual check).
+if [ "$family" = debian ]; then lockf=/var/lib/dpkg/lock-frontend; else lockf=""; for f in /var/lib/rpm/.rpm.lock /usr/lib/sysimage/rpm/.rpm.lock; do [ -e "$f" ] && lockf=$f; done; fi
+if [ -n "$lockf" ]; then
+	rm -f /run/cairn-vm-locked
+	python3 - "$lockf" <<'EOF' &
+import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR)
+fcntl.lockf(fd, fcntl.LOCK_EX)
+open("/run/cairn-vm-locked", "w").close()
+time.sleep(300)
+EOF
+	locker=$!
+	undo="kill $locker 2>/dev/null"
+	for _ in $(seq 60); do [ -e /run/cairn-vm-locked ] && break; sleep 0.5; done
+	[ -e /run/cairn-vm-locked ] || fail "could not lock $lockf"
+	no_reboot "a lock on $lockf held outside the panel"
+	kill "$locker" 2>/dev/null || true
+	wait "$locker" 2>/dev/null || true
+	rm -f /run/cairn-vm-locked
+	# (Asked again should the system's own apt or dnf timer have started
+	# just then.)
+	for _ in 1 2 3; do
+		systemctl mask --runtime --quiet reboot.target
+		undo="systemctl stop cairn-reboot.timer 2>/dev/null; systemctl unmask --runtime --quiet reboot.target"
+		r=$(api -X POST "$base/api/v1/host/reboot")
+		timer=$(systemctl list-timers --all --no-legend | grep -c cairn-reboot || true)
+		systemctl stop cairn-reboot.timer cairn-reboot.service 2>/dev/null || true
+		systemctl reset-failed cairn-reboot.timer cairn-reboot.service 2>/dev/null || true
+		systemctl unmask --runtime --quiet reboot.target
+		undo=""
+		printf '%s' "$r" | grep_q '"host.reboot_busy"' || break
+		sleep 20
+	done
+	printf '%s' "$r" | json 'd["at"] > 0' 2>/dev/null | grep_q True || fail "a restart with the package manager idle: $r"
+	[ "$timer" = 1 ] || fail "the accepted restart set up no cairn-reboot timer"
+	step "host: a restart refused while $lockf is locked outside the panel (host.reboot_busy); accepted once it was free (timer set, called off here)"
+else
+	step "host: no package manager lock file to hold on $ID: the restart checks skipped"
+fi
 
 # System sources: switch the main one to another eligible candidate, then
 # restore the backup.
@@ -410,6 +1222,159 @@ if [ -n "$cand" ]; then
 else
 	step "system sources: probed; no other eligible candidate from this network ($(python3 -c 'import json; print(len(json.load(open("/root/sources.json"))["slots"]))') slots)"
 fi
+
+# Terminals (ACC-084, ACC-085): the shell runs in a transient unit whose
+# properties every systemd here accepts (at most 13 hours, a hang-up when
+# stopped). Closed, a terminal ends with everything in it, a shell that
+# ignores the hang-up and a program started with nohup included, and the
+# helper logs it; opening and closing one 17 times (one more than the
+# server allows at a time) works to the end.
+[ -f /tmp/ws.py ] || fail "no /tmp/ws.py (host.sh copies it)"
+useradd -m -s /bin/bash alice
+# A WebSocket handshake from a browser cannot send the session key and
+# brings a one-time ticket instead: ticket adds one to the address.
+ticket() { printf '%s?ticket=%s' "$1" "$(api -X POST "$base/api/v1/auth/tickets" -d "{\"path\":\"$1\"}" | json 'd["ticket"]')"; }
+term() { python3 -I /tmp/ws.py "${base/https:/wss:}$(ticket "/api/v1/terminal/sessions/$1/ws")" "$jar" "$2" "$3"; }
+term_open() { # user -> session id
+	local r
+	r=$(api -X POST "$base/api/v1/terminal/sessions" -d "{\"user\":\"$1\",\"cols\":100,\"rows\":30}")
+	printf '%s' "$r" | json 'd["id"]' 2>/dev/null || { printf 'FAIL: no terminal for %s: %s\n' "$1" "$r" >&2; return 1; }
+}
+term_units() { systemctl list-units --type=service --state=active --plain --no-legend 'cairn-term-*' | awk '{print $1}'; }
+term_gone() {
+	for _ in $(seq 40); do
+		[ -z "$(term_units)" ] && return 0
+		sleep 0.5
+	done
+	return 1
+}
+termdiag() {
+	api "$base/api/v1/terminal/sessions" >&2 || true
+	systemctl list-units --all --no-legend 'cairn-term-*' >&2 || true
+	journalctl --no-pager -n 20 -u cairn-helper.service >&2 || true
+}
+sid=$(term_open alice) || fail "terminal for alice"
+u=$(term_units)
+[ "$(printf '%s\n' "$u" | grep -c .)" = 1 ] || fail "terminal units: $u"
+[ "$(systemctl show "$u" -p RuntimeMaxUSec --value)" = 13h ] && [ "$(systemctl show "$u" -p SendSIGHUP --value)" = yes ] ||
+	fail "$u: $(systemctl show "$u" -p RuntimeMaxUSec -p SendSIGHUP)"
+term "$sid" "trap '' HUP; echo held-\$((3+4)); exec sleep infinity"'\n' held-7 >/root/term.out 2>&1 || { termdiag; fail "terminal: $(cat /root/term.out)"; }
+t0=$(date +%s)
+api -X DELETE "$base/api/v1/terminal/sessions/$sid" >/dev/null
+term_gone || { termdiag; fail "the terminal whose shell ignores the hang-up is still running"; }
+! pgrep -u alice -x sleep >/dev/null || fail "alice's sleep survived the closed terminal"
+for _ in $(seq 20); do journalctl -u cairn-helper.service --since "@$t0" --no-pager | grep 'terminal ended' | grep_q -F "unit=${u%.service}" && break; sleep 0.5; done
+journalctl -u cairn-helper.service --since "@$t0" --no-pager | grep 'terminal ended' | grep_q -F "unit=${u%.service}" || fail "the helper did not log the end of $u"
+sid=$(term_open alice) || fail "terminal for alice (nohup)"
+# shellcheck disable=SC2016 # expanded by the terminal's shell
+term "$sid" 'nohup sleep 1000 >/dev/null 2>&1 & echo bg-$((2+2))\n' bg-4 >/root/term.out 2>&1 || { termdiag; fail "terminal: $(cat /root/term.out)"; }
+api -X DELETE "$base/api/v1/terminal/sessions/$sid" >/dev/null
+term_gone || { termdiag; fail "the terminal with a nohup program is still running"; }
+! pgrep -u alice -f 'sleep 1000' >/dev/null || fail "the nohup program survived the closed terminal"
+for n in $(seq 17); do
+	sid=$(term_open alice) || { termdiag; fail "terminal $n of 17 did not open"; }
+	term "$sid" "trap '' HUP; echo cycle-\$((7*$n)); exec sleep infinity"'\n' "cycle-$((7 * n))" >/root/term.out 2>&1 || { termdiag; fail "terminal $n: $(cat /root/term.out)"; }
+	api -X DELETE "$base/api/v1/terminal/sessions/$sid" >/dev/null
+done
+term_gone || { termdiag; fail "terminal units left after 17 terminals"; }
+step "terminals: cairn-term-* unit with RuntimeMaxUSec=13h and SendSIGHUP=yes; closed with a shell ignoring the hang-up, and with a nohup program, nothing left (helper: terminal ended); 17 opened and closed in a row"
+
+# A site's owner is kept off TCP and UDP ports, in a terminal and in a shell
+# task (ACC-086); an ordinary user is not. The helper takes a directory
+# under /srv/www with its cw- owner for a site, which is what is set up
+# here (a site of the panel's needs nginx, which this script does not
+# install). Port 0 (any free port the system picks) stays allowed.
+owner=cw-vmowner
+mkdir -p /srv/www/vmowner
+useradd --system --home-dir /srv/www/vmowner --shell /usr/sbin/nologin "$owner"
+chown "$owner:" /srv/www/vmowner
+undo="userdel $owner 2>/dev/null; rm -rf /srv/www/vmowner"
+read -r -d '' bindcmd <<'EOF' || true
+python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 8000))' 2>&1 | tail -n 1; python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print("bound-any", s.getsockname()[1] > 0)'; echo done-$((40+2))
+EOF
+sid=$(term_open "$owner") || fail "terminal for the site's owner"
+term "$sid" "$bindcmd"'\n' done-42 >/root/term-owner.out 2>&1 || { termdiag; fail "site owner's terminal: $(cat /root/term-owner.out)"; }
+api -X DELETE "$base/api/v1/terminal/sessions/$sid" >/dev/null
+grep_q PermissionError /root/term-owner.out && grep_q 'bound-any True' /root/term-owner.out || fail "the site owner's terminal: $(cat /root/term-owner.out)"
+sid=$(term_open alice) || fail "terminal for alice (bind)"
+term "$sid" "$bindcmd"'\n' done-42 >/root/term-alice.out 2>&1 || { termdiag; fail "alice's terminal: $(cat /root/term-alice.out)"; }
+api -X DELETE "$base/api/v1/terminal/sessions/$sid" >/dev/null
+! grep_q PermissionError /root/term-alice.out && grep_q 'bound-any True' /root/term-alice.out || fail "alice's terminal: $(cat /root/term-alice.out)"
+term_gone || { termdiag; fail "terminal units left"; }
+# Scheduled tasks: created and run as jobs, their runs read back.
+cron_task() { # body -> task id
+	local r id name
+	r=$(api -X POST "$base/api/v1/cron" -d "$1")
+	id=$(printf '%s' "$r" | json 'd["job"]["id"]' 2>/dev/null) || { printf 'FAIL: task not created: %s\n' "$r" >&2; return 1; }
+	[ "$(wait_job "$id")" = succeeded ] || { cat /root/job.log >&2; return 1; }
+	name=$(printf '%s' "$1" | json 'd["name"]')
+	api "$base/api/v1/cron" | json "[t['id'] for t in d['tasks'] if t['name'] == '$name'][0]"
+}
+cron_run() { # task id -> "result exitCode invocation" of the run
+	local id r
+	id=$(api -X POST "$base/api/v1/cron/$1/run" | json 'd["job"]["id"]') || return 1
+	wait_job "$id" >/dev/null
+	for _ in $(seq 120); do
+		r=$(api "$base/api/v1/cron/$1/runs" | json '" ".join(map(str, (d["runs"][0]["result"], d["runs"][0].get("exitCode", 0), d["runs"][0].get("invocation", "")))) if d["runs"] else ""' 2>/dev/null) || r=""
+		case "$r" in "" | running*) sleep 1 ;; *) echo "$r"; return 0 ;; esac
+	done
+	return 1
+}
+cron_delete() { [ "$(wait_job "$(start_job DELETE "/api/v1/cron/$1")")" = succeeded ] || fail "deleting task $1"; }
+shell_task() { # name user script -> body
+	python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "type": "shell", "schedule": "daily", "user": sys.argv[2], "script": sys.argv[3], "enabled": True}))' "$@"
+}
+url_task() { # name url -> body
+	python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "type": "url", "schedule": "daily", "url": sys.argv[2], "enabled": True}))' "$@"
+}
+bindtask="exec python3 -c \"import socket; socket.socket().bind(('127.0.0.1', 8000))\""
+t1=$(cron_task "$(shell_task 'vm owner bind' "$owner" "$bindtask")") || fail "the site owner's task"
+read -r res1 _ inv1 <<<"$(cron_run "$t1")"
+[ "$res1" = failed ] || fail "the site owner's task binding port 8000: $res1"
+api "$base/api/v1/cron/$t1/runs/$inv1/log" | grep_q PermissionError || fail "the site owner's task log: $(api "$base/api/v1/cron/$t1/runs/$inv1/log")"
+t2=$(cron_task "$(shell_task 'vm alice bind' alice "$bindtask")") || fail "alice's task"
+read -r res2 _ _ <<<"$(cron_run "$t2")"
+[ "$res2" = success ] || fail "alice's task binding port 8000: $res2"
+cron_delete "$t1"
+cron_delete "$t2"
+userdel "$owner" 2>/dev/null || true
+rm -rf /srv/www/vmowner
+rmdir /srv/www 2>/dev/null || true
+undo=""
+step "terminals and tasks: a site's owner may not bind port 8000 (PermissionError) in a terminal or a shell task, port 0 works; alice may"
+
+# A URL task's journal and run log name the scheme and host only, never the
+# path or the query, where a cron key is (ACC-088): one that answers 200
+# and one that answers 404, from a server on this host, which did get the
+# whole URL.
+mkdir -p /root/cairn-vm-www
+echo ok >/root/cairn-vm-www/cron.php
+nohup python3 -m http.server 8096 --bind 127.0.0.1 --directory /root/cairn-vm-www >/root/www.log 2>&1 &
+wwwpid=$!
+undo="kill $wwwpid 2>/dev/null"
+for _ in $(seq 30); do curl -fs -o /dev/null http://127.0.0.1:8096/cron.php && break; sleep 0.5; done
+t1=$(cron_task "$(url_task 'vm url' 'http://127.0.0.1:8096/cron.php?key=abc')") || fail "the URL task"
+read -r res1 _ inv1 <<<"$(cron_run "$t1")"
+[ "$res1" = success ] || fail "the URL task's run: $res1"
+api "$base/api/v1/cron/$t1/runs/$inv1/log" >/root/url-run.log
+journalctl -u "cairn-cron-$t1.service" --no-pager >/root/url-journal.log 2>&1 || true
+grep_q 'http://127.0.0.1:8096: 200 OK' /root/url-run.log && grep_q 'http://127.0.0.1:8096: 200 OK' /root/url-journal.log ||
+	fail "the URL task's log: $(cat /root/url-run.log) / $(cat /root/url-journal.log)"
+! grep -E 'key=abc|cron\.php' /root/url-run.log /root/url-journal.log >/dev/null || fail "the URL task's log has the path or the query"
+grep_q 'GET /cron.php?key=abc' /root/www.log || fail "the task did not fetch its whole URL: $(cat /root/www.log)"
+t2=$(cron_task "$(url_task 'vm url missing' 'http://127.0.0.1:8096/missing.php?key=def')") || fail "the failing URL task"
+read -r res2 _ inv2 <<<"$(cron_run "$t2")"
+[ "$res2" = failed ] || fail "the URL task answered 404: $res2"
+api "$base/api/v1/cron/$t2/runs/$inv2/log" >/root/url-run.log
+journalctl -u "cairn-cron-$t2.service" --no-pager >/root/url-journal.log 2>&1 || true
+grep_q '404' /root/url-run.log || fail "the failing URL task's log: $(cat /root/url-run.log)"
+! grep -E 'key=def|missing\.php' /root/url-run.log /root/url-journal.log >/dev/null || fail "the failing URL task's log has the path or the query"
+cron_delete "$t1"
+cron_delete "$t2"
+kill "$wwwpid" 2>/dev/null || true
+undo=""
+userdel -r alice 2>/dev/null || userdel alice 2>/dev/null || true
+step "scheduled tasks: a URL task's run log and journal say http://127.0.0.1:8096: 200 OK (and 404) without path or query"
 
 # Listeners for run.sh: 8081 is allowed, 8083 is not.
 nohup python3 -m http.server 8081 >/dev/null 2>&1 &

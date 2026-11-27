@@ -6,9 +6,13 @@
 #   bash test/vm/run.sh [debian-13]
 #   SCRIPT=security.sh bash test/vm/run.sh ubuntu-24.04   (firewall, SSH, host)
 #   SCRIPT=sites.sh bash test/vm/run.sh rocky-9           (sites and databases)
+#   SCRIPT=forward.sh bash test/vm/run.sh debian-13       (port forwards, Docker)
+#   SCRIPT=kernel.sh bash test/vm/run.sh debian-13        (a kernel update, reboot)
+#   SCRIPT=powercut.sh bash test/vm/run.sh rocky-9        (power cuts after changes)
 #
 # inside.sh (the full test, with the online update) needs Debian; the other
-# scripts run on every target.
+# scripts run on every target. IMAGE_BASE and IMAGE_FILE boot an older image
+# of the target (see host.sh and kernel.sh).
 #
 # QEMU runs inside a throwaway container (software emulation; no KVM or extra
 # privileges needed), boots the distribution's official cloud image and runs
@@ -38,7 +42,7 @@ keep=${KEEP:-0}
 case "$target" in
 	debian-13 | debian-12) ;;
 	ubuntu-22.04 | ubuntu-24.04 | ubuntu-26.04 | rocky-9 | alma-10)
-		[ "$script" != inside.sh ] || { echo "$target runs SCRIPT=security.sh, sites.sh or accept.sh" >&2; exit 2; } ;;
+		[ "$script" != inside.sh ] || { echo "$target runs SCRIPT=security.sh, sites.sh, accept.sh, update.sh, forward.sh, kernel.sh or powercut.sh" >&2; exit 2; } ;;
 	*) echo "unsupported VM target: $target" >&2; exit 2 ;;
 esac
 
@@ -85,7 +89,7 @@ if [ "$keep" = 1 ]; then
 fi
 docker run "${run[@]}" --name "$vm" -e VM_NAME="$vm" \
 	-v "$PWD/test/vm:/t:ro" -v "$PWD/test/files:/f:ro" -v "$work:/work" -v cairn-vm-images:/images \
-	-e TARGET="$target" -e SCRIPT="$script" -e SERVICES="$services" -e KEEP="$keep" \
+	-e TARGET="$target" -e SCRIPT="$script" -e SERVICES="$services" -e KEEP="$keep" -e IMAGE_BASE -e IMAGE_FILE \
 	-e TRUSTED_KEY="$(awk '{print $1}' "$work/fixture/keys.txt")" \
 	debian:trixie bash /t/host.sh
 if [ "$keep" = 1 ]; then
