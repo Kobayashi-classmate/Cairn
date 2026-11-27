@@ -59,6 +59,11 @@ fail() {
 		denials | tail -30 >&2
 	fi
 	journalctl -u cairn-helper -u nginx --no-pager -n 40 >&2 || true
+	# A database server that went away (restarted, or killed for memory).
+	echo "--- database servers and the kernel's out-of-memory kills:" >&2
+	journalctl -u 'mysql*' -u 'mariadb*' -u 'postgresql*' -u 'redis*' -u 'valkey*' --no-pager -n 30 >&2 2>/dev/null || true
+	journalctl -k -b --no-pager 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -10 >&2 || true
+	free -m >&2 || true
 	exit 1
 }
 # A check that fails the run only at its end, so that the rest still runs:
