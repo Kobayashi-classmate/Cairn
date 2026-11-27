@@ -24,6 +24,13 @@ set -euo pipefail
 grep_q() { grep "$@" >/dev/null; }
 R=http://10.0.2.2:8080/releases
 . /etc/os-release
+# systemd enforces SocketBindAllow= and SocketBindDeny= only when it was
+# built with its BPF framework (+BPF_FRAMEWORK in systemctl --version;
+# systemd 249 does not list it): elsewhere the panel's drop-ins are
+# written and have no effect (ACC-F8), and the binds are only reported.
+bindbpf=no
+systemctl --version | grep -q -- '+BPF_FRAMEWORK' && bindbpf=yes
+nobpf="not enforced: systemd $(systemctl --version | awk 'NR == 1 {print $2}') is built without BPF_FRAMEWORK (ACC-F8)"
 step() { printf '  - %s\n' "$*"; }
 variant=recommended
 if [ "${1:-}" = system ] || [ "${SYSTEM_SOURCES:-0}" = 1 ]; then variant=system; fi
@@ -356,7 +363,9 @@ else
 <?php echo @stream_socket_server('tcp://127.0.0.1:20001') === false ? 'refused' : 'bound';
 PHP
 	out=$(curl -s -H 'Host: php.test' http://127.0.0.1/p.php)
-	if [ "$out" = refused ]; then
+	if [ "$bindbpf" = no ]; then
+		step "PHP-FPM $fpm_svc: $dropin denies tcp:20000-29999, $nobpf; PHP's bind on 20001: $out"
+	elif [ "$out" = refused ]; then
 		step "PHP-FPM $fpm_svc: PHP cannot listen on 20001 (SocketBindDeny from $dropin, without restarting PHP-FPM)"
 	else
 		systemctl restart "$fpm_svc"
@@ -579,7 +588,13 @@ case "$out" in
 		;;
 esac
 extra=${out##*extra=}
-case "$extra" in EPERM | EACCES) ;; *) fail "the app could listen on port $((aport + 1)) as well ($extra): $(systemctl cat cairn-app-app-test.service | grep SocketBind)" ;; esac
+case "$extra" in
+	EPERM | EACCES) ;;
+	*)
+		[ "$bindbpf" = no ] || fail "the app could listen on port $((aport + 1)) as well ($extra): $(systemctl cat cairn-app-app-test.service | grep SocketBind)"
+		extra="$extra, SocketBindDeny $nobpf"
+		;;
+esac
 systemctl cat cairn-app-app-test.service | grep_q -x "SocketBindAllow=tcp:$aport" || fail "no SocketBindAllow=tcp:$aport: $(systemctl cat cairn-app-app-test.service)"
 systemctl cat cairn-app-app-test.service | grep_q -x 'SocketBindDeny=any' || fail "no SocketBindDeny=any: $(systemctl cat cairn-app-app-test.service)"
 appdomain=""
