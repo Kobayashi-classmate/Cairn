@@ -456,6 +456,8 @@ step "update to $bad killed while it stopped cairn-web: cairn-web started again 
 dbq() { runuser -u cairn -- python3 -I -c 'import sqlite3, sys; print(sqlite3.connect("/var/lib/cairn/cairn.db").execute(sys.argv[1]).fetchone()[0])' "$1"; }
 login
 schema=$(dbq 'SELECT MAX(version) FROM schema_migrations')
+# The copy is put back with the owner and mode the database had.
+dbmode=$(stat -c '%U:%G %a' /var/lib/cairn/cairn.db)
 t0=$(date +%s)
 code=$(api -o /root/apply.json -w '%{http_code}' -X POST "$base/api/v1/updates/apply" -d "{\"version\":\"$bad\"}")
 [ "$code" = 202 ] || fail "apply $bad again: $code $(cat /root/apply.json)"
@@ -474,12 +476,13 @@ journalctl -u cairn-web.service --since "@$t0" --no-pager >/root/web-journal.txt
 grep_q -E 'migration [0-9]+_acc_fail\.sql' /root/web-journal.txt || fail "$bad did not stop at its failing migration: $(tail -20 /root/web-journal.txt)"
 [ "$(dbq 'SELECT MAX(version) FROM schema_migrations')" = "$schema" ] || fail "schema after the rollback: $(dbq 'SELECT MAX(version) FROM schema_migrations'), was $schema"
 [ "$(dbq "SELECT COUNT(*) FROM sqlite_master WHERE name = 'acc_probe'")" = 0 ] || fail "the table made by $bad is still there"
+[ "$(stat -c '%U:%G %a' /var/lib/cairn/cairn.db)" = "$dbmode" ] || fail "cairn.db after the rollback: $(stat -c '%U:%G %a' /var/lib/cairn/cairn.db), was $dbmode"
 for f in /var/lib/cairn/cairn.db*; do
-	[ "$(stat -c '%U:%G %a' "$f")" = "cairn:cairn 600" ] || fail "$f after the rollback: $(stat -c '%U:%G %a' "$f")"
+	case "$(stat -c '%U:%G %a' "$f")" in "cairn:cairn 600" | "cairn:cairn 640") ;; *) fail "$f after the rollback: $(stat -c '%U:%G %a' "$f")" ;; esac
 done
 [ "$(json 'd["version"]' <"$updates/database/manifest.json")" = 0.2.0 ] || fail "manifest: $(cat "$updates/database/manifest.json")"
 login
-step "$bad installed but did not run (stopped at its second migration): 0.2.0 back with the database from before the update (schema $schema, no acc_probe), cairn.db* cairn:cairn 600, admin signs in"
+step "$bad installed but did not run (stopped at its second migration): 0.2.0 back with the database from before the update (schema $schema, no acc_probe), cairn.db back as $dbmode (the rest cairn:cairn, no access for others), admin signs in"
 
 # A database a newer version migrated: cairn-web and the cairn command
 # refuse it and leave it as it is; without that row the panel runs again.
