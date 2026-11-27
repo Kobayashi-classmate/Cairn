@@ -136,9 +136,16 @@ qemu-system-x86_64 -machine q35 -accel tcg,thread=multi -cpu max -smp 4 -m 2048 
 	-nic "user,model=virtio-net-pci,$fwd" -monitor unix:/work/qemu.mon,server,nowait \
 	-display none -serial file:/work/serial.log -daemonize
 # Keepalives end a session whose guest went away (a reset) instead of
-# leaving it waiting.
+# leaving it waiting; a guest busy under software emulation, with other
+# VMs on the machine, may not answer for minutes and keeps its session.
 ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR
-	-o ServerAliveInterval=15 -o ServerAliveCountMax=8)
+	-o ServerAliveInterval=30 -o ServerAliveCountMax=20)
+# ssh exits with 255 when the session itself broke, not the script.
+lost() {
+	echo "FAIL: the SSH session to the guest broke (ssh exit 255): the guest stopped answering, reset, or sshd went away"
+	echo "--- the last lines of the serial console:"
+	tail -20 /work/serial.log
+}
 for _ in $(seq 120); do ssh "${ssh_opts[@]}" tester@127.0.0.1 true 2>/dev/null && break; sleep 5; done
 ssh "${ssh_opts[@]}" tester@127.0.0.1 true || { tail -30 /work/serial.log; echo "VM did not come up"; exit 1; }
 echo "   VM reachable after $(($(date +%s) - t0))s"
@@ -148,6 +155,7 @@ files=(/t/inside.sh /t/security.sh /t/reboot.sh /t/sites.sh /t/accept.sh /t/keep
 scp -q -P 2222 -i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "${files[@]}" tester@127.0.0.1:/tmp/
 status=0
 ssh "${ssh_opts[@]}" tester@127.0.0.1 "sudo TRUSTED_KEY='$TRUSTED_KEY' TSIG_SECRET='$tsig' bash /tmp/$SCRIPT" | tee /work/guest.log || status=$?
+[ "$status" != 255 ] || lost
 # A script in parts says at the end of each what comes before the next:
 #   == NEXT probe <part> <port>...   connect from here, outside the VM, to
 #       the guest's ports (forwarded from 127.0.0.1:1<port>), then run
@@ -193,6 +201,7 @@ while [ $status = 0 ] && [ -n "$next" ]; do
 			;;
 	esac
 	ssh "${ssh_opts[@]}" tester@127.0.0.1 "sudo bash /tmp/$SCRIPT $part ${args[*]}" | tee /work/part.log || status=$?
+	[ "$status" != 255 ] || lost
 	cat /work/part.log >>/work/guest.log
 	next=$(grep -a '^== NEXT ' /work/part.log | tail -1 || true)
 done
