@@ -145,6 +145,20 @@ lost() {
 	echo "FAIL: the SSH session to the guest broke (ssh exit 255): the guest stopped answering, reset, or sshd went away"
 	echo "--- the last lines of the serial console:"
 	tail -20 /work/serial.log
+	# What the guest says, once it answers again: whether it restarted,
+	# how its last boot ended, warnings and out-of-memory kills.
+	echo "--- the guest now:"
+	for _ in $(seq 24); do timeout 30 ssh "${ssh_opts[@]}" tester@127.0.0.1 true 2>/dev/null && break; sleep 5; done
+	timeout 120 ssh "${ssh_opts[@]}" tester@127.0.0.1 sudo sh -s <<'GUEST' 2>&1 | tail -150 || echo "(the guest does not answer)"
+uptime
+journalctl --list-boots --no-pager | tail -3
+echo "--- the end of the previous boot, if any:"
+journalctl -b -1 -n 40 --no-pager 2>/dev/null
+echo "--- warnings of this boot:"
+journalctl -b -p warning -n 60 --no-pager
+echo "--- out-of-memory kills:"
+journalctl -k -b --no-pager | grep -i -E 'out of memory|oom-kill|killed process' | tail -10
+GUEST
 }
 for _ in $(seq 120); do ssh "${ssh_opts[@]}" tester@127.0.0.1 true 2>/dev/null && break; sleep 5; done
 ssh "${ssh_opts[@]}" tester@127.0.0.1 true || { tail -30 /work/serial.log; echo "VM did not come up"; exit 1; }
