@@ -19,6 +19,7 @@ import {
 import { setStepUp } from '@/api/settings'
 import { saveWizardState, type WizardState } from '@/api/wizard'
 import CairnLogo from '@/components/common/CairnLogo.vue'
+import ErrorState from '@/components/common/ErrorState.vue'
 import LocaleSelect from '@/components/common/LocaleSelect.vue'
 import Notice from '@/components/common/Notice.vue'
 import StatusPill from '@/components/common/StatusPill.vue'
@@ -110,7 +111,9 @@ const catalog = ref<SoftwareCatalog | null>(null)
 const suites = ref<Suite[]>([])
 const loadError = ref<unknown>(null)
 
-onMounted(async () => {
+/** Loads the catalog and the suites; a failure offers to try again. */
+async function loadCatalog() {
+  loadError.value = null
   try {
     const [software, suiteList] = await Promise.all([fetchSoftware(), fetchSuites()])
     catalog.value = software
@@ -118,7 +121,9 @@ onMounted(async () => {
   } catch (err) {
     loadError.value = err
   }
-})
+}
+
+onMounted(loadCatalog)
 
 /** The whole catalog by id. */
 const entryById = computed(() => new Map((catalog.value?.software ?? []).map((e) => [e.id, e])))
@@ -330,8 +335,17 @@ const jobErrorText = computed(() => {
 
       <!-- Step 2: software -->
       <template v-else-if="step === 'software'">
-        <Notice v-if="loadError" tone="destructive" class="mb-3">{{ errorMessage(loadError) }}</Notice>
-        <div v-if="!catalog && !loadError" class="grid gap-4 sm:grid-cols-2" role="status">
+        <template v-if="loadError">
+          <ErrorState :error="loadError" @retry="loadCatalog" />
+          <div class="mt-6 flex flex-wrap items-center gap-2">
+            <Button v-if="route.query.step !== 'software'" variant="outline" @click="step = 'security'">
+              {{ t('wizard.back') }}
+            </Button>
+            <span class="flex-1" />
+            <Button variant="outline" :disabled="leaving" @click="leave('done')">{{ t('wizard.software.nothing') }}</Button>
+          </div>
+        </template>
+        <div v-else-if="!catalog" class="grid gap-4 sm:grid-cols-2" role="status">
           <span class="sr-only">{{ t('common.boot.loading') }}</span>
           <Skeleton v-for="n in 2" :key="n" class="h-36 rounded-lg" />
         </div>
