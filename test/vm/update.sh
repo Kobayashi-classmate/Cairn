@@ -292,7 +292,18 @@ step "update to $bad killed while it stopped cairn-web: cairn-web started again 
 # migration and fails on the next. Once the health check gives up (two
 # minutes), the run installs 0.2.0 again and puts back the database from
 # before the update: 0.2.0 refuses the migrated one.
-dbq() { runuser -u cairn -- python3 -I -c 'import sqlite3, sys; print(sqlite3.connect("/var/lib/cairn/cairn.db").execute(sys.argv[1]).fetchone()[0])' "$1"; }
+# One SQL statement on the panel's database. SQLite before 3.37 (EL 9 has
+# 3.34) cannot parse its STRICT tables: writable_schema gets past that.
+dbq() {
+	runuser -u cairn -- python3 -I -c 'import sqlite3, sys
+c = sqlite3.connect("/var/lib/cairn/cairn.db")
+if sqlite3.sqlite_version_info < (3, 37):
+    c.execute("pragma writable_schema=on")
+r = c.execute(sys.argv[1]).fetchone()
+c.commit()
+if r is not None:
+    print(r[0])' "$1"
+}
 sectype() { stat -c %C "$1" | cut -d: -f3; }
 login
 schema=$(dbq 'SELECT MAX(version) FROM schema_migrations')
@@ -328,7 +339,7 @@ step "$bad installed but did not run (stopped at its second migration): 0.2.0 ba
 # A database a newer version migrated: cairn-web and the cairn command
 # refuse it and leave it as it is; without that row the panel runs again.
 systemctl stop cairn-web.service
-runuser -u cairn -- python3 -I -c 'import sqlite3; c = sqlite3.connect("/var/lib/cairn/cairn.db"); c.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (9999, 0)"); c.commit()'
+dbq 'INSERT INTO schema_migrations (version, applied_at) VALUES (9999, 0)'
 t0=$(date +%s)
 systemctl start cairn-web.service
 newer='migrated by a newer version of Cairn (schema version 9999'
@@ -343,7 +354,7 @@ if cairn setup-link --hint --lang en >/root/cli.txt 2>&1; then fail "the cairn c
 grep_q -F 'migrated by a newer version of Cairn' /root/cli.txt || fail "the cairn command on a newer schema: $(cat /root/cli.txt)"
 systemctl stop cairn-web.service
 [ "$(dbq 'SELECT MAX(version) FROM schema_migrations')" = 9999 ] || fail "the refused database was changed"
-runuser -u cairn -- python3 -I -c 'import sqlite3; c = sqlite3.connect("/var/lib/cairn/cairn.db"); c.execute("DELETE FROM schema_migrations WHERE version = 9999"); c.commit()'
+dbq 'DELETE FROM schema_migrations WHERE version = 9999'
 systemctl reset-failed cairn-web.service 2>/dev/null || true
 systemctl start cairn-web.service
 wait_web

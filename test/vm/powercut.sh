@@ -213,7 +213,17 @@ for f in ("/var/lib/cairn-helper/firewall/state.json", "/var/lib/cairn-helper/ss
         with open(f) as fh:
             json.load(fh)
 EOF
-	db=$(cd / && runuser -u cairn -- python3 -c 'import sqlite3; print(sqlite3.connect("/var/lib/cairn/cairn.db").execute("pragma integrity_check").fetchone()[0])' 2>&1 || true)
+	# SQLite before 3.37 (EL 9 has 3.34) cannot parse the panel's STRICT
+	# tables: with writable_schema it skips that error and still checks
+	# every page (a damaged one is still an error).
+	db=$(cd / && runuser -u cairn -- python3 - <<'EOF' 2>&1 || true
+import sqlite3
+c = sqlite3.connect("/var/lib/cairn/cairn.db")
+if sqlite3.sqlite_version_info < (3, 37):
+    c.execute("pragma writable_schema=on")
+print(c.execute("pragma integrity_check").fetchone()[0])
+EOF
+	)
 	[ "$db" = ok ] || fail "the panel's database after the power cut: $db"
 	[ "$(systemctl is-active cairn-web.service)" = active ] || fail "cairn-web is not running after the power cut"
 	fw=$(api "$base/api/v1/firewall")
