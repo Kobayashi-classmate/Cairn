@@ -367,25 +367,33 @@ func (u *Updater) defaultDetach(file, version, previous string) error {
 		}()
 		return nil
 	}
-	// A transient unit of its own: the package's maintainer scripts restart
-	// cairn-helper, and the update must survive that. The run stops
-	// cairn-web while it installs; whatever ends the unit, killed or
-	// timed out, cairn-web is started again after it (an update is
-	// requested through cairn-web, so it was running).
+	args := updateUnitArgs(fmt.Sprintf("%s%d", updateUnitPrefix, time.Now().Unix()), u.Executable, run, file, version, previous)
+	_, err := execx.Run(context.Background(), execx.Cmd{Name: "systemd-run", Args: args, Timeout: time.Minute})
+	return err
+}
+
+// updateUnitArgs are systemd-run's arguments for the update's transient
+// unit, of its own: the package's maintainer scripts restart cairn-helper,
+// and the update must survive that. The run stops cairn-web while it
+// installs; whatever ends the unit, killed or timed out, cairn-web is
+// started again after it (an update is requested through cairn-web, so it
+// was running): by ExecStopPost, and by OnFailure where that was killed
+// with the rest of the unit (systemctl kill of the unit as a whole).
+func updateUnitArgs(unit, exe string, run UpdateRun, file, version, previous string) []string {
 	args := []string{
-		"--unit", fmt.Sprintf("%s%d", updateUnitPrefix, time.Now().Unix()),
+		"--unit", unit,
 		"--description", "Cairn update to " + version,
 		"--property", fmt.Sprintf("RuntimeMaxSec=%d", int(updateRunLimit/time.Second)),
 		"--property", "ExecStopPost=/usr/bin/systemctl --no-block start " + panelUnit,
+		"--property", "OnFailure=" + panelUnit,
 		"--collect", "--quiet",
-		u.Executable, "run-update",
+		exe, "run-update",
 		"--state-dir", run.StateDir, "--config", run.ConfigPath, "--file", file, "--version", version, "--from", run.From,
 	}
 	if previous != "" {
 		args = append(args, "--previous", previous)
 	}
-	_, err := execx.Run(context.Background(), execx.Cmd{Name: "systemd-run", Args: args, Timeout: time.Minute})
-	return err
+	return args
 }
 
 // UpdateRun is one run of an update.

@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -768,5 +769,29 @@ func TestMetaURL(t *testing.T) {
 		if got := metaURL(listen); got != want {
 			t.Errorf("%s: %q, want %q", listen, got, want)
 		}
+	}
+}
+
+// The update's unit starts cairn-web again however it ends: by
+// ExecStopPost, and by OnFailure when the stop command was killed with the
+// rest of the unit.
+func TestUpdateUnitStartsThePanelAgain(t *testing.T) {
+	run := UpdateRun{StateDir: "/var/lib/cairn-helper/updates", ConfigPath: "/etc/cairn/config.toml", From: "0.1.0"}
+	args := updateUnitArgs("cairn-update-1", "/usr/lib/cairn/cairn-helper", run, "/tmp/p.deb", "0.2.0", "/tmp/old.deb")
+	joined := strings.Join(args, "\n")
+	for _, want := range []string{
+		"--property\nExecStopPost=/usr/bin/systemctl --no-block start cairn-web.service",
+		"--property\nOnFailure=cairn-web.service",
+		"--property\nRuntimeMaxSec=",
+		"--unit\ncairn-update-1",
+		"--previous\n/tmp/old.deb",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %q in %q", want, args)
+		}
+	}
+	// systemd-run's own options come before the command it runs.
+	if i, j := slices.Index(args, "--property"), slices.Index(args, "/usr/lib/cairn/cairn-helper"); i < 0 || j < i {
+		t.Errorf("order: %q", args)
 	}
 }
