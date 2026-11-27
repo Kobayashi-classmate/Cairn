@@ -10,15 +10,19 @@
 # file, a firewall switched off or unloaded outside the panel; the SSH port
 # moved in two steps (and back; the old port only closes by itself once the
 # new one was reached from outside, and never while the new one does not
-# answer), ports set on ssh.socket, sshd -T's format, keys added and made
-# on the server, the login log (and lines forged into it), nobody locked
-# out by a setting or a deleted key; host name, time zone, swap, updates
-# (the package manager in a unit of its own, which outlives a helper
-# restart, can be canceled, and keeps the server from restarting),
-# automatic updates (needrestart leaves the unit alone), a switch of the
-# system source with its restore; terminals (their unit, shells that
-# ignore the hang-up, a site owner kept off TCP ports) and scheduled tasks
-# (a site owner's, a URL task's log without the query).
+# answer; cancelled with its Port line gone, the new port closes in the
+# firewall too), ports set on ssh.socket or a Port line outside the panel
+# (let through by the panel itself within a minute, only adding, and not
+# while the firewall is off; another user's listener named sshd is no SSH
+# port), sshd -T's format, keys added and made on the server, the login
+# log (and lines forged into it), nobody locked out by a setting or a
+# deleted key; host name, time zone, swap, updates (the package manager in
+# a unit of its own, which outlives a helper restart, a job waiting for it
+# shown queued with what it waits for, can be canceled, and keeps the
+# server from restarting), automatic updates (needrestart leaves the unit
+# alone), a switch of the system source with its restore; terminals (their
+# unit, shells that ignore the hang-up, a site owner kept off TCP ports)
+# and scheduled tasks (a site owner's, a URL task's log without the query).
 #
 #   security.sh          the checks; the panel stays installed, with two
 #                        listeners (8081 allowed, 8083 not) for run.sh to
@@ -553,7 +557,10 @@ step "SSH: 2222 added next to 22 (firewall$( [ "$family" = el ] && echo ', SELin
 # behind the panel's back (its Port line taken out of the drop-in, sshd
 # reloaded). The timer's service keeps the old port and records why
 # ("not_listening"), and closing the old port by hand is refused too
-# (ssh.not_listening). With the drop-in put back, the move is cancelled.
+# (ssh.not_listening). The move is then cancelled with the drop-in left as
+# it is (ACC-F6): sshd's configuration no longer has 2222, the change on
+# record does, and the firewall stops letting 2222 through with the cancel
+# (without a restart of the helper, which would make the rules anew).
 sshsvc=$(api "$base/api/v1/ssh" | json 'd["service"]')
 sshd_reload() {
 	if systemctl is-active --quiet ssh.socket; then
@@ -579,18 +586,119 @@ rules | grep -E '(^|[^0-9])22([^0-9]|$)' >/dev/null || fail "the firewall closed
 read -r st code <<<"$(try_job POST /api/v1/ssh/port/finish)"
 [ "$st $code" = "failed ssh.not_listening" ] || fail "closing the old port while the new one does not answer: $st $code"
 [ "$(ssh_ports)" = ":22 " ] || fail "after the refused finish: $(ssh_ports)"
-cp -a /root/00-cairn.conf.saved "$dropin"
+rules | grep -E '(^|[^0-9])2222([^0-9]|$)' >/dev/null || fail "2222 is not let through before the cancel, which proves nothing: $(rules)"
+run_job POST /api/v1/ssh/port/cancel '' "ssh port cancel (not answering, its Port line gone)"
 undo=""
-run_job POST /api/v1/ssh/port/cancel '' "ssh port cancel (not answering)"
+rm -f /root/00-cairn.conf.saved
 [ "$(ssh_ports)" = ":22 " ] || fail "after the cancel: $(ssh_ports)"
-! rules | grep_q 2222 || fail "2222 still open after the cancel"
+! rules | grep -E '(^|[^0-9])2222([^0-9]|$)' >/dev/null || fail "2222 still let through after the cancel: $(rules)"
+rules | grep -E '(^|[^0-9])22([^0-9]|$)' >/dev/null || fail "the cancel closed 22: $(rules)"
+grep_q '^Port 22$' "$dropin" && ! grep_q '^Port 2222$' "$dropin" || fail "the drop-in after the cancel: $(cat "$dropin")"
 api "$base/api/v1/ssh" | json 'd["pending"] is None' | grep_q True || fail "the move is still pending: $(api "$base/api/v1/ssh")"
-step "SSH: a new port sshd does not answer on: the timer's service kept 22 (held: not_listening), finishing by hand refused (ssh.not_listening); cancelled"
+step "SSH: a new port sshd does not answer on: the timer's service kept 22 (held: not_listening), finishing by hand refused (ssh.not_listening); cancelled with its Port line still gone, and the firewall stopped letting 2222 through with the cancel (no helper restart), 22 kept"
+
+# SSH moved outside the panel (ACC-F5): the panel lets the new port through
+# by itself, without a restart of the helper, keeping every port let through
+# before, and records it in the audit log as the system's. Its check runs
+# every minute; under emulation the backend takes a while more to apply
+# (ufw runs a command per rule), hence $syncwait. Until then the firewall
+# page says the port is not let through yet. Only an SSH server that runs as
+# root counts: a listener that nobody started under the name sshd is no SSH
+# port, also when the rules are made for the new port.
+syncwait=100
+fakeport=40404
+has_port() { rules | grep -E "(^|[^0-9])$1([^0-9]|$)" >/dev/null; }
+listening() { ss -Htln | awk '{print $4}' | grep_q ":$1\$"; }
+# shows_missing PORT: the firewall page says PORT is not let through yet (or
+# the panel's check got there first).
+shows_missing() {
+	api "$base/api/v1/firewall" | json "$1 in (d.get('sshMissing') or [])" | grep_q True || has_port "$1"
+}
+# auto_open PORT: waits for the panel to let PORT through; prints how many
+# seconds it took.
+auto_open() {
+	local t0 now
+	t0=$(date +%s)
+	now=$t0
+	while [ $((now - t0)) -le "$syncwait" ]; do
+		has_port "$1" && { echo $((now - t0)); return 0; }
+		sleep 1
+		now=$(date +%s)
+	done
+	fail "SSH on $1 (changed outside the panel) was not let through within ${syncwait}s: $(rules); missing: $(api "$base/api/v1/firewall" | json 'd.get("sshMissing")')"
+}
+# ssh_audited SINCE PORT: the system recorded letting PORT through.
+ssh_audited() {
+	api "$base/api/v1/audit?action=firewall.ssh_ports&since=$1&limit=50" | python3 -c '
+import json, sys
+port = sys.argv[1]
+sys.exit(0 if any(e["source"] == "system" and e["result"] == "ok" and port in [p.strip() for p in str(e["params"].get("ports", "")).split(",")]
+                  for e in json.load(sys.stdin)["entries"]) else 1)' "$2"
+}
+# after_open PORT SINCE: let through as the system's own change: 22 kept,
+# nothing missing or pending, an audit entry and the helper's log line.
+# (The panel writes the entry once the helper has answered, a moment after
+# the rule is in place.)
+after_open() {
+	for _ in $(seq 30); do ssh_audited "$2" "$1" && break; sleep 1; done
+	has_port 22 || fail "22 was closed when $1 was let through: $(rules)"
+	api "$base/api/v1/firewall" | json 'd["enabled"] and not d.get("sshMissing") and d["pending"] is None' | grep_q True ||
+		fail "the firewall after $1 was let through: $(api "$base/api/v1/firewall")"
+	ssh_audited "$2" "$1" || fail "no audit entry of the system for $1: $(api "$base/api/v1/audit?action=firewall.ssh_ports&limit=10")"
+	journalctl -u cairn-helper.service --since "@$2" --no-pager | grep_q "SSH uses ports the firewall's rules did not let through" ||
+		fail "the helper did not log letting $1 through"
+}
+# real_sshd_root: the SSH servers listening on 22 run as root; prints how
+# many there are (none where only the socket unit holds the port).
+real_sshd_root() {
+	local p n=0
+	for p in $(ss -Htlnp sport = :22 | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+		case "$(cat "/proc/$p/comm" 2>/dev/null)" in sshd | dropbear) ;; *) continue ;; esac
+		[ "$(awk '/^Uid:/ {print $2, $3}' "/proc/$p/status")" = "0 0" ] || fail "the SSH server $p does not run as root: $(grep '^Uid:' "/proc/$p/status")"
+		n=$((n + 1))
+	done
+	echo "$n"
+}
+# fake_sshd_up: nobody listens on $fakeport under the name sshd.
+fake_sshd_up() {
+	local p=""
+	runuser -u nobody -- python3 -c '
+import ctypes, socket, sys, time
+ctypes.CDLL("libc.so.6").prctl(15, b"sshd", 0, 0, 0)
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", int(sys.argv[1])))
+s.listen()
+time.sleep(900)' "$fakeport" cairn-vm-fake-sshd >/dev/null 2>&1 &
+	for _ in $(seq 40); do
+		p=$(pgrep -u nobody -f cairn-vm-fake-sshd | head -1 || true)
+		[ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = sshd ] && listening "$fakeport" && return 0
+		sleep 0.5
+	done
+	fail "nobody's listener named sshd did not start: pid ${p:-none}; $(ss -Htln)"
+}
+# fake_sshd_checked: once the rules were made for a new SSH port, nobody's
+# listener is not among the SSH ports nor let through; then it stops.
+fake_sshd_checked() {
+	api "$base/api/v1/firewall" | json "$fakeport not in d['sshPorts']" | grep_q True ||
+		fail "nobody's listener named sshd counts as SSH: $(api "$base/api/v1/firewall" | json 'd["sshPorts"]')"
+	api "$base/api/v1/ssh" | json "$fakeport not in d['ports']" | grep_q True || fail "the SSH page lists nobody's listener named sshd"
+	! has_port "$fakeport" || fail "nobody's listener named sshd ($fakeport) was let through: $(rules)"
+	pkill -u nobody -f cairn-vm-fake-sshd || true
+}
+probe_from_outside() { # port: answers SSH from another host
+	netns_up
+	ip netns exec cairn-probe timeout 20 bash -c "exec 3<>/dev/tcp/10.99.0.1/$1 && head -c 4 <&3" >/root/probe.log 2>&1 || true
+	netns_down
+	[ "$(cat /root/probe.log)" = SSH- ] || fail "$1 does not answer from another host: $(cat /root/probe.log)"
+}
 
 # With socket activation the ports are the socket unit's: one set there
 # (as "systemctl edit ssh.socket" does) is kept open like the others,
 # although sshd's own configuration does not know it.
 if systemctl is-active --quiet ssh.socket; then
+	# (The panel's check may let 2223 through already while it is set here.)
+	t5=$(date +%s)
 	mkdir -p /etc/systemd/system/ssh.socket.d
 	printf '[Socket]\nListenStream=2223\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
 	socket_back() {
@@ -611,33 +719,118 @@ if systemctl is-active --quiet ssh.socket; then
 
 	# The way the report did it (ACC-059): the socket's own list emptied and
 	# only 2223 left, so that sshd listens there alone. The ports kept open
-	# are sshd -T's (22) and the socket's (2223); once the rules are written
-	# again (here by the helper's start) 2223 answers from another host.
-	# Port 22 comes back with the drop-in gone.
+	# are sshd -T's (22) and the socket's (2223), and the panel lets 2223
+	# through by itself (ACC-F5), while nobody's listener named sshd stays
+	# out; 2223 answers from another host. Then SSH moves to 2224 next to
+	# 22: 2224 is let through and 2223 stays (the panel only adds). With ufw
+	# switched off outside the panel, a new port (2225) is left alone and
+	# ufw stays off. Port 22 comes back with the drop-in gone, and the
+	# helper's start makes the rules for the ports SSH uses again.
+	nreal=$(real_sshd_root) || exit 1
+	fake_sshd_up
+	undo="pkill -u nobody -f cairn-vm-fake-sshd; socket_back"
 	mkdir -p /etc/systemd/system/ssh.socket.d
 	printf '[Socket]\nListenStream=\nListenStream=2223\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
-	undo=socket_back
 	systemctl daemon-reload
 	systemctl restart ssh.socket
-	for _ in $(seq 20); do ss -Htln | awk '{print $4}' | grep_q ':2223$' && break; sleep 0.5; done
+	for _ in $(seq 20); do listening 2223 && break; sleep 0.5; done
 	api "$base/api/v1/firewall" | json '2223 in d["sshPorts"] and 22 in d["sshPorts"]' | grep_q True || fail "with the socket on 2223 alone: $(api "$base/api/v1/firewall" | json 'd["sshPorts"]')"
+	shows_missing 2223 || fail "the firewall page does not say 2223 is not let through yet: $(api "$base/api/v1/firewall")"
+	took=$(auto_open 2223) || exit 1
+	after_open 2223 "$t5"
+	probe_from_outside 2223
+
+	t6=$(date +%s)
+	printf '[Socket]\nListenStream=2224\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+	systemctl daemon-reload
+	systemctl restart ssh.socket
+	for _ in $(seq 20); do listening 2224 && listening 22 && break; sleep 0.5; done
+	listening 2224 && listening 22 && ! listening 2223 || fail "ssh.socket on 22 and 2224: $(ss -Htln)"
+	took2=$(auto_open 2224) || exit 1
+	after_open 2224 "$t6"
+	has_port 2223 || fail "2223 was closed when 2224 was let through (the panel only adds): $(rules)"
+	# (2224's rules were made while nobody's listener ran.)
+	fake_sshd_checked
+	undo=socket_back
+
+	off=""
+	if [ "$backend" = ufw ]; then
+		t7=$(date +%s)
+		ufw disable >/dev/null
+		undo="socket_back; ufw --force enable >/dev/null"
+		printf '[Socket]\nListenStream=2224\nListenStream=2225\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+		systemctl daemon-reload
+		systemctl restart ssh.socket
+		for _ in $(seq 20); do listening 2225 && break; sleep 0.5; done
+		api "$base/api/v1/firewall" | json '2225 in d["sshPorts"] and not d["enabled"] and not d.get("sshMissing")' | grep_q True ||
+			fail "with ufw switched off outside the panel: $(api "$base/api/v1/firewall")"
+		# One check of the panel's at least.
+		sleep 65
+		ufw status | grep_q 'Status: inactive' || fail "ufw was switched on again: $(ufw status)"
+		! grep -E '(^|[^0-9])2225([^0-9]|$)' /etc/ufw/user.rules /etc/ufw/user6.rules >/dev/null || fail "2225 went into ufw's rules while ufw was off"
+		[ "$(api "$base/api/v1/audit?action=firewall.ssh_ports&since=$t7&limit=10" | json 'len(d["entries"])')" = 0 ] ||
+			fail "the panel let SSH through while the firewall was off: $(api "$base/api/v1/audit?action=firewall.ssh_ports&since=$t7")"
+		socket_back
+		ufw --force enable >/dev/null
+		undo=""
+		ufw status | grep_q 'Status: active' && has_port 8081 && has_port 22 || fail "ufw switched on again outside the panel: $(ufw status)"
+		off="; with ufw switched off outside the panel, 2225 left alone (65 s) and ufw left off"
+	else
+		socket_back
+		undo=""
+	fi
+	for _ in $(seq 20); do listening 22 && break; sleep 0.5; done
+	listening 22 || fail "port 22 did not come back with the drop-in gone"
 	restart_helper
-	for _ in $(seq 30); do rules | grep -E '(^|[^0-9])2223([^0-9]|$)' >/dev/null && break; sleep 1; done
-	rules | grep -E '(^|[^0-9])2223([^0-9]|$)' >/dev/null || fail "the firewall does not open 2223: $(rules)"
-	netns_up
-	ip netns exec cairn-probe timeout 20 bash -c 'exec 3<>/dev/tcp/10.99.0.1/2223 && head -c 4 <&3' >/root/probe.log 2>&1 || true
-	netns_down
-	[ "$(cat /root/probe.log)" = SSH- ] || fail "2223 does not answer from another host: $(cat /root/probe.log)"
-	socket_back
-	undo=""
-	for _ in $(seq 20); do ss -Htln | awk '{print $4}' | grep_q ':22$' && break; sleep 0.5; done
-	ss -Htln | awk '{print $4}' | grep_q ':22$' || fail "port 22 did not come back with the drop-in gone"
-	restart_helper
-	for _ in $(seq 30); do rules | grep -E '(^|[^0-9])2223([^0-9]|$)' >/dev/null || break; sleep 1; done
-	! rules | grep -E '(^|[^0-9])2223([^0-9]|$)' >/dev/null || fail "2223 still open with the drop-in gone"
-	step "SSH: ssh.socket on 2223 alone: 22 (sshd -T) and 2223 kept open, 2223 answered from another host; 22 back without the drop-in"
+	for _ in $(seq 30); do has_port 2223 || has_port 2224 || break; sleep 1; done
+	! has_port 2223 && ! has_port 2224 || fail "2223 or 2224 still let through with the drop-in gone, after the helper's start: $(rules)"
+	step "SSH: ssh.socket on 2223 alone: 22 (sshd -T) and 2223 kept open; the page said 2223 was not let through yet and the panel let it through in ${took}s, without a helper restart (22 kept, audit firewall.ssh_ports by the system), nobody's listener named sshd ($fakeport) not taken for SSH, 2223 answered from another host; 2224 next to 22 let through in ${took2}s with 2223 kept$off; 22 back without the drop-in, 2223 and 2224 gone after the helper's start; root SSH servers on 22: $nreal"
 else
 	step "SSH: ssh.socket is not active here: the ports of the socket unit skipped"
+	# SSH moved outside the panel without socket activation (ACC-F5): a Port
+	# line of its own adds 2224 next to 22, sshd reloaded, as an
+	# administrator would do it (on EL, SELinux's ssh_port_t for 2224
+	# first). The panel lets 2224 through by itself, without a restart of
+	# the helper, while nobody's listener named sshd stays out, and 2224
+	# answers from another host. With the line gone, 2224 stays let through
+	# (the panel only adds) until the rules are made again, here by the
+	# helper's start.
+	nreal=$(real_sshd_root) || exit 1
+	[ "$nreal" -ge 1 ] || fail "no SSH server found listening on 22: $(ss -Htlnp sport = :22)"
+	pf=/etc/ssh/sshd_config.d/10-cairn-vm-port.conf
+	labeled=no
+	port_back() {
+		pkill -u nobody -f cairn-vm-fake-sshd || true
+		rm -f "$pf"
+		sshd_reload
+		[ "$labeled" = no ] || semanage port -d -t ssh_port_t -p tcp 2224 2>/dev/null || true
+	}
+	t5=$(date +%s)
+	fake_sshd_up
+	undo=port_back
+	if [ "$family" = el ] && ! semanage port -l | grep -E '^ssh_port_t' | grep -E '(^|[^0-9])2224([^0-9]|$)' >/dev/null; then
+		semanage port -a -t ssh_port_t -p tcp 2224 || fail "semanage port -a -t ssh_port_t -p tcp 2224"
+		labeled=yes
+	fi
+	printf 'Port 2224\n' >"$pf"
+	sshd_reload
+	for _ in $(seq 30); do listening 2224 && break; sleep 0.5; done
+	listening 2224 && listening 22 || { journalctl -u "$sshsvc" --no-pager -n 20 >&2; fail "sshd on 22 and 2224 with a Port line of its own: $(ss -Htln)"; }
+	api "$base/api/v1/firewall" | json '2224 in d["sshPorts"] and 22 in d["sshPorts"]' | grep_q True || fail "the Port line's 2224 is not among the SSH ports: $(api "$base/api/v1/firewall" | json 'd["sshPorts"]')"
+	shows_missing 2224 || fail "the firewall page does not say 2224 is not let through yet: $(api "$base/api/v1/firewall")"
+	took=$(auto_open 2224) || exit 1
+	after_open 2224 "$t5"
+	fake_sshd_checked
+	probe_from_outside 2224
+	port_back
+	undo=""
+	for _ in $(seq 30); do listening 2224 || break; sleep 0.5; done
+	! listening 2224 && listening 22 || fail "sshd after the Port line went: $(ss -Htln)"
+	has_port 2224 || fail "2224 was closed by itself once SSH left it (the panel only adds): $(rules)"
+	restart_helper
+	for _ in $(seq 30); do has_port 2224 || break; sleep 1; done
+	! has_port 2224 || fail "2224 still let through after the helper's start: $(rules)"
+	step "SSH: Port 2224 set outside the panel (sshd reloaded$([ "$labeled" = yes ] && echo ', ssh_port_t')): the page said it was not let through yet and the panel let it through in ${took}s, without a helper restart (22 kept, audit firewall.ssh_ports by the system), nobody's listener named sshd ($fakeport) not taken for SSH, 2224 answered from another host; with the line gone 2224 stayed until the helper's start; root SSH servers on 22: $nreal"
 fi
 
 run_job PUT /api/v1/ssh/settings '{"passwordAuthentication":false,"permitRootLogin":"no"}' "ssh settings"
@@ -1052,10 +1245,36 @@ EOF
 	id2=$(start_job POST /api/v1/host/updates/check) || exit 1
 	for _ in $(seq 30); do ops_with queued && break; sleep 1; done
 	ops_with queued || fail "the next operation is not queued for the pkg lock"
+	# Its job shows it (ACC-F4): queued, its log saying what it waits for.
+	jstate() { api "$base/api/v1/jobs/$1" | json 'd["job"]["state"]'; }
+	waitline="Waiting for another package manager transaction to finish (the transaction running in cairn-pkg.service)."
+	for _ in $(seq 30); do [ "$(jstate "$id2")" = queued ] && break; sleep 1; done
+	[ "$(jstate "$id2")" = queued ] || fail "the job of the waiting operation is $(jstate "$id2"), not queued: $(api "$base/api/v1/jobs/$id2")"
 	sleep 3
 	api "$base/api/v1/jobs/$id2/log?offset=0" | json 'd["log"]' >/root/job2.log 2>/dev/null || true
+	grep_q -xF "$waitline" /root/job2.log || { cat /root/job2.log >&2; fail "the waiting job's log does not say what it waits for"; }
 	! grep_q '^\$ apt-get update' /root/job2.log || { cat /root/job2.log >&2; fail "the next job ran apt-get while the first transaction runs"; }
+	[ "$(jstate "$id2")" = queued ] || fail "the waiting job left the queue before the hold was lifted: $(jstate "$id2")"
 	[ "$(systemctl is-active cairn-pkg.service)" = active ] || fail "cairn-pkg.service ended before the hold was lifted"
+	# The hold lifted for the first transaction: put back once its hook is
+	# over, it holds the second one, whose job is then seen running.
+	rm -f "$hold"
+	for _ in $(seq 50); do [ -e /run/cairn-vm-held ] || break; sleep 0.2; done
+	touch "$hold"
+	s2=""
+	for _ in $(seq 600); do
+		s2=$(jstate "$id2")
+		[ "$s2" = running ] && [ -e /run/cairn-vm-held ] && break
+		case "$s2" in succeeded | failed | canceled | interrupted) break ;; esac
+		sleep 0.5
+	done
+	[ "$s2" = running ] || { rm -f "$hold"; cat /root/job.log >&2; fail "the next job was not seen running once the first transaction was over: $s2"; }
+	api "$base/api/v1/jobs/$id2/log?offset=0" | json 'd["log"]' >/root/job2.log 2>/dev/null || true
+	python3 -c '
+import sys
+log = open(sys.argv[2]).read()
+w, a = log.find(sys.argv[1]), log.find("$ apt-get update")
+sys.exit(0 if 0 <= w < a else 1)' "$waitline" /root/job2.log || { rm -f "$hold"; cat /root/job2.log >&2; fail "the running job's log: not the waiting line first, then apt-get"; }
 	rm -f "$hold"
 	s2=$(wait_job "$id2")
 	[ "$s2" = succeeded ] || { cat /root/job.log; fail "the job after the helper restart: $s2"; }
@@ -1081,7 +1300,7 @@ sys.exit(0 if len(codes) >= 2 and all(c == 0 for c in codes) else 1)' "$pkgdir" 
 	[ "$s3" = canceled ] || fail "the canceled job ended $s3"
 	rm -f "$hold" /run/cairn-vm-held /etc/apt/apt.conf.d/99cairn-vm-hold
 	undo=""
-	step "updates: apt-get in cairn-pkg.service outlived a helper restart (operation op.interrupted, job $s1${e1:+ $e1}), the next operation queued for it, both ended with exit code 0; a canceled job stopped the unit; restarting the server was refused meanwhile (host.reboot_busy)"
+	step "updates: apt-get in cairn-pkg.service outlived a helper restart (operation op.interrupted, job $s1${e1:+ $e1}), the next operation queued for it (its job queued, its log naming the transaction in cairn-pkg.service, then running and succeeded), both ended with exit code 0; a canceled job stopped the unit; restarting the server was refused meanwhile (host.reboot_busy)"
 else
 	step "updates: a helper restart and a cancel during a transaction need an apt hook to hold the package manager: skipped on $ID"
 fi
