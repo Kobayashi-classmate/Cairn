@@ -109,7 +109,26 @@ keep_key() (
 	printf '%s' "$out" | sed -n 's/.*"sessionKey":"\([A-Za-z0-9_-]*\)".*/\1/p' >"${1:-$jar}.key"
 	printf '%s\n' "$out"
 )
-req() { curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
+# A body (-d) goes to curl through a file: a configuration file (Redis 8's
+# is over 100 KB) does not fit in one command-line argument.
+req() {
+	local a=() body=""
+	while [ $# -gt 0 ]; do
+		if [ "$1" = -d ] && [ $# -gt 1 ]; then
+			body=$(mktemp)
+			printf '%s' "$2" >"$body"
+			a+=(--data-binary "@$body")
+			shift 2
+		else
+			a+=("$1")
+			shift
+		fi
+	done
+	curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "${a[@]}"
+	local rc=$?
+	[ -z "$body" ] || rm -f "$body"
+	return $rc
+}
 elevate() {
 	req -X POST "$base/api/v1/auth/elevate" -d "{\"password\":\"$pw\"}" | grep_q '"elevatedUntil"' || fail "elevate"
 	date +%s >"$elevated"
