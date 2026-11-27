@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Kobayashi-classmate/Cairn/internal/execx"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 )
 
@@ -112,5 +113,47 @@ func TestReadJournalNoUnitsReadsNothing(t *testing.T) {
 	out, err := readJournal(context.Background(), root, helperapi.JournalRequest{After: "s=abc;i=7"}, []string{})
 	if err != nil || len(out.Entries) != 0 || out.Cursor != "s=abc;i=7" || len(*calls) != 0 {
 		t.Fatalf("out = %+v %v after %v", out, err, *calls)
+	}
+}
+
+// journalctl --grep exits with 1, saying nothing, when nothing matches: an
+// empty answer (that keeps a follow going), not a failure. Any other
+// failure still is one.
+func TestReadJournalGrepWithoutMatch(t *testing.T) {
+	root, _ := fakeJournal(t, "", tailEntry)
+	inner := queryCommand
+	result := func(err error) {
+		queryCommand = func(ctx context.Context, name string, args ...string) (string, error) {
+			out, _ := inner(ctx, name, args...)
+			if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--grep=") }) {
+				return out, err
+			}
+			return out, nil
+		}
+	}
+	nothing := &execx.ExitError{Name: "journalctl", ExitCode: 1}
+	result(nothing)
+	out, err := readJournal(context.Background(), root, helperapi.JournalRequest{Grep: "nothing"}, nil)
+	if err != nil || len(out.Entries) != 0 || out.Cursor != "s=abc;i=42;b=def;m=1;t=2;x=3" {
+		t.Fatalf("no match: %+v, %v", out, err)
+	}
+	// Following: the cursor it was given stays.
+	out, err = readJournal(context.Background(), root, helperapi.JournalRequest{Grep: "nothing", After: "s=abc;i=7"}, nil)
+	if err != nil || out.Cursor != "s=abc;i=7" {
+		t.Fatalf("following, no match: %+v, %v", out, err)
+	}
+	for _, failure := range []error{
+		&execx.ExitError{Name: "journalctl", ExitCode: 1, Stderr: "Failed to add filter"},
+		&execx.ExitError{Name: "journalctl", ExitCode: 2},
+	} {
+		result(failure)
+		if _, err := readJournal(context.Background(), root, helperapi.JournalRequest{Grep: "x"}, nil); errCode(err) != helperapi.CodeOpFailed {
+			t.Fatalf("%v: %v, want op.failed", failure, err)
+		}
+	}
+	// Without --grep an exit status of 1 is a failure too.
+	queryCommand = func(context.Context, string, ...string) (string, error) { return "", nothing }
+	if _, err := readJournal(context.Background(), root, helperapi.JournalRequest{}, nil); errCode(err) != helperapi.CodeOpFailed {
+		t.Fatalf("without grep: %v", err)
 	}
 }

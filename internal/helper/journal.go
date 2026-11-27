@@ -5,6 +5,7 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"sort"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Kobayashi-classmate/Cairn/internal/execx"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 )
 
@@ -212,7 +214,7 @@ func readJournal(ctx context.Context, root string, req helperapi.JournalRequest,
 		args = append(args, "--after-cursor="+req.After)
 	}
 	text, err := queryCommand(ctx, "journalctl", args...)
-	if err != nil {
+	if err != nil && !grepFoundNothing(req, text, err) {
 		return out, fileErr(helperapi.CodeOpFailed, map[string]any{"detail": errDetail(err)})
 	}
 	for _, line := range strings.Split(text, "\n") {
@@ -246,6 +248,15 @@ func readJournal(ctx context.Context, root string, req helperapi.JournalRequest,
 		out.Cursor = journalEndCursor(ctx)
 	}
 	return out, nil
+}
+
+// grepFoundNothing reports whether journalctl's failure only says that
+// its --grep matched no entry: it then exits with 1 and prints nothing,
+// which is an empty answer, also while following.
+func grepFoundNothing(req helperapi.JournalRequest, text string, err error) bool {
+	var ee *execx.ExitError
+	return req.Grep != "" && errors.As(err, &ee) && ee.ExitCode == 1 &&
+		strings.TrimSpace(text) == "" && strings.TrimSpace(ee.Stderr) == ""
 }
 
 // journalEndCursor is the cursor of the newest entry in the whole journal
