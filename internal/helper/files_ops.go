@@ -3,6 +3,7 @@
 package helper
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
+	"golang.org/x/sys/unix"
 )
 
 // File operations: each path is handled on its own; one that fails is
@@ -1075,6 +1077,37 @@ func (f *Files) chownOp(ctx context.Context, _ helperapi.Caller, req helperapi.F
 
 // Uploads ---------------------------------------------------------------
 
+// The SELinux label of an open file (nil without one) and setting it.
+// Tests replace them: setting security.selinux needs SELinux.
+var (
+	labelOf  = fileLabel
+	setLabel = func(fd int, label []byte) error { return unix.Fsetxattr(fd, selinuxXattr, label, 0) }
+)
+
+// newFileLabel is the SELinux label a file made in the open directory d
+// gets, the policy's type transitions included (nil without SELinux): that
+// of an empty file made there and removed again.
+func newFileLabel(d *os.Root) []byte {
+	f, err := d.Open(".")
+	if err != nil {
+		return nil
+	}
+	label := labelOf(int(f.Fd()))
+	_ = f.Close()
+	if label == nil {
+		return nil
+	}
+	name := randomName(".cairn-label-")
+	probe, err := d.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil
+	}
+	label = labelOf(int(probe.Fd()))
+	_ = probe.Close()
+	_ = d.Remove(name)
+	return label
+}
+
 // placeOp moves a finished upload into place: renamed when the panel's
 // directory is on the same file system, copied otherwise. The destination
 // is opened once; the upload is opened where the panel left it and given
@@ -1140,6 +1173,15 @@ func (f *Files) placeOp(_ context.Context, _ helperapi.Caller, req helperapi.Fil
 	step("place", req.Dir)
 	moved := false
 	err = errors.Join(in.Chown(uid, gid), in.Chmod(defaultFileMod))
+	// A rename keeps the file's SELinux label, the one of the panel's
+	// directory: it gets the one a file made in its new directory gets,
+	// as a file the editor saves or copyUpload makes there.
+	wasLabel := labelOf(int(in.Fd()))
+	if label := newFileLabel(dir); err == nil && label != nil && !bytes.Equal(label, wasLabel) {
+		if lerr := setLabel(int(in.Fd()), label); lerr != nil {
+			_, _ = fmt.Fprintf(log, "the upload keeps its SELinux label %s: %v\n", bytes.TrimRight(wasLabel, "\x00"), lerr)
+		}
+	}
 	if err == nil {
 		err = renameAt(uploads, srcName, dir, req.Name, !req.Overwrite)
 		moved = err == nil
@@ -1159,6 +1201,9 @@ func (f *Files) placeOp(_ context.Context, _ helperapi.Caller, req helperapi.Fil
 		}
 		// Not placed: it is the panel's upload again, as it was.
 		wuid, wgid := fileOwner(was)
+		if wasLabel != nil {
+			_ = setLabel(int(in.Fd()), wasLabel)
+		}
 		return nil, errors.Join(err, in.Chown(wuid, wgid), in.Chmod(was.Mode().Perm()))
 	}
 	step("placed", p)

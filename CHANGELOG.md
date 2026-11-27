@@ -175,7 +175,9 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 - The file manager and directory backups never follow a site's links into
   another site or into the system, also when a link appears while a task
   runs. A folder replaced by a copy, a move or a restore from the trash
-  goes to the trash rather than being deleted.
+  goes to the trash rather than being deleted. Uploaded files get the
+  SELinux label of a file made in the folder they go to, as saved ones
+  do, not that of the panel's own folder.
 - Restoring a backup checks the whole backup before it writes anything,
   and replaces each file only once its new content is complete. A restore
   into a site's folder gives the files to that site's owner and runtime
