@@ -175,7 +175,8 @@
       "password_reveal": "查看了数据库用户 {user} 的密码（{engine}）",
       "dump_download": "下载了备份 {file}（{engine}）",
       "dump_upload": "上传了备份 {file}（{engine}）",
-      "dump_delete": "删除了备份 {file}（{engine}）"
+      "dump_delete": "删除了备份 {file}（{engine}）",
+      "anonymous_drop": "删除了安装 {name} {line} 时创建的匿名账号 {accounts}"
     },
     "redis": {
       "config": "修改了 Redis 设置",
@@ -278,6 +279,9 @@
       },
       "dump": {
         "database": "备份了数据库 {database}（{engine}）"
+      },
+      "anonymous_drop": {
+        "none": "查找安装 {name} {line} 时创建的匿名账号"
       }
     },
     "file": {

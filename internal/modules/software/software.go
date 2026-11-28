@@ -24,6 +24,7 @@ import (
 
 	"github.com/Kobayashi-classmate/Cairn/catalog"
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
+	"github.com/Kobayashi-classmate/Cairn/internal/audit"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/jobs"
@@ -336,7 +337,7 @@ func (m *Module) installSet(w http.ResponseWriter, r *http.Request) error {
 	policy := helperPolicy(m.policy(r.Context()))
 	hreq := helperapi.InstallSetRequest{}
 	var listed []map[string]any
-	names := map[string]string{}
+	names, swNames := map[string]string{}, map[string]string{}
 	systemSource := "" // the transaction's main source, when one is named
 	for _, it := range req.Items {
 		sw, o, err := m.installableLine(it.Software, it.Line, it.Origin, it.AcceptEndOfLife)
@@ -355,6 +356,7 @@ func (m *Module) installSet(w http.ResponseWriter, r *http.Request) error {
 			systemSource = it.Source
 		}
 		names[it.Software+" "+it.Line] = sw.Name + " " + it.Line
+		swNames[it.Software] = sw.Name
 		hreq.Items = append(hreq.Items, helperapi.SoftwareRequest{Software: it.Software, Line: it.Line, Origin: o.Origin, Source: it.Source, Policy: policy})
 		entry := map[string]any{"software": it.Software, "name": sw.Name, "line": it.Line, "origin": o.Origin}
 		if it.Source != "" {
@@ -372,11 +374,11 @@ func (m *Module) installSet(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
-	who := modutil.ActorOf(r)
+	who, remote := modutil.ActorOf(r), api.ClientIP(r)
 	params := map[string]any{"items": listed, "count": len(listed)}
 	job, err := m.Jobs.Start(r.Context(), jobs.Spec{
 		Kind: "software.install_set", Params: params, Permission: Read, ManagePermission: Manage,
-		Actor: jobs.Actor{UserID: who.UserID, Username: who.Username, Source: who.Source, Remote: api.ClientIP(r)},
+		Actor: jobs.Actor{UserID: who.UserID, Username: who.Username, Source: who.Source, Remote: remote},
 	}, func(_ context.Context, j *jobs.Job) error {
 		var res helperapi.InstallSetResult
 		if err := j.RunOp(helperapi.ActionPkgInstallSet, hreq, &res); err != nil {
@@ -393,6 +395,7 @@ func (m *Module) installSet(w http.ResponseWriter, r *http.Request) error {
 			for _, p := range it.Result.Packages {
 				j.Logf("%s: %s %s\n", name, p.Name, p.Version)
 			}
+			m.auditAnonymous(who, remote, j.ID(), swNames[it.Software], *it.Result)
 		}
 		if len(failed) > 0 {
 			return &helperapi.Error{Code: CodeSetIncomplete, Params: map[string]any{
@@ -405,6 +408,35 @@ func (m *Module) installSet(w http.ResponseWriter, r *http.Request) error {
 	}
 	modutil.Audit(r, m.DB, m.Log, who, "software.install_set", "ok", map[string]any{"items": listed, "job": job.ID})
 	return api.WriteJSON(w, http.StatusAccepted, jobResponse{Job: job})
+}
+
+// auditAnonymous records the anonymous accounts the helper dropped (or
+// could not) right after it installed a MariaDB or MySQL line: the
+// install changed accounts of the server, on behalf of whoever started
+// it. A server without any, or one whose accounts were not looked at,
+// leaves no entry.
+func (m *Module) auditAnonymous(who modutil.Actor, remote, job, name string, res helperapi.InstallResult) {
+	a := res.Anonymous
+	if a == nil || (len(a.Found) == 0 && a.Error == nil) {
+		return
+	}
+	result := "ok"
+	params := map[string]any{"engine": helperapi.DBMySQL, "software": res.Software, "name": name, "line": res.Line,
+		"accounts": strings.Join(a.Found, ", "), "job": job}
+	if a.Error != nil {
+		result = a.Error.Code
+		params["dropped"] = strings.Join(a.Dropped, ", ")
+		params["left"] = strings.Join(a.Left, ", ")
+	}
+	src := who.Source
+	if src == "" {
+		src = "web"
+	}
+	// The job's context ends with the job; the record must still be saved.
+	if err := audit.Record(context.Background(), m.DB, audit.Entry{UserID: who.UserID, Username: who.Username,
+		Action: "db.anonymous_drop", Result: result, Params: params, Remote: remote, Source: src}); err != nil {
+		m.Log.Error("audit write failed", "action", "db.anonymous_drop", "user", who.Username, "err", err)
+	}
 }
 
 // CodeSetIncomplete ends an install-set job in which some lines failed.
@@ -560,10 +592,10 @@ func (m *Module) startLineJob(w http.ResponseWriter, r *http.Request, kind, acti
 	if err := hreq.Validate(); err != nil {
 		return api.NewError(http.StatusBadRequest, "validation.invalid", map[string]any{"field": "source", "rule": "id"})
 	}
-	who := modutil.ActorOf(r)
+	who, remote := modutil.ActorOf(r), api.ClientIP(r)
 	job, err := m.Jobs.Start(r.Context(), jobs.Spec{
 		Kind: kind, Params: params, Permission: Read, ManagePermission: Manage,
-		Actor: jobs.Actor{UserID: who.UserID, Username: who.Username, Source: who.Source, Remote: api.ClientIP(r)},
+		Actor: jobs.Actor{UserID: who.UserID, Username: who.Username, Source: who.Source, Remote: remote},
 	}, func(_ context.Context, j *jobs.Job) error {
 		var res helperapi.InstallResult
 		if err := j.RunOp(action, hreq, &res); err != nil {
@@ -572,6 +604,7 @@ func (m *Module) startLineJob(w http.ResponseWriter, r *http.Request, kind, acti
 		for _, p := range res.Packages {
 			j.Logf("%s %s\n", p.Name, p.Version)
 		}
+		m.auditAnonymous(who, remote, j.ID(), sw.Name, res)
 		return nil
 	})
 	if err != nil {

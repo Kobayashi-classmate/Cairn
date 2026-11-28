@@ -19,6 +19,11 @@
   "anyHost": "Anywhere (%)",
   "noCluster": "This PostgreSQL version was installed without its main cluster, so it has no databases yet.",
   "createCluster": "Create cluster",
+  "anonymous": {
+    "title": "This server has anonymous accounts: {accounts}.",
+    "text": "Users whose account is for any host (%) cannot sign in from this machine, directly or through a layer-4 proxy: the server takes the anonymous account, whose host is more specific, and refuses them. The panel removes anonymous accounts only right after it has installed the server itself, never those of a server that was here before.",
+    "fix": "An administrator can remove them by running these statements as root in the {client} client, for example in the terminal:"
+  },
   "tabs": {
     "databases": "Databases",
     "users": "Users",

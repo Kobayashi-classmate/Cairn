@@ -234,6 +234,10 @@ func newEngines(cfg config.Config, manager string, log *slog.Logger) (*engines, 
 	// and read its top-level files from elsewhere: the sites and proxies
 	// follow at once.
 	software.WebServerChanged = func(ctx context.Context) { e.sites.Refresh(ctx, log) }
+	// The anonymous accounts of a MariaDB or MySQL server the panel has
+	// just installed would refuse the users it makes for any host when they
+	// connect from this machine.
+	software.MySQLInstalled = e.dbs.DropAnonymous
 	if _, port, err := net.SplitHostPort(cfg.Server.Listen); err == nil {
 		e.sites.PanelPort, _ = strconv.Atoi(port)
 	}

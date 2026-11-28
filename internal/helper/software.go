@@ -72,6 +72,11 @@ type Software struct {
 	// WebServerChanged is called, with the web lock held, after a web
 	// server line was installed (nil: nothing to do).
 	WebServerChanged func(ctx context.Context)
+	// MySQLInstalled is called once the service of a MariaDB or MySQL line
+	// runs that was installed on a data directory without accounts: it
+	// drops the anonymous accounts the packages made (nil: nothing to do;
+	// see DBs.DropAnonymous).
+	MySQLInstalled func(ctx context.Context, log io.Writer) *helperapi.AnonymousCleanup
 
 	probing sync.Mutex
 	// originsMu guards the record of where installed lines came from.
@@ -424,6 +429,14 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 	if len(ready) > 0 {
 		logf("Exact versions: %s\n", strings.Join(args(ready), " "))
 	}
+	// Whether a MariaDB or MySQL line starts without anyone's accounts,
+	// told before its packages make the server's own.
+	fresh := map[int]bool{}
+	for _, i := range ready {
+		if sw := items[i].sw; sw.ProvidesCap(catalog.CapMySQL) {
+			fresh[i] = sw.Data != nil && !dataHasAccounts(s.path(sw.Data.Path))
+		}
+	}
 	var extraErr error
 	if err := s.pkgInstall(ctx, log, pm, all); err != nil {
 		if len(ready) > 1 || (len(ready) > 0 && len(missing) > 0) {
@@ -480,10 +493,43 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 				res.ServicesStarted = true
 			}
 		}
+		if isFresh, ok := fresh[i]; ok && s.MySQLInstalled != nil {
+			res.Anonymous = s.dropAnonymous(ctx, log, sw, o, isFresh, res.ServicesStarted)
+		}
 		out[i].res = res
 		s.Log.Info("software installed", "software", sw.ID, "line", o.Line, "method", o.Method, "repo", o.Repo)
 	}
 	return out, extraErr
+}
+
+// dropAnonymous has the anonymous accounts of a MariaDB or MySQL line that
+// was just installed dropped (see MySQLInstalled) when it started on a data
+// directory without accounts (fresh) and its service runs (started); nil
+// otherwise, which the log says. The accounts on a directory an earlier
+// server used are someone's: they stay.
+func (s *Software) dropAnonymous(ctx context.Context, log io.Writer, sw *catalog.Software, o catalog.Offer, fresh, started bool) *helperapi.AnonymousCleanup {
+	if !fresh {
+		dir := "Its data directory"
+		if sw.Data != nil {
+			dir = "The data directory " + sw.Data.Path
+		}
+		_, _ = fmt.Fprintf(log, "%s held accounts before this install: the panel leaves them as they are.\n", dir)
+		return nil
+	}
+	if !started {
+		_, _ = fmt.Fprintf(log, "%s is not running, so its anonymous accounts were not looked for; any it has stay.\n", sw.Name)
+		return nil
+	}
+	_, _ = fmt.Fprintf(log, "Looking for the anonymous accounts of %s %s.\n", sw.Name, o.Line)
+	res := s.MySQLInstalled(ctx, log)
+	switch {
+	case res == nil:
+	case res.Error != nil:
+		s.Log.Warn("anonymous accounts not dropped", "software", sw.ID, "line", o.Line, "dropped", res.Dropped, "left", res.Left, "err", res.Error)
+	case len(res.Dropped) > 0:
+		s.Log.Info("anonymous accounts dropped", "software", sw.ID, "line", o.Line, "accounts", res.Dropped)
+	}
+	return res
 }
 
 // aptFailedHosts returns the hosts of the indexes "apt-get update" could

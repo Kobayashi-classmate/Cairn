@@ -421,11 +421,17 @@ type DBEngineInfo struct {
 	Port     int    `json:"port,omitempty"`
 	Remote   bool   `json:"remote"`
 	// NoCluster is set for a PostgreSQL line without its main cluster.
-	NoCluster bool         `json:"noCluster,omitempty"`
-	Databases []DBInfo     `json:"databases"`
-	Users     []DBUserInfo `json:"users"`
-	Redis     *RedisInfo   `json:"redis,omitempty"`
-	Error     *Error       `json:"error,omitempty"`
+	NoCluster bool `json:"noCluster,omitempty"`
+	// AnonymousAccounts are the anonymous accounts of a MariaDB or MySQL
+	// server, written as in SQL (''@'localhost'). The server matches the
+	// most specific host first, so ''@'localhost' takes the connections
+	// from this machine of every user whose account is for any host. The
+	// panel drops them only right after it installed the server itself.
+	AnonymousAccounts []string     `json:"anonymousAccounts,omitempty"`
+	Databases         []DBInfo     `json:"databases"`
+	Users             []DBUserInfo `json:"users"`
+	Redis             *RedisInfo   `json:"redis,omitempty"`
+	Error             *Error       `json:"error,omitempty"`
 }
 
 // DBStatus is the result of db.status.

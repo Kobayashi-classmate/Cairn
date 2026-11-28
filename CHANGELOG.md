@@ -248,6 +248,11 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   after the restart. Creating a user with grants or for other hosts,
   listing Redis keys and reading Redis values ask for the password again;
   read-only accounts see how many keys each Redis database holds.
+  Right after it installs MariaDB or MySQL, the panel drops the
+  anonymous accounts the packages made (those of MariaDB's own
+  repository for Enterprise Linux do), which kept users for any host
+  from signing in on the server itself; the Databases page points out
+  anonymous accounts on a server the panel did not install.
 - Each PHP version has its own socket for a site, so moving a site to
   another version no longer stops PHP for the sites already on it. Site
   and layer-4 proxy logs keep being written after the daily rotation.

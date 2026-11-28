@@ -95,6 +95,12 @@ export interface DbEngine {
   remote: boolean
   /** PostgreSQL line installed without its main cluster. */
   noCluster?: boolean
+  /**
+   * MySQL/MariaDB: the anonymous accounts, written as in SQL (''@'localhost').
+   * They refuse users whose account is for any host when they connect from
+   * this machine; the panel drops them only right after installing the server.
+   */
+  anonymousAccounts?: string[]
   redis?: RedisInfo
   /** Why the engine could not be read. */
   error?: { code: string; params?: ErrorParams }

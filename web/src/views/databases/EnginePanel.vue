@@ -68,6 +68,13 @@ const engineErrorDetail = computed(() => {
   return typeof detail === 'string' ? detail : ''
 })
 
+// Anonymous accounts of MySQL/MariaDB take the local connections of users
+// whose account is for any host. The panel leaves a server's accounts alone,
+// so it says how an administrator removes them: the statements to run as root.
+const anonymous = computed(() => (props.engine.kind === 'mysql' ? (props.engine.anonymousAccounts ?? []) : []))
+const anonymousDrops = computed(() => anonymous.value.map((account) => `DROP USER ${account};`).join('\n'))
+const sqlClient = computed(() => (props.engine.software === 'mysql' ? 'mysql' : 'mariadb'))
+
 const creatingCluster = ref(false)
 async function cluster() {
   creatingCluster.value = true
@@ -107,6 +114,12 @@ function openRestore(target: { database?: string; file?: string }) {
           {{ t('databases.createCluster') }}
         </button>
       </template>
+    </Notice>
+    <Notice v-if="anonymous.length" tone="warning">
+      {{ t('databases.anonymous.title', { accounts: anonymous.join(t('databases.listSeparator')) }) }}
+      <p class="mt-1 mb-0 font-normal">{{ t('databases.anonymous.text') }}</p>
+      <p class="mt-1 mb-0 font-normal">{{ t('databases.anonymous.fix', { client: sqlClient }) }}</p>
+      <pre class="mt-1.5 mb-0 font-mono text-xs font-normal whitespace-pre-wrap [overflow-wrap:anywhere]" dir="ltr">{{ anonymousDrops }}</pre>
     </Notice>
     <Notice v-if="engine.remote" tone="info">{{ t('databases.remote.firewallNote', { port: engine.port ?? '' }) }}</Notice>
 

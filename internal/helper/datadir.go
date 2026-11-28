@@ -5,6 +5,7 @@ package helper
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"regexp"
 	"slices"
@@ -90,6 +91,28 @@ func readData(path, format string) (dataRecord, bool) {
 		return dataRecord{Product: "MySQL"}, true
 	}
 	return dataRecord{}, false
+}
+
+// dataHasAccounts reports whether the MariaDB or MySQL data directory at
+// path holds the server's system database, where its accounts are (mysql/,
+// and MySQL 8's mysql.ibd): someone's server used it before. Only what
+// cannot hold one counts as none (no directory, nothing of those names);
+// whatever cannot be told counts as one.
+func dataHasAccounts(path string) bool {
+	dir, err := os.OpenRoot(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	defer func() { _ = dir.Close() }()
+	for _, name := range []string{"mysql", "mysql.ibd"} {
+		if _, err := dir.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 // redoNumber is the number of a redo log file ("#ib_redo12"), -1 for

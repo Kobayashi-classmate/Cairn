@@ -398,6 +398,25 @@ type InstallResult struct {
 	// Services were enabled and started (false without systemd).
 	Services        []string `json:"services,omitempty"`
 	ServicesStarted bool     `json:"servicesStarted"`
+	// Anonymous is set for a MariaDB or MySQL line installed on a data
+	// directory that held no accounts before: the anonymous accounts its
+	// packages made, dropped once the server ran.
+	Anonymous *AnonymousCleanup `json:"anonymous,omitempty"`
+}
+
+// AnonymousCleanup is what became of the anonymous accounts (the empty
+// user name) of a MariaDB or MySQL server the panel has just installed.
+// Accounts are written as in SQL, the empty name as two quotes followed by
+// @'localhost'.
+type AnonymousCleanup struct {
+	// Found are the anonymous accounts the server had; Dropped those that
+	// are gone, Left those still there.
+	Found   []string `json:"found"`
+	Dropped []string `json:"dropped"`
+	Left    []string `json:"left,omitempty"`
+	// Error is why some or all could not be dropped (or looked for). The
+	// line is installed all the same.
+	Error *Error `json:"error,omitempty"`
 }
 
 // SoftwareStatus lists the installed lines: software -> line -> packages.

@@ -175,7 +175,8 @@
       "password_reveal": "Viewed the password of database user {user} ({engine})",
       "dump_download": "Downloaded dump {file} ({engine})",
       "dump_upload": "Uploaded dump {file} ({engine})",
-      "dump_delete": "Deleted dump {file} ({engine})"
+      "dump_delete": "Deleted dump {file} ({engine})",
+      "anonymous_drop": "Removed the anonymous accounts {accounts} that installing {name} {line} made"
     },
     "redis": {
       "config": "Changed the Redis settings",
@@ -278,6 +279,9 @@
       },
       "dump": {
         "database": "Dumped database {database} ({engine})"
+      },
+      "anonymous_drop": {
+        "none": "Looked for the anonymous accounts that installing {name} {line} made"
       }
     },
     "file": {

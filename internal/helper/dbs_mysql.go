@@ -254,6 +254,8 @@ SELECT 'u', User, Host FROM mysql.user ORDER BY User, Host;`))
 				size, _ := strconv.ParseInt(r[2], 10, 64)
 				info.Databases = append(info.Databases, helperapi.DBInfo{Name: r[1], SizeBytes: size})
 			}
+		case r[0] == "u" && len(r) > 2 && r[1] == "":
+			info.AnonymousAccounts = append(info.AnonymousAccounts, myAccount("", r[2]))
 		case r[0] == "u" && len(r) > 2:
 			if helperapi.ValidDBUser(helperapi.DBMySQL, r[1]) {
 				if _, ok := hosts[r[1]]; !ok {
@@ -424,6 +426,87 @@ func (d *DBs) mysqlUserDrop(ctx context.Context, log io.Writer, _ dbEngine, name
 	}
 	_, err = d.mysqlExec(ctx, log, &s)
 	return err
+}
+
+// DropAnonymous drops the anonymous accounts (the empty user name) of the
+// MariaDB or MySQL server the panel has just installed, and reports them.
+// The server takes the account with the most specific host first: the
+// anonymous account at localhost that MariaDB's own packages for EL make
+// (with one at the host name) takes every connection from this machine of
+// a user whose account is for any host, which is then refused. The panel
+// leaves the accounts it did not create alone otherwise; the install calls
+// this only for a data directory that held no accounts before, so these
+// are the packages' and nobody uses them yet. A failure is reported, not
+// returned: the line is installed all the same.
+func (d *DBs) DropAnonymous(ctx context.Context, log io.Writer) *helperapi.AnonymousCleanup {
+	res := &helperapi.AnonymousCleanup{Found: []string{}, Dropped: []string{}}
+	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(log, format, a...) }
+	// The client's own message, when the error carries one.
+	detail := func(err error) string {
+		if msg, ok := asError(err).Params["detail"].(string); ok && msg != "" {
+			return msg
+		}
+		return errDetail(err)
+	}
+	var hosts []string
+	// The service has just started; it may not take connections yet.
+	err := retryRunning(ctx, func() error {
+		var err error
+		hosts, err = d.mysqlHosts(ctx, "")
+		return err
+	})
+	if err != nil {
+		res.Error = asError(err)
+		logf("Looking for anonymous accounts failed: %s\nAny there are stay; the Databases page lists them.\n", detail(err))
+		return res
+	}
+	if len(hosts) == 0 {
+		logf("The server has no anonymous accounts.\n")
+		return res
+	}
+	var s sqlScript
+	for _, h := range hosts {
+		res.Found = append(res.Found, myAccount("", h))
+		s.add("DROP USER %s;", myAccount("", h))
+	}
+	logf("The server has anonymous accounts, which would take the connections from this machine of every user whose account is for any host: %s. Dropping them.\n",
+		strings.Join(res.Found, ", "))
+	_, err = d.mysqlExec(ctx, log, &s)
+	// The client stops at the first statement that fails: what is gone is
+	// read back.
+	left, rerr := d.mysqlHosts(ctx, "")
+	still := "Still there"
+	switch {
+	case rerr == nil:
+		for i, h := range hosts {
+			if slices.Contains(left, h) {
+				res.Left = append(res.Left, res.Found[i])
+			} else {
+				res.Dropped = append(res.Dropped, res.Found[i])
+			}
+		}
+		if err == nil && len(res.Left) > 0 {
+			err = dbErr(helperapi.CodeDBQuery, map[string]any{"detail": "still there after DROP USER"})
+		}
+	case err == nil:
+		res.Dropped = slices.Clone(res.Found)
+	default:
+		// Not known: none is counted as gone.
+		res.Left = slices.Clone(res.Found)
+		still = "Which of them are gone could not be read back (" + detail(rerr) + "); they may still be there"
+	}
+	if len(res.Dropped) > 0 {
+		logf("Dropped the anonymous accounts %s.\n", strings.Join(res.Dropped, ", "))
+	}
+	if err != nil {
+		res.Error = asError(err)
+		logf("Dropping the anonymous accounts failed: %s\n", detail(err))
+	}
+	if len(res.Left) > 0 {
+		logf("%s: %s. Users whose account is for any host cannot sign in from this machine until they are dropped; the Databases page shows how.\n",
+			still, strings.Join(res.Left, ", "))
+	}
+	return res
 }
 
 // mysqlRefusePrivileged refuses a user with rights beyond single

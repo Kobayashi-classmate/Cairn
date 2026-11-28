@@ -30,6 +30,9 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
     case 'db.dump':
       // Redis snapshots have no database.
       return typeof params.database === 'string' && params.database !== '' ? 'database' : null
+    case 'db.anonymous_drop':
+      // The server could not be asked which anonymous accounts it has.
+      return params.accounts === '' ? 'none' : null
     case 'file.copy':
     case 'file.move':
     case 'file.chmod':
