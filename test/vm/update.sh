@@ -285,7 +285,8 @@ web_inv=$(systemctl show -p InvocationID --value cairn-web.service)
 apply "$bad"
 unit=""
 for _ in $(seq 300); do
-	unit=$(systemctl list-units --type=service --plain --no-legend 'cairn-update-*' | awk 'NR == 1 {print $1}')
+	# The running one: a failed run's unit may still be listed.
+	unit=$(systemctl list-units --type=service --state=running --plain --no-legend 'cairn-update-*' | awk 'NR == 1 {print $1}')
 	[ -n "$unit" ] && [ "$(systemctl is-active cairn-web.service)" = deactivating ] && break
 	unit=""
 	sleep 0.2
@@ -293,7 +294,9 @@ done
 [ -n "$unit" ] || fail "cairn-web not seen stopping while an update unit ran: $(systemctl list-units --all --no-legend 'cairn-update-*'; systemctl is-active cairn-web.service)"
 systemctl show "$unit" -p RuntimeMaxUSec -p ExecStopPost >/root/update-unit.txt
 systemctl list-units --all --type=service --plain --no-legend 'cairn-update-*' >/root/update-units.txt
-systemctl kill -s KILL "$unit" || fail "systemctl kill $unit failed"
+# The run dies (as in a crash, or killed for memory): systemd stops the
+# rest of the unit and runs its ExecStopPost.
+systemctl kill --kill-whom=main -s KILL "$unit" || fail "systemctl kill $unit failed"
 for _ in $(seq 20); do systemctl is-active --quiet "$unit" || break; sleep 0.5; done
 ! systemctl is-active --quiet "$unit" ||
 	fail "the update unit $unit still runs after systemctl kill: $(systemctl status "$unit" --no-pager 2>&1 | head -15); the units: $(cat /root/update-units.txt)"

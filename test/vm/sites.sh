@@ -681,8 +681,22 @@ else
 	cnfdir=/etc/mysql/mysql.conf.d
 fi
 dbconf=$(config_read "$dbsw" "$dbline")
+# The anonymous accounts some packages make (MariaDB's own for EL) are gone
+# once the panel installed the server: the one at localhost would take
+# every connection from this machine of the users for any host (ACC-F10).
+anon() { "$myc" -N -e "SELECT CONCAT(QUOTE(User), '@', QUOTE(Host)) FROM mysql.user WHERE User = ''" | tr '\n' ' '; }
+[ -z "$(anon)" ] || fail "anonymous accounts after the install: $(anon)"
+[ "$(dbjson "len(e['mysql'].get('anonymousAccounts') or [])")" = 0 ] || fail "anonymous accounts reported after the install: $(api "$base/api/v1/databases")"
 follow POST /api/v1/databases/mysql/dbs '{"name":"vmdb"}'
 follow POST /api/v1/databases/mysql/users '{"name":"far","password":"far-password-1","hosts":["%"],"grants":[{"database":"vmdb","level":"all"}]}'
+[ "$("$myc" -ufar -pfar-password-1 -h 127.0.0.1 vmdb -N -e 'SELECT CURRENT_USER()')" = 'far@%' ] || fail "far (for any host) from 127.0.0.1"
+# One that appears later, on a server the panel did not just install, is
+# reported and left alone.
+"$myc" -e "CREATE USER ''@'localhost'"
+[ "$(dbjson "','.join(e['mysql'].get('anonymousAccounts') or [])")" = "''@'localhost'" ] || fail "an anonymous account not reported: $(api "$base/api/v1/databases")"
+[ "$(anon)" = "''@'localhost' " ] || fail "the anonymous account was changed: $(anon)"
+"$myc" -e "DROP USER ''@'localhost'"
+step "$dbname: no anonymous accounts after the panel installed it, far (for any host) signs in from 127.0.0.1; one made later is reported and left alone"
 addr=$(hostname -I | awk '{print $1}')
 follow PUT /api/v1/databases/mysql/remote '{"enabled":true}'
 ss -ltn | grep_q '0.0.0.0:3306' || fail "$dbname not listening on every address"
