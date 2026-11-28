@@ -526,7 +526,35 @@ type AppStatus struct {
 	// Since is when the unit entered its active state (unix seconds).
 	Since  int64  `json:"since,omitempty"`
 	Result string `json:"result,omitempty"` // success | exit-code | signal | oom-kill ...
+	// PortGuard is what keeps other sites' code off the app's port.
+	PortGuard AppPortGuard `json:"portGuard"`
 }
+
+// AppPortGuard reports the two layers that keep other sites' code (their
+// PHP, terminals and scheduled tasks, other apps) from listening on an
+// app's port while the app restarts, and so from answering the requests
+// nginx sends to the app. With neither in force, nothing does.
+type AppPortGuard struct {
+	// SocketBind: systemd refuses the port to the other sites' services
+	// (SocketBindDeny=). It does so only when built with its BPF
+	// framework, which Debian 12, Ubuntu 22.04 and 24.04 and EL 9 lack.
+	SocketBind bool `json:"socketBind"`
+	// Firewall: Cairn's nftables table refuses a connection to the port
+	// when a process outside the app would take it.
+	Firewall bool `json:"firewall"`
+	// Reason is why the table does not guard the port, when the helper
+	// can tell: AppGuardNoNft or AppGuardRestart.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Reasons the nftables table does not guard an app's port.
+const (
+	// AppGuardNoNft: the nft command (package nftables) is not installed.
+	AppGuardNoNft = "nft_missing"
+	// AppGuardRestart: the app still runs where a version of Cairn without
+	// the table started it; the table takes it in once it restarts.
+	AppGuardRestart = "restart"
+)
 
 // AppLogRequest reads an app's journal: the last lines, or the lines after
 // a cursor returned before.

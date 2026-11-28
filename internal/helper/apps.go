@@ -81,6 +81,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# A slice of the app's own, which outlives a restart of the service: the
+# port guard (cairn-appguard.service) lets connections to the app's port
+# through only to processes in it.
+Slice={{.Slice}}
 User={{.Runner}}
 Group={{.Group}}
 WorkingDirectory={{.WorkDir}}
@@ -100,7 +104,8 @@ CPUQuota={{.CPUPercent}}%
 TasksMax=1024
 # The app listens on its own port and on no other, so it cannot take
 # another app's while that one restarts (sites' PHP, terminals and tasks
-# are kept off the apps' ports as well). This needs cgroup v2.
+# are kept off the apps' ports as well). systemd enforces this only when
+# built with its BPF framework; the port guard holds without it.
 SocketBindAllow=tcp:{{.Port}}
 SocketBindDeny=any
 NoNewPrivileges=yes
@@ -136,7 +141,7 @@ func (st *Sites) renderApp(spec helperapi.SiteSpec) ([]byte, []byte, error) {
 		"Managed": siteManaged, "Code": spec.Code, "Runner": runnerOf(spec.Code), "Group": ownerOf(spec.Code),
 		"WorkDir": path.Join(dir, "app", a.WorkDir), "SiteDir": dir, "Port": a.Port, "Path": strings.Join(pathDirs, ":"),
 		"RuntimeEnv": runtimeEnv, "EnvFile": appEnvPath(spec.Code), "Command": systemdQuote(a.Command),
-		"MemoryMB": a.MemoryMB, "CPUPercent": a.CPUPercent, "Writable": writable,
+		"MemoryMB": a.MemoryMB, "CPUPercent": a.CPUPercent, "Writable": writable, "Slice": appSlice(spec.Code),
 	}); err != nil {
 		return nil, nil, err
 	}
@@ -194,8 +199,9 @@ func (st *Sites) checkAppPort(spec helperapi.SiteSpec) error {
 // siteBindDeny keeps a unit run as a site's owner (a terminal, a shell
 // task) from listening on any TCP or UDP port: its code could otherwise
 // take an app's port while the app restarts and answer for it. Ports the
-// kernel picks (port 0) stay allowed, and so do Unix sockets. This needs
-// cgroup v2; without it systemd leaves it out.
+// kernel picks (port 0) stay allowed, and so do Unix sockets. systemd
+// enforces it only when built with its BPF framework, and ignores it
+// otherwise; the port guard (appguard.go) holds either way.
 const siteBindDeny = "SocketBindDeny=any"
 
 // fpmPortsDropIn is the drop-in of a PHP line's PHP-FPM service that keeps
@@ -212,7 +218,7 @@ func (st *Sites) fpmPortsConf(states map[string]helperapi.SiteState) []byte {
 	b.WriteString("# The pools of every site of this PHP line run in this service: the sites'\n" +
 		"# PHP (and what it starts) may not listen on the ports of the panel's apps\n" +
 		"# or of the panel. The panel's pools listen on Unix sockets, left alone.\n" +
-		"# This needs cgroup v2.\n[Service]\n")
+		"# systemd enforces this only when built with its BPF framework.\n[Service]\n")
 	fmt.Fprintf(&b, "SocketBindDeny=tcp:%d-%d\n", helperapi.AppPortMin, helperapi.AppPortMax)
 	seen := map[int]bool{}
 	var ports []int
@@ -299,9 +305,11 @@ func (st *Sites) applyFPMPorts(ctx context.Context, log io.Writer) error {
 	return nil
 }
 
-// startApp brings the unit to the spec's state after its files changed.
+// startApp brings the unit to the spec's state after its files changed,
+// and the port guard to the apps as they are then.
 func (st *Sites) startApp(ctx context.Context, log io.Writer, spec helperapi.SiteSpec, changed bool) error {
 	unit := appUnit(spec.Code)
+	defer st.guardApps(ctx, log)
 	if err := runCommand(ctx, log, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
@@ -345,7 +353,7 @@ func (st *Sites) AppStatus(ctx context.Context, code string) (helperapi.AppStatu
 		return s, siteErr(helperapi.CodeAppNoSystemd, nil)
 	}
 	out, err := queryCommand(ctx, "systemctl", "show", appUnit(code),
-		"--property=ActiveState,SubState,MainPID,NRestarts,MemoryCurrent,CPUUsageNSec,ActiveEnterTimestampMonotonic,Result,LoadState")
+		"--property=ActiveState,SubState,MainPID,NRestarts,MemoryCurrent,CPUUsageNSec,ActiveEnterTimestampMonotonic,Result,LoadState,Slice,ControlGroup")
 	if err != nil {
 		return s, err
 	}
@@ -384,6 +392,7 @@ func (st *Sites) AppStatus(ctx context.Context, code string) (helperapi.AppStatu
 	if mono := num("ActiveEnterTimestampMonotonic"); mono > 0 && s.ActiveState == "active" {
 		s.Since = time.Now().Add(-(monotonicNow() - time.Duration(mono)*time.Microsecond)).Unix()
 	}
+	s.PortGuard = st.portGuard(ctx, code, props["Slice"], props["ControlGroup"])
 	return s, nil
 }
 
@@ -435,5 +444,7 @@ func (st *Sites) restartApp(ctx context.Context, _ helperapi.Caller, req helpera
 	if err := runCommand(ctx, log, "systemctl", "restart", appUnit(req.Code)); err != nil {
 		return nil, err
 	}
+	// An app an earlier version started outside its slice is in it now.
+	st.guardApps(ctx, log)
 	return st.AppStatus(ctx, req.Code)
 }

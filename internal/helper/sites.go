@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"os/user"
@@ -88,6 +89,9 @@ type Sites struct {
 	// Firewall opens a stream's port while it is enabled (nil: leave the
 	// firewall alone).
 	Firewall *Firewall
+	// Log receives what the operations' own logs do not show elsewhere
+	// (the app port guard failing to load); nil discards it.
+	Log *slog.Logger
 }
 
 // Fixed locations (Debian layout; other families come with their profiles).
@@ -1240,6 +1244,7 @@ func (st *Sites) apply(ctx context.Context, _ helperapi.Caller, spec helperapi.S
 		}
 	} else if stoppedApp {
 		_ = runCommand(ctx, log, "systemctl", "daemon-reload")
+		st.guardApps(ctx, log)
 	}
 	_, _ = fmt.Fprintf(log, "Site %s is %s.\n", spec.Code, map[bool]string{true: "serving", false: "stopped (503)"}[spec.Enabled])
 	return helperapi.SiteResult{Code: spec.Code, Dir: siteDirOf(spec.Code), Owner: ownerOf(spec.Code), Runner: runnerOf(spec.Code), Reloaded: reloaded}, nil
@@ -1292,6 +1297,9 @@ func (st *Sites) remove(ctx context.Context, _ helperapi.Caller, req helperapi.S
 	}
 	if err := st.applyFPMPorts(ctx, log); err != nil {
 		return nil, err
+	}
+	if prev.Spec.Type == helperapi.SiteApp {
+		st.guardApps(ctx, log)
 	}
 	st.seForget(ctx, log, req.Code)
 	res := helperapi.SiteResult{Code: req.Code, Dir: siteDirOf(req.Code), Owner: ownerOf(req.Code), Runner: runnerOf(req.Code), Reloaded: reloaded}

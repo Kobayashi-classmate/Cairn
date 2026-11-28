@@ -90,6 +90,7 @@ Removing the package never touches the websites: their files, accounts, units (`
 | Helper state (`/var/lib/cairn-helper`: backup plans with their bucket settings, certificates, update packages) | kept | removed | kept |
 | Scheduled tasks (`/etc/cairn-cron`, `cairn-cron-*` units) | kept, stopped | removed | kept, stopped |
 | Cairn's firewall (nftables tables `cairn` and `cairn_forward`, `/etc/cairn-firewall`) | tables stay loaded until reboot, files kept | removed | as with `apt remove` |
+| The apps' port guard (`cairn-appguard.service`, nftables table `cairn_appguard`) | stopped, its table deleted; the apps keep running | removed, with its drop-in | as with `apt remove` |
 | Terminal colours (`/etc/profile.d/cairn-term.sh`, which acts only in the panel's terminal) | kept | removed | removed (kept as `.rpmsave` if you changed it) |
 
 - Installed again after `apt remove` or `dnf remove`, Cairn carries on with the kept data and turns the scheduled tasks and the firewall back on.
@@ -100,7 +101,8 @@ Removing the package never touches the websites: their files, accounts, units (`
 ```sh
 sudo rm -rf /etc/cairn-cron /etc/systemd/system/cairn-cron-*.service /etc/systemd/system/cairn-cron-*.timer
 sudo systemctl daemon-reload
-sudo nft delete table inet cairn; sudo nft delete table inet cairn_forward
+sudo nft delete table inet cairn; sudo nft delete table inet cairn_forward; sudo nft delete table inet cairn_appguard
+sudo rm -rf /etc/systemd/system/cairn-appguard.service.d
 sudo rm -rf /var/lib/cairn-helper /var/lib/cairn-unpack /etc/cairn-firewall /etc/sysctl.d/60-cairn-forward.conf
 # Keeps app sites' environment files (/etc/cairn/apps) and the backups;
 # add "sudo rm -rf /var/lib/cairn" to delete the backups too.

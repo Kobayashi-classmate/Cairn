@@ -9,6 +9,7 @@ import Card from '@/components/common/Card.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import KeyValueList from '@/components/common/KeyValueList.vue'
 import KeyValueRow from '@/components/common/KeyValueRow.vue'
+import Notice from '@/components/common/Notice.vue'
 import StatusPill from '@/components/common/StatusPill.vue'
 import LogText from '@/components/logs/LogText'
 import { Button } from '@/components/ui/button'
@@ -172,9 +173,33 @@ const uptime = computed(() => {
   const since = status.value?.since
   return since && state.value === 'running' ? formatDuration(Math.max(0, now.value - since)) : ''
 })
+
+/**
+ * Neither systemd nor the panel's nftables table keeps other sites' code off
+ * the app's port: why, when the helper can tell. A restart of the app brings
+ * the table in, also after nftables has been installed.
+ */
+const portGuardNotice = computed<'off' | 'restart' | 'nft_missing' | null>(() => {
+  const guard = status.value?.portGuard
+  if (!guard || guard.socketBind || guard.firewall) return null
+  return guard.reason ?? 'off'
+})
 </script>
 
 <template>
+  <Notice v-if="portGuardNotice" tone="warning">
+    {{ t(`sites.process.portGuard.${portGuardNotice}`) }}
+    <template v-if="portGuardNotice !== 'off' && canManage" #action>
+      <button
+        type="button"
+        class="underline underline-offset-2 hover:no-underline disabled:opacity-50"
+        :disabled="restarting || site.state === 'applying'"
+        @click="restart"
+      >
+        {{ t('sites.process.restart') }}
+      </button>
+    </template>
+  </Notice>
   <Card :title="t('sites.process.service')" :level="3" flush>
     <template v-if="canManage" #actions>
       <Button variant="outline" size="sm" :disabled="restarting || site.state === 'applying'" @click="restart">

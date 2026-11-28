@@ -253,9 +253,25 @@ export interface AppStatus {
   since?: number
   /** How the last run ended: success, exit-code, signal, oom-kill, ... */
   result?: string
+  /** What keeps other sites' code off the app's port while it restarts. */
+  portGuard?: AppPortGuard
   /** Last health check, when the site has a health path. */
   health?: 'ok' | 'failing'
   failures?: number
+}
+
+/** The two layers that keep other sites' code from taking an app's port. */
+export interface AppPortGuard {
+  /** systemd refuses the port to the other sites' services (it needs systemd's BPF framework). */
+  socketBind: boolean
+  /** The panel's nftables table refuses connections to the port that another process would take. */
+  firewall: boolean
+  /**
+   * Why the table does not guard the port, when the helper can tell: the nft
+   * command is not installed, or the app still runs as an earlier version
+   * started it (the table covers it once it restarts).
+   */
+  reason?: 'nft_missing' | 'restart'
 }
 
 export interface AppLogChunk {

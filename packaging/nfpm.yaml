@@ -52,6 +52,10 @@ contents:
     dst: /usr/lib/systemd/system/cairn-forward.service
     file_info:
       mode: 0644
+  - src: packaging/systemd/cairn-appguard.service
+    dst: /usr/lib/systemd/system/cairn-appguard.service
+    file_info:
+      mode: 0644
   - src: packaging/systemd/cairn-firewall-recover.service
     dst: /usr/lib/systemd/system/cairn-firewall-recover.service
     file_info:
@@ -92,9 +96,13 @@ overrides:
   deb:
     depends:
       - passwd
+      # nft loads the apps' port guard (and Cairn's other tables) with
+      # every firewall backend.
+      - nftables
   rpm:
     depends:
       - shadow-utils
+      - nftables
     # semanage, so that the helper's SELinux label (bin_t, postinstall.sh)
     # survives a relabel; without it only chcon is used, which a relabel
     # undoes. A weak dependency: dnf installs it by default.

@@ -224,7 +224,12 @@
       "start-limit-hit": "Restarted too often"
     },
     "service": "Service",
-    "config": "How it runs"
+    "config": "How it runs",
+    "portGuard": {
+      "off": "Port isolation is not in effect on this server: while the app restarts, other sites' code could listen on its port and receive its requests.",
+      "restart": "Port isolation takes effect once the app restarts. Until then, other sites' code could take its port while it is down.",
+      "nft_missing": "Port isolation needs the nft command (package nftables), which is not installed. Install it and restart the app; until then, other sites' code could take its port while it is down."
+    }
   },
   "pageTabs": {
     "all": "All",

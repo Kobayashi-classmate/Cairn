@@ -230,6 +230,7 @@ func newEngines(cfg config.Config, manager string, log *slog.Logger) (*engines, 
 	}
 	software.RootAccess = cfg.Security.RootAccess
 	e := &engines{software: software, sites: siteEngine(software), dbs: dbEngine(software, cfg.Paths.DataDir)}
+	e.sites.Log = log
 	// A web server installed from another source may run as another user
 	// and read its top-level files from elsewhere: the sites and proxies
 	// follow at once.

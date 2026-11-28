@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Loads the port guard of Cairn's app sites (nftables table inet
+# cairn_appguard) at boot: a connection to an app's port is refused unless
+# the app itself would take it, so that other sites' code cannot answer for
+# an app while it restarts. It works with every firewall backend, and with
+# the firewall switched off. Enabled by the panel while app sites run.
+# The rules name the apps' slices, which a drop-in the panel writes
+# (cairn-appguard.service.d/cairn-slices.conf) pulls in before them.
+# Restarting or reloading nftables.service flushes every table, so this
+# unit follows it.
+[Unit]
+Description=Cairn app port guard (nftables)
+Documentation=https://github.com/Kobayashi-classmate/Cairn
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+Conflicts=shutdown.target
+ConditionPathExists=/etc/cairn-firewall/appguard.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/cairn-firewall/appguard.nft
+ExecReload=/usr/sbin/nft -f /etc/cairn-firewall/appguard.nft
+ExecStop=-/usr/sbin/nft delete table inet cairn_appguard
+ProtectHome=yes
+
+[Install]
+WantedBy=sysinit.target

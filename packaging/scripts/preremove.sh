@@ -18,7 +18,7 @@ case "$1" in
 			if [ -d /var/lib/cairn-helper ]; then
 				: >/var/lib/cairn-helper/enabled-before-remove
 				for u in cairn-helper.socket cairn-web.service cairn-firewall.service cairn-forward.service \
-					/etc/systemd/system/cairn-cron-*.timer; do
+					cairn-appguard.service /etc/systemd/system/cairn-cron-*.timer; do
 					u=${u##*/}
 					case "$u" in *'*'*) continue ;; esac
 					systemctl is-enabled --quiet "$u" 2>/dev/null && echo "$u" >>/var/lib/cairn-helper/enabled-before-remove
@@ -36,6 +36,10 @@ case "$1" in
 			# their unit files go away with the package. firewalld and ufw
 			# keep the other rules made in the panel.
 			systemctl disable cairn-firewall.service cairn-forward.service >/dev/null 2>&1 || true
+			# The apps' port guard goes now (stopping it deletes its table):
+			# the apps keep running, and with nobody to bring it up to date
+			# it could refuse an app the port another one had.
+			systemctl disable --now cairn-appguard.service >/dev/null 2>&1 || true
 		fi
 		;;
 esac

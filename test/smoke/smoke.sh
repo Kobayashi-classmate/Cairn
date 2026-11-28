@@ -168,8 +168,8 @@ if [ "${SMOKE_SYSTEMD_VERIFY:-0}" = 1 ]; then
 			dnf install -y -q systemd >/tmp/systemd-install.log 2>&1 || fail "installing systemd for verification"
 		fi
 	fi
-	# The nftables units (firewall, port forwards on ufw systems) name
-	# /usr/sbin/nft, which verify wants to exist.
+	# The nftables units (firewall, port forwards on ufw systems, the apps'
+	# port guard) name /usr/sbin/nft, which verify wants to exist.
 	if ! command -v nft >/dev/null; then
 		if [ "$family" = deb ]; then
 			apt-get install -y -qq nftables >/tmp/nft-install.log 2>&1 || fail "installing nftables for verification"
@@ -179,6 +179,7 @@ if [ "${SMOKE_SYSTEMD_VERIFY:-0}" = 1 ]; then
 	fi
 	units="/usr/lib/systemd/system/cairn-helper.socket /usr/lib/systemd/system/cairn-helper.service /usr/lib/systemd/system/cairn-web.service"
 	units="$units /usr/lib/systemd/system/cairn-firewall.service /usr/lib/systemd/system/cairn-forward.service"
+	units="$units /usr/lib/systemd/system/cairn-appguard.service"
 	units="$units /usr/lib/systemd/system/cairn-firewall-recover.service"
 	# The package itself links the unit that takes over a pending firewall
 	# change at boot into multi-user.target.

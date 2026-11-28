@@ -66,7 +66,17 @@ func (st *Sites) Refresh(ctx context.Context, logger *slog.Logger) {
 		logger.Warn("site refresh: keeping PHP off the apps' ports failed", "err", err)
 	}
 	st.refreshStreamTop(ctx, logger)
-	if !st.refreshSites(ctx, logger) {
+	bridged := st.refreshSites(ctx, logger)
+	// The apps' units, rewritten and reloaded, name their slices: the port
+	// guard follows them (an app still running where an earlier version
+	// started it stays out of it until it restarts).
+	out.Reset()
+	err = st.applyAppGuard(ctx, &out)
+	logLines(logger, slog.LevelInfo, "site refresh", "", out.String())
+	if err != nil {
+		logger.Warn("site refresh: the app port guard is not in force", "err", err)
+	}
+	if !bridged {
 		return
 	}
 	// Pools moved to the socket this version names kept their earlier one

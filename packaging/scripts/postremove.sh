@@ -80,14 +80,19 @@ case "$1" in
 		rm -f /etc/systemd/system/cairn-cron-*.service /etc/systemd/system/cairn-cron-*.timer
 		# Left enabled when removed without systemd running (a chroot).
 		rm -f /etc/systemd/system/timers.target.wants/cairn-cron-*.timer
-		# Cairn's own nftables tables go (its firewall, and the port forwards
-		# on ufw systems); rules in firewalld or ufw stay (removing them could
+		# Cairn's own nftables tables go (its firewall, the port forwards on
+		# ufw systems, and the apps' port guard should it still be loaded);
+		# rules in firewalld or ufw stay (removing them could
 		# close the SSH port), except the block that let port forwards
 		# through ufw, which now has nothing to forward.
 		if command -v nft >/dev/null 2>&1; then
 			nft delete table inet cairn >/dev/null 2>&1 || true
 			nft delete table inet cairn_forward >/dev/null 2>&1 || true
+			nft delete table inet cairn_appguard >/dev/null 2>&1 || true
 		fi
+		# The drop-in that pulled the apps' slices into the port guard's
+		# unit; the apps' units keep their slices.
+		rm -rf /etc/systemd/system/cairn-appguard.service.d
 		for f in /etc/ufw/before.rules /etc/ufw/before6.rules; do
 			[ -f "$f" ] && sed -i '/^# BEGIN Cairn port forwards/,/^# END Cairn port forwards/d' "$f"
 		done
