@@ -1504,27 +1504,35 @@ done
 term_gone || { termdiag; fail "terminal units left after 17 terminals"; }
 step "terminals: cairn-term-* unit with RuntimeMaxUSec=13h and SendSIGHUP=yes; closed with a shell ignoring the hang-up, and with a nohup program, nothing left (helper: terminal ended); 17 opened and closed in a row"
 
-# A site's owner is kept off TCP and UDP ports, in a terminal and in a shell
-# task (ACC-086); an ordinary user is not. The helper takes a directory
-# under /srv/www with its cw- owner for a site, which is what is set up
-# here (a site of the panel's needs nginx, which this script does not
-# install). Port 0 (any free port the system picks) stays allowed.
+# A site's owner is kept off the apps' ports (the range 20000-29999, the
+# apps' ports outside it, the panel's), in a terminal and in a shell task
+# (ACC-086); other ports, a development server's (8000) and one the system
+# picks (port 0), stay open, and an ordinary user is kept off none. systemd
+# enforces this only when built with its BPF framework (ACC-F8): elsewhere
+# the bind to the app range is only reported. The helper takes a directory
+# under /srv/www with its cw- owner for a site, which is what is set up here
+# (a site of the panel's needs nginx, which this script does not install).
+bindbpf=no
+systemctl --version | grep -q -- '+BPF_FRAMEWORK' && bindbpf=yes
 owner=cw-vmowner
 mkdir -p /srv/www/vmowner
 useradd --system --home-dir /srv/www/vmowner --shell /usr/sbin/nologin "$owner"
 chown "$owner:" /srv/www/vmowner
 undo="userdel $owner 2>/dev/null; rm -rf /srv/www/vmowner"
 read -r -d '' bindcmd <<'EOF' || true
-python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 8000))' 2>&1 | tail -n 1; python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print("bound-any", s.getsockname()[1] > 0)'; echo done-$((40+2))
+python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 20500)); print("bound-app", True)' 2>&1 | tail -n 1; python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 8000)); print("bound-8000", True)'; python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print("bound-any", s.getsockname()[1] > 0)'; echo done-$((40+2))
 EOF
 sid=$(term_open "$owner") || fail "terminal for the site's owner"
 term "$sid" "$bindcmd"'\n' done-42 >/root/term-owner.out 2>&1 || { termdiag; fail "site owner's terminal: $(cat /root/term-owner.out)"; }
 api -X DELETE "$base/api/v1/terminal/sessions/$sid" >/dev/null
-grep_q PermissionError /root/term-owner.out && grep_q 'bound-any True' /root/term-owner.out || fail "the site owner's terminal: $(cat /root/term-owner.out)"
+grep_q 'bound-8000 True' /root/term-owner.out && grep_q 'bound-any True' /root/term-owner.out || fail "the site owner's terminal, other ports: $(cat /root/term-owner.out)"
+if [ "$bindbpf" = yes ]; then
+	grep_q PermissionError /root/term-owner.out && ! grep_q 'bound-app True' /root/term-owner.out || fail "the site owner's terminal, an app port: $(cat /root/term-owner.out)"
+fi
 sid=$(term_open alice) || fail "terminal for alice (bind)"
 term "$sid" "$bindcmd"'\n' done-42 >/root/term-alice.out 2>&1 || { termdiag; fail "alice's terminal: $(cat /root/term-alice.out)"; }
 api -X DELETE "$base/api/v1/terminal/sessions/$sid" >/dev/null
-! grep_q PermissionError /root/term-alice.out && grep_q 'bound-any True' /root/term-alice.out || fail "alice's terminal: $(cat /root/term-alice.out)"
+! grep_q PermissionError /root/term-alice.out && grep_q 'bound-app True' /root/term-alice.out && grep_q 'bound-any True' /root/term-alice.out || fail "alice's terminal: $(cat /root/term-alice.out)"
 term_gone || { termdiag; fail "terminal units left"; }
 # Scheduled tasks: created and run as jobs, their runs read back.
 cron_task() { # body -> task id
@@ -1552,21 +1560,32 @@ shell_task() { # name user script -> body
 url_task() { # name url -> body
 	python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "type": "url", "schedule": "daily", "url": sys.argv[2], "enabled": True}))' "$@"
 }
-bindtask="exec python3 -c \"import socket; socket.socket().bind(('127.0.0.1', 8000))\""
+bindtask="exec python3 -c \"import socket; socket.socket().bind(('127.0.0.1', 20500))\""
 t1=$(cron_task "$(shell_task 'vm owner bind' "$owner" "$bindtask")") || fail "the site owner's task"
 read -r res1 _ inv1 <<<"$(cron_run "$t1")"
-[ "$res1" = failed ] || fail "the site owner's task binding port 8000: $res1"
-api "$base/api/v1/cron/$t1/runs/$inv1/log" | grep_q PermissionError || fail "the site owner's task log: $(api "$base/api/v1/cron/$t1/runs/$inv1/log")"
+if [ "$bindbpf" = yes ]; then
+	[ "$res1" = failed ] || fail "the site owner's task binding an app port: $res1"
+	api "$base/api/v1/cron/$t1/runs/$inv1/log" | grep_q PermissionError || fail "the site owner's task log: $(api "$base/api/v1/cron/$t1/runs/$inv1/log")"
+fi
+okbind="exec python3 -c \"import socket; socket.socket().bind(('127.0.0.1', 8000))\""
+t3=$(cron_task "$(shell_task 'vm owner bind 8000' "$owner" "$okbind")") || fail "the site owner's task (8000)"
+read -r res3 _ _ <<<"$(cron_run "$t3")"
+[ "$res3" = success ] || fail "the site owner's task binding port 8000: $res3"
 t2=$(cron_task "$(shell_task 'vm alice bind' alice "$bindtask")") || fail "alice's task"
 read -r res2 _ _ <<<"$(cron_run "$t2")"
-[ "$res2" = success ] || fail "alice's task binding port 8000: $res2"
+[ "$res2" = success ] || fail "alice's task binding an app port: $res2"
 cron_delete "$t1"
 cron_delete "$t2"
+cron_delete "$t3"
 userdel "$owner" 2>/dev/null || true
 rm -rf /srv/www/vmowner
 rmdir /srv/www 2>/dev/null || true
 undo=""
-step "terminals and tasks: a site's owner may not bind port 8000 (PermissionError) in a terminal or a shell task, port 0 works; alice may"
+if [ "$bindbpf" = yes ]; then
+	step "terminals and tasks: a site's owner may not bind an app port (20500: PermissionError) in a terminal or a shell task, while port 8000 and port 0 work; alice may bind them all"
+else
+	step "terminals and tasks: a site's owner binds port 8000 and port 0 in a terminal and a shell task; the app port 20500 is not refused here: systemd $(systemctl --version | awk 'NR == 1 {print $2}') is built without BPF_FRAMEWORK (ACC-F8; the nftables port guard covers the apps); alice may bind them all"
+fi
 
 # A URL task's journal and run log name the scheme and host only, never the
 # path or the query, where a cron key is (ACC-088): one that answers 200
