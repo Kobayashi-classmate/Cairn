@@ -772,16 +772,15 @@ func TestMetaURL(t *testing.T) {
 	}
 }
 
-// The update's unit starts cairn-web again however it ends: by
-// ExecStopPost, and by OnFailure when the stop command was killed with the
-// rest of the unit.
+// The update's unit starts cairn-web again however its run ends, by
+// ExecStopPost, and has no OnFailure=: that would keep a failed run's unit
+// loaded (and the system degraded) against --collect.
 func TestUpdateUnitStartsThePanelAgain(t *testing.T) {
 	run := UpdateRun{StateDir: "/var/lib/cairn-helper/updates", ConfigPath: "/etc/cairn/config.toml", From: "0.1.0"}
 	args := updateUnitArgs("cairn-update-1", "/usr/lib/cairn/cairn-helper", run, "/tmp/p.deb", "0.2.0", "/tmp/old.deb")
 	joined := strings.Join(args, "\n")
 	for _, want := range []string{
 		"--property\nExecStopPost=/usr/bin/systemctl --no-block start cairn-web.service",
-		"--property\nOnFailure=cairn-web.service",
 		"--property\nRuntimeMaxSec=",
 		"--unit\ncairn-update-1",
 		"--previous\n/tmp/old.deb",
@@ -789,6 +788,9 @@ func TestUpdateUnitStartsThePanelAgain(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("no %q in %q", want, args)
 		}
+	}
+	if strings.Contains(joined, "OnFailure") {
+		t.Errorf("OnFailure in %q", args)
 	}
 	// systemd-run's own options come before the command it runs.
 	if i, j := slices.Index(args, "--property"), slices.Index(args, "/usr/lib/cairn/cairn-helper"); i < 0 || j < i {

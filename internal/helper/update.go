@@ -375,17 +375,17 @@ func (u *Updater) defaultDetach(file, version, previous string) error {
 // updateUnitArgs are systemd-run's arguments for the update's transient
 // unit, of its own: the package's maintainer scripts restart cairn-helper,
 // and the update must survive that. The run stops cairn-web while it
-// installs; whatever ends the unit, killed or timed out, cairn-web is
-// started again after it (an update is requested through cairn-web, so it
-// was running): by ExecStopPost, and by OnFailure where that was killed
-// with the rest of the unit (systemctl kill of the unit as a whole).
+// installs; whatever ends the run, killed or timed out, ExecStopPost
+// starts cairn-web again after it (an update is requested through
+// cairn-web, so it was running). There is no OnFailure= for the same: its
+// job keeps the failed unit loaded, against --collect, so that the system
+// shows as degraded until the next boot.
 func updateUnitArgs(unit, exe string, run UpdateRun, file, version, previous string) []string {
 	args := []string{
 		"--unit", unit,
 		"--description", "Cairn update to " + version,
 		"--property", fmt.Sprintf("RuntimeMaxSec=%d", int(updateRunLimit/time.Second)),
 		"--property", "ExecStopPost=/usr/bin/systemctl --no-block start " + panelUnit,
-		"--property", "OnFailure=" + panelUnit,
 		"--collect", "--quiet",
 		exe, "run-update",
 		"--state-dir", run.StateDir, "--config", run.ConfigPath, "--file", file, "--version", version, "--from", run.From,

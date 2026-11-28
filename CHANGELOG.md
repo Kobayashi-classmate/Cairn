@@ -196,9 +196,8 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   and its database are put back. An update cut short by a restart or a
   power cut shows as interrupted, with a way to try again, and the panel
   refuses to start on a database that a newer version already migrated.
-  The panel starts again however an update's run ends, also when the run
-  is killed as a whole. Releases are built and tested apart from the
-  step that signs and publishes them, which needs an approval.
+  Releases are built and tested apart from the step that signs and
+  publishes them, which needs an approval.
 - Files the panel writes for the system, such as `/etc/fstab`, SSH
   settings, authorized keys and the firewall's rules, are on disk before
   they replace the old ones, so a power cut cannot leave them empty.
