@@ -607,6 +607,30 @@ if [ "$selinux" = yes ]; then
 	[ "$(port_type tcp "$aport")" = http_port_t ] || fail "app port $aport type: $(port_type tcp "$aport")"
 	appdomain=$(node_domain)
 fi
+# The port guard (ACC-F8): connections to the app's port reach the app
+# only, here with and without systemd's SocketBind. With the app stopped,
+# another listener there, run as the site's owner in a unit of its own
+# (no SocketBindDeny), is refused, and nginx answers 502 at once.
+[ "$(systemctl show -p Slice --value cairn-app-app-test.service)" = 'cairn-app-app\x2dtest.slice' ] || fail "app slice: $(systemctl show -p Slice -p ControlGroup cairn-app-app-test.service)"
+nft list table inet cairn_appguard | grep_q "dport $aport jump app_app_test" || fail "port guard: $(nft list table inet cairn_appguard 2>&1)"
+api "$base/api/v1/sites/app-test/app" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["portGuard"]["firewall"] else 1)' || fail "port guard status: $(api "$base/api/v1/sites/app-test/app")"
+systemctl stop cairn-app-app-test.service
+echo squatted >/srv/www/app-test/tmp/index.html
+chmod 644 /srv/www/app-test/tmp/index.html
+systemd-run --quiet --unit cairn-test-squat --uid cw-app-test --working-directory /srv/www/app-test/tmp python3 -m http.server "$aport" --bind 127.0.0.1
+for _ in $(seq 20); do ss -ltnH "sport = :$aport" | grep_q LISTEN && break; sleep 1; done
+ss -ltnH "sport = :$aport" | grep_q LISTEN || fail "the other listener did not start: $(journalctl -u cairn-test-squat --no-pager -n 10)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: app.test' http://127.0.0.1/)
+[ "$code" = 502 ] || fail "nginx with another listener on the app's port: $code"
+! curl -s -m 10 "http://127.0.0.1:$aport/" | grep_q squatted || fail "the other listener on the app's port was reached"
+systemctl stop cairn-test-squat.service
+rm -f /srv/www/app-test/tmp/index.html
+systemctl start cairn-app-app-test.service
+for _ in $(seq 30); do curl -s -H 'Host: app.test' http://127.0.0.1/ | grep_q user=cw-app-test-run && break; sleep 1; done
+curl -s -H 'Host: app.test' http://127.0.0.1/ | grep_q user=cw-app-test-run || fail "the app after the port guard check"
+guardnote=""
+[ "$selinux" = yes ] && guardnote=", loaded under SELinux ($(avcs | grep -c -E 'nft|iptables' || true) AVC denials for nft)"
+step "port guard: the app runs in cairn-app-app\\x2dtest.slice; with it stopped, a listener of the site's owner on $aport (no SocketBindDeny) is refused and nginx answers 502; the app is reached again once it runs$guardnote"
 follow POST /api/v1/streams "{\"protocol\":\"tcp\",\"port\":9002,\"upstreams\":[\"127.0.0.1:$aport\"]}"
 for _ in $(seq 20); do curl -sf -o /dev/null http://127.0.0.1:9002/ && break; sleep 1; done
 curl -s http://127.0.0.1:9002/ | grep_q "user=cw-app-test-run" || fail "stream to the app"

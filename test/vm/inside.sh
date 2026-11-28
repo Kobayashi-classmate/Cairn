@@ -211,13 +211,35 @@ done
 api "$base/api/v1/sites/app-test/app" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["activeState"]=="active" and d["restarts"]>=1 else 1)' || fail "app status: $(api "$base/api/v1/sites/app-test/app")"
 api "$base/api/v1/sites/app-test/app/log" | grep_q 'listening on' || fail "app log: $(api "$base/api/v1/sites/app-test/app/log")"
 port=$(api "$base/api/v1/sites/app-test" | python3 -c 'import json,sys; print(json.load(sys.stdin)["app"]["port"])')
+# The port guard: connections to the app's port reach the app only. With the
+# app stopped, another listener there (here as the site's owner, in a unit
+# without SocketBindDeny) is refused, and nginx answers 502 at once.
+[ "$(systemctl show -p Slice --value cairn-app-app-test.service)" = 'cairn-app-app\x2dtest.slice' ] || fail "app slice: $(systemctl show -p Slice -p ControlGroup cairn-app-app-test.service)"
+nft list table inet cairn_appguard | grep_q "dport $port jump app_app_test" || fail "port guard: $(nft list table inet cairn_appguard 2>&1)"
+api "$base/api/v1/sites/app-test/app" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["portGuard"]["firewall"] else 1)' || fail "port guard status: $(api "$base/api/v1/sites/app-test/app")"
+systemctl stop cairn-app-app-test.service
+echo squatted >/srv/www/app-test/tmp/index.html
+chmod 644 /srv/www/app-test/tmp/index.html
+systemd-run --quiet --unit cairn-test-squat --uid cw-app-test --working-directory /srv/www/app-test/tmp python3 -m http.server "$port" --bind 127.0.0.1
+for _ in $(seq 20); do ss -ltnH "sport = :$port" | grep_q LISTEN && break; sleep 1; done
+ss -ltnH "sport = :$port" | grep_q LISTEN || fail "the other listener did not start"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: app.test' http://127.0.0.1/)
+[ "$code" = 502 ] || fail "nginx with another listener on the app's port: $code"
+! curl -s "http://127.0.0.1:$port/" | grep_q squatted || fail "the other listener on the app's port was reached"
+systemctl stop cairn-test-squat.service
+rm -f /srv/www/app-test/tmp/index.html
+systemctl start cairn-app-app-test.service
+for _ in $(seq 30); do curl -s -H 'Host: app.test' http://127.0.0.1/ | grep_q user=cw-app-test-run && break; sleep 1; done
+curl -s -H 'Host: app.test' http://127.0.0.1/ | grep_q user=cw-app-test-run || fail "the app after the port guard check"
 follow POST /api/v1/streams "{\"protocol\":\"tcp\",\"port\":9002,\"upstreams\":[\"127.0.0.1:$port\"]}"
 for _ in $(seq 10); do curl -s -o /dev/null http://127.0.0.1:9002/ && break; sleep 1; done
 curl -s http://127.0.0.1:9002/ | grep_q "user=cw-app-test-run" || fail "stream to the app"
 follow DELETE /api/v1/streams/tcp-9002
 follow DELETE "/api/v1/sites/app-test?deleteFiles=true"
 [ "$(systemctl show -p LoadState --value cairn-app-app-test.service)" = not-found ] || fail "app unit left"
-step "app with systemd: Node.js $node as cw-app-test-run, code read-only, data/ writable, variables quoted, restarted after kill -9, log read; stream tcp 9002 in front; deleted"
+# With the last app the port guard goes.
+! nft list table inet cairn_appguard >/dev/null 2>&1 && [ ! -e /etc/cairn-firewall/appguard.nft ] || fail "port guard left after the last app"
+step "app with systemd: Node.js $node as cw-app-test-run, code read-only, data/ writable, variables quoted, restarted after kill -9, log read; its port refused to another listener while it is stopped (nginx 502); stream tcp 9002 in front; deleted"
 
 # Databases with systemd: the packages start their services; remote access
 # changes the listening address and restarts them through systemctl.
