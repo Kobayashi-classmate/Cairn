@@ -214,7 +214,7 @@ func (f *Files) termOpen(ctx context.Context, c helperapi.Caller, req helperapi.
 		term.Env = append(term.Env, "LANG="+terminalLocale(os.Getenv("LANG")))
 		if allowed.Kind == helperapi.TermUserSite {
 			// A site's owner stays off the apps' ports (siteBindDeny).
-			term.Properties = []string{siteBindDeny}
+			term.Properties = siteBindDeny(f.Sites)
 		}
 		// A unit of its own: the helper's sandbox and control group stay
 		// out of the shell, and a helper restart does not end it.

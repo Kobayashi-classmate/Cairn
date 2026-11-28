@@ -242,7 +242,8 @@ func newEngines(cfg config.Config, manager string, log *slog.Logger) (*engines, 
 	if _, port, err := net.SplitHostPort(cfg.Server.Listen); err == nil {
 		e.sites.PanelPort, _ = strconv.Atoi(port)
 	}
-	e.files = &helper.Files{DataDir: cfg.Paths.DataDir, PanelUser: "cairn", StateDir: stateDir, RootAccess: cfg.Security.RootAccess, Log: log}
+	e.files = &helper.Files{DataDir: cfg.Paths.DataDir, PanelUser: "cairn", StateDir: stateDir, RootAccess: cfg.Security.RootAccess,
+		Sites: e.sites, Log: log}
 	e.backups = &helper.Backups{Files: e.files, DBs: e.dbs, Log: log}
 	e.cron = &helper.Cron{Sites: e.sites, Files: e.files, Backups: e.backups}
 	e.firewall = &helper.Firewall{StateDir: stateDir, Software: software, Default: "none", PanelPort: e.sites.PanelPort,

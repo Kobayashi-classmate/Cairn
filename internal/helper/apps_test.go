@@ -334,6 +334,14 @@ func TestPHPKeptOffAppPorts(t *testing.T) {
 	if r := restarts(); len(r) != 2 {
 		t.Errorf("restarts after the app ports and an unchanged drop-in: %q", r)
 	}
+	// A site owner's terminal or task is kept off the same ports, and no
+	// other.
+	if got := strings.Join(siteBindDeny(e.st), " "); got != "SocketBindDeny=tcp:20000-29999 SocketBindDeny=tcp:3000 SocketBindDeny=tcp:8443" {
+		t.Errorf("a site owner's units: %s", got)
+	}
+	if got := strings.Join(siteBindDeny(nil), " "); got != "SocketBindDeny=tcp:20000-29999" {
+		t.Errorf("without the sites: %s", got)
+	}
 	if op, _ := e.run(helperapi.ActionSiteRemove, helperapi.SiteRemoveRequest{Code: "api"}); op.State != helperapi.OpSucceeded {
 		t.Fatalf("remove: %+v", op.Error)
 	}

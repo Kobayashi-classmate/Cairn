@@ -61,11 +61,15 @@ func TestCronShellTasks(t *testing.T) {
 	for _, want := range []string{"Type=oneshot", "ExecStartPre=+/usr/lib/cairn/cairn-helper task start t0123456789abcde",
 		"ExecStart=/etc/cairn-cron/t0123456789abcde.sh", "ExecStopPost=+/usr/lib/cairn/cairn-helper task done t0123456789abcde",
 		"User=cw-shop", "WorkingDirectory=/srv/www/shop", "ProtectSystem=strict", "ReadWritePaths=/srv/www/shop", "NoNewPrivileges=yes", "TimeoutStartSec=60min",
-		// As a site's owner, it may not listen on a port (an app's among them).
-		"SocketBindDeny=any"} {
+		// As a site's owner, it may not listen on the apps' ports.
+		"SocketBindDeny=tcp:20000-29999"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("service lacks %q:\n%s", want, unit)
 		}
+	}
+	// Other ports stay open to it (a development server's, port 0).
+	if strings.Contains(unit, "SocketBindDeny=any") {
+		t.Errorf("a site owner's task is kept off every port:\n%s", unit)
 	}
 	if timer := e.read("/etc/systemd/system/cairn-cron-t0123456789abcde.timer"); !strings.Contains(timer, "OnCalendar=daily\nPersistent=true") {
 		t.Fatalf("timer:\n%s", timer)

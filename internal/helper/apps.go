@@ -196,13 +196,50 @@ func (st *Sites) checkAppPort(spec helperapi.SiteSpec) error {
 	return nil
 }
 
-// siteBindDeny keeps a unit run as a site's owner (a terminal, a shell
-// task) from listening on any TCP or UDP port: its code could otherwise
-// take an app's port while the app restarts and answer for it. Ports the
-// kernel picks (port 0) stay allowed, and so do Unix sockets. systemd
-// enforces it only when built with its BPF framework, and ignores it
-// otherwise; the port guard (appguard.go) holds either way.
-const siteBindDeny = "SocketBindDeny=any"
+// siteBindDeny are the properties that keep a unit run as a site's owner
+// (a terminal, a shell task) off the ports of the panel's apps and of the
+// panel, as PHP-FPM is kept off them (fpmPortsConf): its code could
+// otherwise take an app's port while the app restarts and answer for it.
+// Every other port stays open to it, a development server's, and one the
+// kernel picks (port 0). A task's unit keeps the list it was written with;
+// an app given a port outside the range later is not in it until the task
+// is saved again. systemd enforces these only when built with its BPF
+// framework; the port guard (appguard.go) holds either way.
+func siteBindDeny(st *Sites) []string {
+	var states map[string]helperapi.SiteState
+	panelPort := 0
+	if st != nil {
+		// Without the sites' states, the range and the panel's port.
+		states, _ = st.states()
+		panelPort = st.PanelPort
+	}
+	return appPortDenies(states, panelPort)
+}
+
+// appPortDenies are SocketBindDeny properties for the range the panel gives
+// apps their ports from, every app's port outside it and the panel's own.
+func appPortDenies(states map[string]helperapi.SiteState, panelPort int) []string {
+	out := []string{fmt.Sprintf("SocketBindDeny=tcp:%d-%d", helperapi.AppPortMin, helperapi.AppPortMax)}
+	seen := map[int]bool{}
+	var ports []int
+	add := func(p int) {
+		if p > 0 && (p < helperapi.AppPortMin || p > helperapi.AppPortMax) && !seen[p] {
+			seen[p] = true
+			ports = append(ports, p)
+		}
+	}
+	for _, s := range states {
+		if s.Spec.Type == helperapi.SiteApp && s.Spec.App != nil {
+			add(s.Spec.App.Port)
+		}
+	}
+	add(panelPort)
+	sort.Ints(ports)
+	for _, p := range ports {
+		out = append(out, fmt.Sprintf("SocketBindDeny=tcp:%d", p))
+	}
+	return out
+}
 
 // fpmPortsDropIn is the drop-in of a PHP line's PHP-FPM service that keeps
 // it off the apps' ports.
@@ -219,24 +256,8 @@ func (st *Sites) fpmPortsConf(states map[string]helperapi.SiteState) []byte {
 		"# PHP (and what it starts) may not listen on the ports of the panel's apps\n" +
 		"# or of the panel. The panel's pools listen on Unix sockets, left alone.\n" +
 		"# systemd enforces this only when built with its BPF framework.\n[Service]\n")
-	fmt.Fprintf(&b, "SocketBindDeny=tcp:%d-%d\n", helperapi.AppPortMin, helperapi.AppPortMax)
-	seen := map[int]bool{}
-	var ports []int
-	add := func(p int) {
-		if p > 0 && (p < helperapi.AppPortMin || p > helperapi.AppPortMax) && !seen[p] {
-			seen[p] = true
-			ports = append(ports, p)
-		}
-	}
-	for _, s := range states {
-		if s.Spec.Type == helperapi.SiteApp && s.Spec.App != nil {
-			add(s.Spec.App.Port)
-		}
-	}
-	add(st.PanelPort)
-	sort.Ints(ports)
-	for _, p := range ports {
-		fmt.Fprintf(&b, "SocketBindDeny=tcp:%d\n", p)
+	for _, l := range appPortDenies(states, st.PanelPort) {
+		b.WriteString(l + "\n")
 	}
 	return []byte(b.String())
 }

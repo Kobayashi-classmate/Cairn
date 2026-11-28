@@ -52,7 +52,10 @@ type Files struct {
 	// RootAccess is the server's [security] root_access: "never" keeps
 	// full-disk access and root terminals off.
 	RootAccess string
-	Log        *slog.Logger
+	// Sites tells the apps' ports, which a site owner's terminal is kept
+	// off (siteBindDeny); nil keeps it off the apps' range only.
+	Sites *Sites
+	Log   *slog.Logger
 
 	mu    sync.Mutex
 	terms int

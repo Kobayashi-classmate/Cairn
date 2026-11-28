@@ -554,13 +554,13 @@ func TestTerminalUnitsUnderSystemd(t *testing.T) {
 	if got := strings.Join(env, " "); !strings.Contains(got, "CAIRN_TERM=1") || !strings.Contains(got, "LANG=C.UTF-8") || len(props) != 0 {
 		t.Fatalf("environment %q, properties %q", env, props)
 	}
-	// A site's owner may not listen on a port (an app's among them).
+	// A site's owner may not listen on the apps' ports; others stay open.
 	if _, f, err := e.f.termOpen(context.Background(), helperapi.Caller{}, helperapi.TermOpenRequest{User: "cw-shop", Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	} else {
 		_ = f.Close()
 	}
-	if strings.Join(props, " ") != "SocketBindDeny=any" {
+	if strings.Join(props, " ") != "SocketBindDeny=tcp:20000-29999" {
 		t.Fatalf("a site owner's terminal: properties %q", props)
 	}
 	// The system's own UTF-8 locale is kept.
