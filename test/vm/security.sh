@@ -386,9 +386,15 @@ notified firewall.rollback_failed 100 || { unlock; cat "$hooklog" >&2; fail "no 
 levels firewall.rollback_failed | grep_q critical || { unlock; fail "firewall.rollback_failed is not critical: $(api "$base/api/v1/notify/deliveries")"; }
 unlock
 undo=""
+# The unit is Type=simple: systemctl start does not wait for the rollback.
 systemctl start cairn-firewall-recover.service
-api "$base/api/v1/firewall" | json "d[\"pending\"] is None and d[\"lastRollback\"][\"id\"] == \"$pending\" and not d[\"lastRollback\"].get(\"requested\")" |
-	grep_q True || fail "cairn-firewall-recover.service did not roll the change back: $(api "$base/api/v1/firewall")"
+recovered=""
+for _ in $(seq 60); do
+	recovered=$(api "$base/api/v1/firewall" | json "d[\"pending\"] is None and d[\"lastRollback\"][\"id\"] == \"$pending\" and not d[\"lastRollback\"].get(\"requested\")" 2>/dev/null || true)
+	[ "$recovered" = True ] && break
+	sleep 1
+done
+[ "$recovered" = True ] || fail "cairn-firewall-recover.service did not roll the change back within 60s: $(api "$base/api/v1/firewall"); $(journalctl -u cairn-firewall-recover.service --no-pager -n 20)"
 ! rules | grep_q 8092 || fail "rule 8092 still there after the recovery"
 notified firewall.rolled_back 100 || { cat "$hooklog" >&2; fail "no firewall.rolled_back notification: $(api "$base/api/v1/notify/deliveries")"; }
 step "firewall: the timer of a change it could not undo tried 3 times (${gap1}s, ${gap2}s apart) and failed; a critical firewall.rollback_failed and, after cairn-firewall-recover.service rolled it back, firewall.rolled_back reached a webhook"
