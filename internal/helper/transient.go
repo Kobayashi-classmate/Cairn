@@ -114,19 +114,23 @@ func runInUnit(ctx context.Context, u unitRun) (execx.Result, error) {
 	}
 	args = append(args, "--")
 	if len(u.CredentialEnv) > 0 {
-		// The credentials' directory is known only inside the unit.
+		// The credentials' directory is known only inside the unit. Its
+		// files are readable by the unit's group, and libpq (like other
+		// tools) ignores a password file that is: each is copied first
+		// into the unit's private /tmp, readable by the unit alone.
 		vars := make([]string, 0, len(u.CredentialEnv))
 		for v := range u.CredentialEnv {
 			vars = append(vars, v)
 		}
 		sort.Strings(vars)
 		var script strings.Builder
+		script.WriteString(`umask 077; d=$(mktemp -d) || exit 1; `)
 		for _, v := range vars {
 			n := u.CredentialEnv[v]
 			if !unitEnvName.MatchString(v) || !unitCredName.MatchString(n) || u.Credentials[n] == nil {
 				return execx.Result{}, fmt.Errorf("credential variable %s=%s", v, n)
 			}
-			fmt.Fprintf(&script, "export %s=\"$CREDENTIALS_DIRECTORY/%s\"; ", v, n)
+			fmt.Fprintf(&script, `cp "$CREDENTIALS_DIRECTORY/%s" "$d/%s" || exit 1; export %s="$d/%s"; `, n, n, v, n)
 		}
 		script.WriteString(`exec "$@"`)
 		args = append(args, "/bin/sh", "-c", unitWord(script.String()), "sh")

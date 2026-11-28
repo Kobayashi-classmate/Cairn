@@ -44,8 +44,10 @@ func TestRunInUnit(t *testing.T) {
 	for _, want := range []string{"--wait", "--pipe", "--collect", "--property=DynamicUser=yes", "--property=NoNewPrivileges=yes",
 		"--property=ReadWritePaths=/srv/x", "--setenv=LANG=C", "--working-directory=/srv",
 		// A dollar sign is written twice: systemd would replace a variable
-		// in the command line of a service by the unit's environment.
-		"--\n/bin/sh\n-c\nexport TOOL_PASSFILE=\"$$CREDENTIALS_DIRECTORY/secret\"; exec \"$$@\"\nsh\n/usr/bin/tool\n-x\na b"} {
+		// in the command line of a service by the unit's environment. The
+		// credential is copied first to a file only the unit can read:
+		// libpq ignores a password file its group may read.
+		"--\n/bin/sh\n-c\numask 077; d=$$(mktemp -d) || exit 1; cp \"$$CREDENTIALS_DIRECTORY/secret\" \"$$d/secret\" || exit 1; export TOOL_PASSFILE=\"$$d/secret\"; exec \"$$@\"\nsh\n/usr/bin/tool\n-x\na b"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("argv lacks %q:\n%s", want, args)
 		}
