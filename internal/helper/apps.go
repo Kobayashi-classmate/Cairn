@@ -251,10 +251,12 @@ func (st *Sites) applyFPMPorts(ctx context.Context, log io.Writer) error {
 	}
 	conf := st.fpmPortsConf(states)
 	want := map[string]bool{}
+	service := map[string]string{}
 	for _, l := range sw.Lines {
 		if fpm, installed := st.phpFPM(l.Version); fpm != nil {
 			p := fpmPortsDropIn(fpm)
 			want[p] = want[p] || installed
+			service[p] = fpm.Service
 		}
 	}
 	paths := make([]string, 0, len(want))
@@ -263,6 +265,7 @@ func (st *Sites) applyFPMPorts(ctx context.Context, log io.Writer) error {
 	}
 	sort.Strings(paths)
 	changed := false
+	var restart []string
 	for _, p := range paths {
 		have, err := os.ReadFile(st.path(p)) //nolint:gosec // G304: built from the catalog's service names.
 		switch {
@@ -272,6 +275,7 @@ func (st *Sites) applyFPMPorts(ctx context.Context, log io.Writer) error {
 				return err
 			}
 			changed = true
+			restart = append(restart, service[p]+".service")
 		case !want[p] && err == nil:
 			_, _ = fmt.Fprintf(log, "Removing %s\n", p)
 			if err := os.Remove(st.path(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -280,8 +284,17 @@ func (st *Sites) applyFPMPorts(ctx context.Context, log io.Writer) error {
 			changed = true
 		}
 	}
-	if changed && systemdRunning() {
-		return runCommand(ctx, log, "systemctl", "daemon-reload")
+	if !changed || !systemdRunning() {
+		return nil
+	}
+	if err := runCommand(ctx, log, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	// systemd puts SocketBindDeny in force when a service starts, not when
+	// it reloads its configuration: a PHP-FPM already running is restarted
+	// (try-restart leaves one that is not running alone).
+	if len(restart) > 0 {
+		return runCommand(ctx, log, "systemctl", append([]string{"try-restart"}, restart...)...)
 	}
 	return nil
 }

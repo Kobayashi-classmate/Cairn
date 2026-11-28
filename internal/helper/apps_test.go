@@ -304,6 +304,22 @@ func TestPHPKeptOffAppPorts(t *testing.T) {
 	if reloads() != 1 {
 		t.Errorf("systemd reloaded %d times for the new drop-ins", reloads())
 	}
+	// SocketBindDeny is in force from a service's start: the services that
+	// run are restarted for a changed drop-in, not for an unchanged one.
+	restarts := func() []string {
+		e.f.mu.Lock()
+		defer e.f.mu.Unlock()
+		var out []string
+		for _, c := range e.f.cmds {
+			if strings.HasPrefix(c, "systemctl try-restart ") {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	if r := restarts(); len(r) != 1 || r[0] != "systemctl try-restart php8.2-fpm.service php8.4-fpm.service" {
+		t.Errorf("restarts for the new drop-ins: %q", r)
+	}
 	// An app outside the range adds its port; one inside it is covered.
 	apply(appSpec("api", 3000))
 	apply(appSpec("web", 20005))
@@ -314,6 +330,9 @@ func TestPHPKeptOffAppPorts(t *testing.T) {
 	apply(helperapi.SiteSpec{Code: "blog", Type: helperapi.SitePHP, Domains: []string{"blog.example.com", "www.blog.example.com"}, PHP: "8.4", Enabled: true})
 	if reloads() != n {
 		t.Error("systemd reloaded with the drop-ins unchanged")
+	}
+	if r := restarts(); len(r) != 2 {
+		t.Errorf("restarts after the app ports and an unchanged drop-in: %q", r)
 	}
 	if op, _ := e.run(helperapi.ActionSiteRemove, helperapi.SiteRemoveRequest{Code: "api"}); op.State != helperapi.OpSucceeded {
 		t.Fatalf("remove: %+v", op.Error)
