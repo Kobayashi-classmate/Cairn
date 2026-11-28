@@ -393,23 +393,42 @@ sed -i 's/^channel = "stable"$/channel = "beta"/' /etc/cairn/config.toml
 grep_q '^channel = "beta"$' /etc/cairn/config.toml || fail "channel not switched to beta"
 
 # An update run killed half-way, here while it stops cairn-web: a request
-# whose body never arrives keeps cairn-web stopping for the 15 seconds it
+# still sending its body keeps cairn-web stopping for the 15 seconds it
 # waits for the requests in flight, so the kill lands before anything is
-# installed. The unit's ExecStopPost starts cairn-web again, and the job,
-# still marked running, becomes interrupted once no update unit is left.
+# installed. It is a part of an upload, which may take its time: a request
+# with a JSON body has 30 seconds for it, less than checking and
+# downloading the update can take before its run starts. The unit's
+# ExecStopPost starts cairn-web again, and the job, still marked running,
+# becomes interrupted once no update unit is left.
 login
 rm -f /root/held
+loc=$(curl -sk -b "$jar" -D - -o /dev/null -X POST -H "X-Cairn-Session: $(skey)" -H 'Tus-Resumable: 1.0.0' \
+	-H 'Upload-Length: 100' -H "Upload-Metadata: root $(printf sites | base64 -w0),filename $(printf held.bin | base64 -w0)" \
+	"$base/api/v1/files/uploads" | tr -d '\r' | sed -n 's/^Location: //Ip')
+[ -n "$loc" ] || fail "the upload to hold open was not created"
 python3 -I -c '
 import socket, ssl, sys, time
+port, path, jar, key, flag = sys.argv[1:6]
+cookies = []
+for line in open(jar):
+    line = line.strip()
+    if line.startswith("#HttpOnly_"):
+        line = line[len("#HttpOnly_"):]
+    elif not line or line.startswith("#"):
+        continue
+    f = line.split("\t")
+    if len(f) == 7:
+        cookies.append(f[5] + "=" + f[6])
 ctx = ssl.create_default_context()
 ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
-s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", int(sys.argv[1]))))
-s.sendall(b"POST /api/v1/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Cairn-Request: 1\r\n"
-          b"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
-open(sys.argv[2], "w").close()
+s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", int(port))))
+s.sendall(("PATCH %s HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: %s\r\nX-Cairn-Session: %s\r\nTus-Resumable: 1.0.0\r\n"
+           "Content-Type: application/offset+octet-stream\r\nUpload-Offset: 0\r\nContent-Length: 100\r\n\r\nx"
+           % (path, "; ".join(cookies), key)).encode())
+open(flag, "w").close()
 time.sleep(300)
-' "${base##*:}" /root/held >/root/held.log 2>&1 &
+' "${base##*:}" "$loc" "$jar" "$(skey)" /root/held >/root/held.log 2>&1 &
 holder=$!
 for _ in $(seq 50); do [ -e /root/held ] && break; sleep 0.2; done
 [ -e /root/held ] || fail "the held request did not get through: $(cat /root/held.log)"
@@ -430,6 +449,7 @@ systemctl kill -s KILL "$unit" || fail "systemctl kill $unit failed"
 for _ in $(seq 20); do systemctl is-active --quiet "$unit" || break; sleep 0.5; done
 ! systemctl is-active --quiet "$unit" ||
 	fail "the update unit $unit still runs after systemctl kill: $(systemctl status "$unit" --no-pager 2>&1 | head -15); the units: $(cat /root/update-units.txt)"
+is_version 0.2.0 || fail "the kill came after $bad was installed: cairn-web was not kept stopping (the held upload: $(cat /root/held.log))"
 kill "$holder" 2>/dev/null || true
 wait "$holder" 2>/dev/null || true
 grep_q -x 'RuntimeMaxUSec=1h 21min' /root/update-unit.txt && grep_q -F 'argv[]=/usr/bin/systemctl --no-block start cairn-web.service' /root/update-unit.txt ||
