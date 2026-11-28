@@ -63,6 +63,12 @@ fail() {
 		echo "--- AVC denials:" >&2
 		avcs | tail -20 >&2
 	fi
+	# Every update requested, started and ended, and the units that ran.
+	echo "--- the updates of this boot:" >&2
+	journalctl -b --no-pager -o short-unix 2>/dev/null |
+		grep -E 'update (requested|started|failed|interrupted)|cairn-update-[0-9]+\.service: (Main process exited|Failed|Deactivated|Triggering)|Started cairn-update|Cairn update to' |
+		tail -40 >&2 || true
+	[ ! -s /root/update-units.txt ] || { echo "--- update units before the kill:" >&2; cat /root/update-units.txt >&2; }
 	journalctl -u cairn-web -u cairn-helper -u 'cairn-update-*' --no-pager -n 60 >&2 || true
 	exit 1
 }
