@@ -604,6 +604,10 @@ func install(file string, downgrade bool, out *strings.Builder) error {
 		if run("dpkg", "-i", file) == nil {
 			return nil
 		}
+		// A dependency is missing (one the new version added): apt-get
+		// installs it from the system's repositories, with their lists up
+		// to date.
+		_ = run("apt-get", "update", "-qq")
 		args := []string{"install", "-y", "--no-install-recommends"}
 		if downgrade {
 			args = append(args, "--allow-downgrades")

@@ -363,6 +363,9 @@ install_from_release() {
 
 	say installing "$version"
 	if [ "$family" = deb ]; then
+		# The package's dependencies (nftables) come from the system's
+		# repositories, whose lists a fresh cloud image does not have yet.
+		DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null || true
 		CAIRN_LANG=$CHOSEN_LANG DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$tmp/$name"
 	else
 		CAIRN_LANG=$CHOSEN_LANG dnf install -y "$tmp/$name"
