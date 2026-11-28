@@ -27,7 +27,8 @@
 # for a person to try, its ports published on this machine's 127.0.0.1
 # only (reach them through an SSH tunnel). KEEP=1 SCRIPT=accept.sh runs the
 # acceptance first and keeps its sites and data (signed in as admin with
-# the password in accept.sh), for screenshots and UI tests.
+# the password in accept.sh), for screenshots and UI tests. HOLD_ON_FAIL=N
+# keeps a VM whose script failed up for N seconds, for a look inside.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # shellcheck source=test/lib/images.sh
@@ -89,7 +90,7 @@ if [ "$keep" = 1 ]; then
 fi
 docker run "${run[@]}" --name "$vm" -e VM_NAME="$vm" \
 	-v "$PWD/test/vm:/t:ro" -v "$PWD/test/files:/f:ro" -v "$work:/work" -v cairn-vm-images:/images \
-	-e TARGET="$target" -e SCRIPT="$script" -e SERVICES="$services" -e KEEP="$keep" -e IMAGE_BASE -e IMAGE_FILE \
+	-e TARGET="$target" -e SCRIPT="$script" -e SERVICES="$services" -e KEEP="$keep" -e IMAGE_BASE -e IMAGE_FILE -e HOLD_ON_FAIL \
 	-e TRUSTED_KEY="$(awk '{print $1}' "$work/fixture/keys.txt")" \
 	debian:trixie bash /t/host.sh
 if [ "$keep" = 1 ]; then

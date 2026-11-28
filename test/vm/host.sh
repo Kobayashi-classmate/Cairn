@@ -272,6 +272,11 @@ PY
 	echo "TSIG key \"cairn.\" (hmac-sha256): $tsig"
 	exec sleep infinity
 fi
+if [ "$status" != 0 ] && [ -n "${HOLD_ON_FAIL:-}" ]; then
+	# A failed run stays up this many seconds, for a look inside.
+	echo "== HELD for ${HOLD_ON_FAIL}s: docker exec -it ${VM_NAME:-cairn-vm} ssh -i /work/key -p 2222 -o StrictHostKeyChecking=no tester@127.0.0.1"
+	sleep "$HOLD_ON_FAIL"
+fi
 ssh "${ssh_opts[@]}" tester@127.0.0.1 'sudo poweroff' 2>/dev/null || true
 echo "   total $(($(date +%s) - t0))s"
 exit $status
