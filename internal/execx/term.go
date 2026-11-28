@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -103,7 +104,44 @@ func preparePTY(t Terminal) (*os.File, *os.File, error) {
 	if err := slave.Chmod(0o620); err != nil {
 		return fail(err)
 	}
+	// Under SELinux, the type a user's terminal has (userPTYLabel); one
+	// that cannot be set is left to systemd to refuse.
+	if label, err := ptyLabel(slave); err == nil {
+		if l := userPTYLabel(label); l != "" {
+			_ = setPTYLabel(slave, l)
+		}
+	}
 	return master, slave, nil
+}
+
+// ptyLabel and setPTYLabel read and set a terminal's SELinux label; tests
+// replace them (setting one needs SELinux).
+var (
+	ptyLabel = func(f *os.File) (string, error) {
+		buf := make([]byte, 256)
+		n, err := unix.Fgetxattr(int(f.Fd()), "security.selinux", buf)
+		if err != nil {
+			return "", err
+		}
+		return string(buf[:n]), nil
+	}
+	setPTYLabel = func(f *os.File, label string) error {
+		return unix.Fsetxattr(int(f.Fd()), "security.selinux", []byte(label), 0)
+	}
+)
+
+// userPTYLabel is the label for a terminal the panel opens for a user's
+// shell, "" to leave it as it is. A pty a service opens has the generic
+// devpts_t, which systemd may not open as a unit's TTYPath (on EL, "Failed
+// to set up standard input: Permission denied", with no denial logged);
+// a user's terminal from sshd or a login has user_devpts_t.
+func userPTYLabel(label string) string {
+	parts := strings.SplitN(strings.TrimRight(label, "\x00"), ":", 4)
+	if len(parts) < 3 || parts[2] != "devpts_t" {
+		return ""
+	}
+	parts[2] = "user_devpts_t"
+	return strings.Join(parts, ":")
 }
 
 // TerminalMaxRuntime is how long a terminal's unit may run at most. The
