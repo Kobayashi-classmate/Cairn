@@ -267,7 +267,11 @@ for _ in $(seq 300); do
 done
 [ -n "$unit" ] || fail "cairn-web not seen stopping while an update unit ran: $(systemctl list-units --all --no-legend 'cairn-update-*'; systemctl is-active cairn-web.service)"
 systemctl show "$unit" -p RuntimeMaxUSec -p ExecStopPost >/root/update-unit.txt
-systemctl kill -s KILL "$unit"
+systemctl list-units --all --type=service --plain --no-legend 'cairn-update-*' >/root/update-units.txt
+systemctl kill -s KILL "$unit" || fail "systemctl kill $unit failed"
+for _ in $(seq 20); do systemctl is-active --quiet "$unit" || break; sleep 0.5; done
+! systemctl is-active --quiet "$unit" ||
+	fail "the update unit $unit still runs after systemctl kill: $(systemctl status "$unit" --no-pager 2>&1 | head -15); the units: $(cat /root/update-units.txt)"
 kill "$holder" 2>/dev/null || true
 wait "$holder" 2>/dev/null || true
 grep_q -x 'RuntimeMaxUSec=1h 21min' /root/update-unit.txt && grep_q -F 'argv[]=/usr/bin/systemctl --no-block start cairn-web.service' /root/update-unit.txt ||
