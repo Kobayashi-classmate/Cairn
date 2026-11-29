@@ -1340,7 +1340,11 @@ if [ "$family" = debian ] && command -v needrestart >/dev/null && [ -e /usr/lib/
 rm -f /run/cairn-vm-held
 if [ "$family" = debian ]; then
 	stale=""
-	[ "$nr" = no ] || stale="/usr/bin/sleep 600 </dev/null >/dev/null 2>&1 & cp -p /usr/bin/sleep /usr/bin/sleep.cairn-vm && mv -f /usr/bin/sleep.cairn-vm /usr/bin/sleep; "
+	# A program whose file is replaced while it runs, for needrestart to
+	# see: the file itself, as /usr/bin/sleep may be a link (Ubuntu 26.04's
+	# coreutils are one program behind links).
+	realsleep=$(readlink -f /usr/bin/sleep)
+	[ "$nr" = no ] || stale="/usr/bin/sleep 600 </dev/null >/dev/null 2>&1 & cp -p $realsleep $realsleep.cairn-vm && mv -f $realsleep.cairn-vm $realsleep; "
 	cat >/etc/apt/apt.conf.d/99cairn-vm-hold <<EOF
 DPkg::Pre-Invoke { "$stale$holdcmd"; };
 EOF
