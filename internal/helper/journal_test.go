@@ -193,3 +193,26 @@ func TestReadJournalFollowWithSearch(t *testing.T) {
 		}
 	}
 }
+
+// journalctl refuses --since with --after-cursor: a follow (the logs page
+// keeps its time range) passes the cursor alone; the first read keeps the
+// range.
+func TestReadJournalFollowDropsSince(t *testing.T) {
+	root, calls := fakeJournal(t, "", tailEntry)
+	has := func(args []string, prefix string) bool {
+		return slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, prefix) })
+	}
+	if _, err := readJournal(context.Background(), root, helperapi.JournalRequest{Since: "-1h", Grep: "x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !has((*calls)[0], "--since=-1h") {
+		t.Fatalf("the first read lost its range: %v", (*calls)[0])
+	}
+	*calls = nil
+	if _, err := readJournal(context.Background(), root, helperapi.JournalRequest{Since: "-1h", Grep: "x", After: "s=abc;i=7"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if has((*calls)[0], "--since=") || !has((*calls)[0], "--after-cursor=s=abc;i=7") {
+		t.Fatalf("a follow: %v", (*calls)[0])
+	}
+}

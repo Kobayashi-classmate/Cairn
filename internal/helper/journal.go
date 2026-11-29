@@ -208,7 +208,10 @@ func readJournal(ctx context.Context, root string, req helperapi.JournalRequest,
 	if req.Priority > 0 {
 		args = append(args, "--priority="+strconv.Itoa(req.Priority))
 	}
-	if req.Since != "" {
+	// journalctl takes --since or --after-cursor, never both ("Please
+	// specify only one"): a follow goes on from its cursor, which is later
+	// than where the time range began.
+	if req.Since != "" && req.After == "" {
 		args = append(args, "--since="+req.Since)
 	}
 	if req.Until != "" {
