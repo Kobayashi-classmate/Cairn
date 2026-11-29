@@ -234,11 +234,64 @@ curl -s -H 'Host: app.test' http://127.0.0.1/ | grep_q user=cw-app-test-run || f
 follow POST /api/v1/streams "{\"protocol\":\"tcp\",\"port\":9002,\"upstreams\":[\"127.0.0.1:$port\"]}"
 for _ in $(seq 10); do curl -s -o /dev/null http://127.0.0.1:9002/ && break; sleep 1; done
 curl -s http://127.0.0.1:9002/ | grep_q "user=cw-app-test-run" || fail "stream to the app"
+
+# The port guard keeps the panel's port to cairn-web: with cairn-web
+# stopped, a listener of the site's owner there (in a unit without
+# SocketBindDeny) gets no connection, the client a reset; cairn-web takes
+# its port back. cairn-web is started again before any failure is reported.
+panel_port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
+[ "$(systemctl show -p Slice --value cairn-web.service)" = cairn-panel.slice ] || fail "cairn-web slice: $(systemctl show -p Slice -p ControlGroup cairn-web.service)"
+case "$(systemctl show -p ControlGroup --value cairn-web.service)" in
+/cairn.slice/cairn-panel.slice/*) ;;
+*) fail "cairn-web control group: $(systemctl show -p ControlGroup --value cairn-web.service)" ;;
+esac
+for _ in $(seq 30); do nft list chain inet cairn_appguard input 2>/dev/null | grep_q "dport $panel_port jump panel" && break; sleep 1; done
+nft list chain inet cairn_appguard input | grep_q "dport $panel_port jump panel" || fail "panel port guard: $(nft list table inet cairn_appguard 2>&1)"
+api "$base/api/v1/overview" | grep_q '"code":"panel.guard_on"' || fail "panel port guard status: $(api "$base/api/v1/overview")"
+panel_back() {
+	systemctl stop cairn-test-panel-squat.service >/dev/null 2>&1 || true
+	systemctl start cairn-web.service
+	wait_web
+}
+squat_fail() {
+	panel_back
+	fail "$@"
+}
+cat >/tmp/cairn-panel-squat.py <<'PY'
+import socket, sys
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", int(sys.argv[1])))
+s.listen(8)
+while True:
+    c, _ = s.accept()
+    with open(sys.argv[2], "a") as f:
+        f.write("accepted\n")
+    c.close()
+PY
+chmod 644 /tmp/cairn-panel-squat.py
+rm -f /tmp/cairn-panel-squat.log
+systemctl stop cairn-web.service
+systemd-run --quiet --unit cairn-test-panel-squat --uid cw-app-test python3 /tmp/cairn-panel-squat.py "$panel_port" /tmp/cairn-panel-squat.log
+for _ in $(seq 20); do ss -ltnH "sport = :$panel_port" | grep_q LISTEN && break; sleep 1; done
+ss -ltnH "sport = :$panel_port" | grep_q LISTEN || squat_fail "the other listener did not start on the panel's port"
+# Reset at the first packet: curl cannot connect (7), it does not get as
+# far as a TLS error from the other listener.
+rc=0
+curl -sk --max-time 5 -o /dev/null "https://127.0.0.1:$panel_port/" || rc=$?
+[ "$rc" = 7 ] || squat_fail "connecting to the panel's port held by another listener: curl exit $rc, want 7"
+sleep 1
+[ ! -s /tmp/cairn-panel-squat.log ] || squat_fail "the other listener on the panel's port took a connection"
+panel_back
+api "$base/api/v1/sites/app-test" | grep_q '"code":"app-test"' || fail "the panel after the port guard check"
+rm -f /tmp/cairn-panel-squat.py /tmp/cairn-panel-squat.log
+step "panel port guard: cairn-web in cairn-panel.slice; with it stopped, another listener on its port got no connection; panel back"
 follow DELETE /api/v1/streams/tcp-9002
 follow DELETE "/api/v1/sites/app-test?deleteFiles=true"
 [ "$(systemctl show -p LoadState --value cairn-app-app-test.service)" = not-found ] || fail "app unit left"
-# With the last app the port guard goes.
-! nft list table inet cairn_appguard >/dev/null 2>&1 && [ ! -e /etc/cairn-firewall/appguard.nft ] || fail "port guard left after the last app"
+# With the last app its rules go; the panel's port stays guarded.
+! nft list table inet cairn_appguard 2>/dev/null | grep_q 'jump app_' || fail "app rules left after the last app: $(nft list table inet cairn_appguard 2>&1)"
+nft list table inet cairn_appguard | grep_q 'jump panel' || fail "the panel's rule went with the last app: $(nft list table inet cairn_appguard 2>&1)"
 step "app with systemd: Node.js $node as cw-app-test-run, code read-only, data/ writable, variables quoted, restarted after kill -9, log read; its port refused to another listener while it is stopped (nginx 502); stream tcp 9002 in front; deleted"
 
 # Databases with systemd: the packages start their services; remote access
