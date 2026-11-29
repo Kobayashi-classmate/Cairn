@@ -706,7 +706,9 @@ if systemctl is-active --quiet ssh.socket; then
 	# (The panel's check may let 2223 through already while it is set here.)
 	t5=$(date +%s)
 	mkdir -p /etc/systemd/system/ssh.socket.d
-	printf '[Socket]\nListenStream=2223\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+	# Ubuntu's ssh.socket listens on 0.0.0.0 and [::] apart (BindIPv6Only=
+	# ipv6-only): a port alone would be IPv6's only.
+	printf '[Socket]\nListenStream=0.0.0.0:2223\nListenStream=[::]:2223\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
 	socket_back() {
 		rm -f /etc/systemd/system/ssh.socket.d/cairn-test.conf
 		rmdir /etc/systemd/system/ssh.socket.d 2>/dev/null || true
@@ -736,7 +738,7 @@ if systemctl is-active --quiet ssh.socket; then
 	fake_sshd_up
 	undo="pkill -u nobody -f cairn-vm-fake-sshd; socket_back"
 	mkdir -p /etc/systemd/system/ssh.socket.d
-	printf '[Socket]\nListenStream=\nListenStream=2223\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+	printf '[Socket]\nListenStream=\nListenStream=0.0.0.0:2223\nListenStream=[::]:2223\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
 	systemctl daemon-reload
 	systemctl restart ssh.socket
 	for _ in $(seq 20); do listening 2223 && break; sleep 0.5; done
@@ -747,7 +749,7 @@ if systemctl is-active --quiet ssh.socket; then
 	probe_from_outside 2223
 
 	t6=$(date +%s)
-	printf '[Socket]\nListenStream=2224\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+	printf '[Socket]\nListenStream=0.0.0.0:2224\nListenStream=[::]:2224\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
 	systemctl daemon-reload
 	systemctl restart ssh.socket
 	for _ in $(seq 20); do listening 2224 && listening 22 && break; sleep 0.5; done
@@ -764,7 +766,7 @@ if systemctl is-active --quiet ssh.socket; then
 		t7=$(date +%s)
 		ufw disable >/dev/null
 		undo="socket_back; ufw --force enable >/dev/null"
-		printf '[Socket]\nListenStream=2224\nListenStream=2225\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+		printf '[Socket]\nListenStream=0.0.0.0:2224\nListenStream=[::]:2224\nListenStream=0.0.0.0:2225\nListenStream=[::]:2225\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
 		systemctl daemon-reload
 		systemctl restart ssh.socket
 		for _ in $(seq 20); do listening 2225 && break; sleep 0.5; done
