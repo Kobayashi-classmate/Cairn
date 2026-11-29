@@ -67,6 +67,7 @@ if [ "${1:-}" = purge ]; then
 	pkill -f 'http.server 808' || true
 	if [ "$family" = debian ]; then apt-get purge -y cairn >/root/purge.log 2>&1 || fail "purge"; else dnf remove -y cairn >/root/purge.log 2>&1 || fail "remove"; fi
 	! nft list table inet cairn >/dev/null 2>&1 || fail "the nftables table survived the purge"
+	! nft list table inet cairn_appguard >/dev/null 2>&1 || fail "the port guard's table survived the purge"
 	step "panel removed"
 	exit 0
 fi
@@ -491,7 +492,9 @@ if [ "$backend" = ufw ]; then
 	r=$(api -X POST "$base/api/v1/firewall/rules" -d '{"action":"allow","protocol":"tcp","ports":["8089"]}')
 	printf '%s' "$r" | json 'd["pending"] is None' | grep_q True || fail "a rule while the firewall is off waits for confirmation: $r"
 	rid=$(api "$base/api/v1/firewall" | json '[x["id"] for x in d["rules"] if x["ports"] == ["8089"]][0]') || fail "rule 8089 not stored"
-	! nft list ruleset | grep_q 'table inet cairn' || fail "Cairn's nftables table appeared with the rule"
+	# The firewall's own table (the port guard's, cairn_appguard, is there
+	# whatever the firewall).
+	! nft list ruleset | grep -q -E '^table inet cairn \{' || fail "Cairn's nftables table appeared with the rule"
 	ufw status | grep_q 'Status: inactive' || fail "ufw was switched on by the rule"
 	api -X DELETE "$base/api/v1/firewall/rules/$rid" | json 'd["pending"] is None' | grep_q True || fail "deleting rule 8089"
 	id=$(start_job POST /api/v1/firewall/enable) || exit 1
