@@ -52,20 +52,24 @@ func TestUnitNameEscape(t *testing.T) {
 	}
 }
 
-// guardedTable is the table for app api on port 20001 (in the range the
-// panel gives ports from) and app php-test on port 3000 (outside it).
-const guardedTable = `#!/usr/sbin/nft -f
+const guardHead = `#!/usr/sbin/nft -f
 # Managed by Cairn. Change the site in the panel instead of editing this file.
-# A connection to an app site's port is refused unless the app, in its
-# own slice, would take it. Its first packet is checked, against the
-# listening socket: "socket mark" is read from full sockets only, not
-# from half-open connections or those in TIME_WAIT, which pass.
+# A connection to the panel's port or an app site's is refused unless
+# the panel or the app, in its own slice, would take it. Its first
+# packet is checked, against the listening socket: "socket mark" is
+# read from full sockets only, not from half-open connections or those
+# in TIME_WAIT, which pass.
 table inet cairn_appguard
 delete table inet cairn_appguard
 table inet cairn_appguard {
 	chain input {
 		type filter hook input priority filter - 20; policy accept;
-		tcp flags & (fin | syn | rst | ack) == syn tcp dport 20001 jump app_api
+`
+
+// guardedTable is the table for app api on port 20001 (in the range the
+// panel gives ports from) and app php-test on port 3000 (outside it), on a
+// helper that does not know the panel's port.
+const guardedTable = guardHead + `		tcp flags & (fin | syn | rst | ack) == syn tcp dport 20001 jump app_api
 		tcp flags & (fin | syn | rst | ack) == syn tcp dport 3000 jump app_php_test
 	}
 	chain app_api {
@@ -79,33 +83,74 @@ table inet cairn_appguard {
 }
 `
 
+// panelTable is the table for the panel's port 28443 and app api.
+const panelTable = guardHead + `		tcp flags & (fin | syn | rst | ack) == syn tcp dport 28443 jump panel
+		tcp flags & (fin | syn | rst | ack) == syn tcp dport 20001 jump app_api
+	}
+	chain panel {
+		socket cgroupv2 level 2 "cairn.slice/cairn-panel.slice" return
+		socket mark >= 0 reject with tcp reset
+	}
+	chain app_api {
+		socket cgroupv2 level 3 "cairn.slice/cairn-app.slice/cairn-app-api.slice" return
+		socket mark >= 0 reject with tcp reset
+	}
+}
+`
+
+// panelOnlyTable is the table for the panel's port 28443 alone.
+const panelOnlyTable = guardHead + `		tcp flags & (fin | syn | rst | ack) == syn tcp dport 28443 jump panel
+	}
+	chain panel {
+		socket cgroupv2 level 2 "cairn.slice/cairn-panel.slice" return
+		socket mark >= 0 reject with tcp reset
+	}
+}
+`
+
 func TestRenderAppGuard(t *testing.T) {
-	apps := []guardedApp{{code: "api", port: 20001}, {code: "php-test", port: 3000}}
-	if got := renderAppGuard(apps, []int{3}); got != guardedTable {
+	apps := []guardedPort{appGuardPort("api", 20001), appGuardPort("php-test", 3000)}
+	if got := renderAppGuard(apps, false); got != guardedTable {
 		t.Errorf("table:\n%s", got)
+	}
+	if got := renderAppGuard([]guardedPort{panelGuardPort(28443), apps[0]}, false); got != panelTable {
+		t.Errorf("table with the panel:\n%s", got)
+	}
+	if got := renderAppGuard([]guardedPort{panelGuardPort(28443)}, false); got != panelOnlyTable {
+		t.Errorf("table of the panel alone:\n%s", got)
 	}
 	// In a container the slice is looked for further down as well; every
 	// return comes before the reject.
-	got := renderAppGuard(apps[:1], []int{3, 4, 5})
-	want := "\tchain app_api {\n" +
+	got := renderAppGuard([]guardedPort{panelGuardPort(28443), apps[0]}, true)
+	for _, want := range []string{"\tchain app_api {\n" +
 		"\t\tsocket cgroupv2 level 3 \"cairn.slice/cairn-app.slice/cairn-app-api.slice\" return\n" +
-		"\t\tsocket cgroupv2 level 4 \"cairn.slice/cairn-app.slice/cairn-app-api.slice\" return\n" +
-		"\t\tsocket cgroupv2 level 5 \"cairn.slice/cairn-app.slice/cairn-app-api.slice\" return\n" +
-		"\t\tsocket mark >= 0 reject with tcp reset\n\t}\n"
-	if !strings.Contains(got, want) {
-		t.Errorf("nested table:\n%s", got)
+		"\t\tsocket cgroupv2 level 4 \"cairn.slice/cairn-app.slice/cairn-app-api.slice\" return\n",
+		"\t\tsocket cgroupv2 level 11 \"cairn.slice/cairn-app.slice/cairn-app-api.slice\" return\n" +
+			"\t\tsocket mark >= 0 reject with tcp reset\n\t}\n",
+		"\tchain panel {\n\t\tsocket cgroupv2 level 2 \"cairn.slice/cairn-panel.slice\" return\n",
+		"\t\tsocket cgroupv2 level 10 \"cairn.slice/cairn-panel.slice\" return\n\t\tsocket mark >= 0 reject with tcp reset\n\t}\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("nested table lacks %q:\n%s", want, got)
+		}
 	}
 }
 
 func TestAppGuardLevels(t *testing.T) {
+	if got := guardLevels(3, false); len(got) != 1 || got[0] != 3 {
+		t.Errorf("an app's on a host: %v", got)
+	}
+	if got := guardLevels(2, true); len(got) != appGuardNesting+1 || got[0] != 2 || got[len(got)-1] != 2+appGuardNesting {
+		t.Errorf("the panel's in a container: %v", got)
+	}
 	st := &Sites{Root: t.TempDir()}
-	if got := st.appGuardLevels(); len(got) != 1 || got[0] != 3 {
-		t.Errorf("on a host: %v", got)
+	if st.nested() {
+		t.Error("nested on a host")
 	}
 	// The root of a container's cgroup namespace is not the tree's root.
 	writeSystemFile(t, st.Root, "/sys/fs/cgroup/cgroup.events", "populated 1\nfrozen 0\n")
-	if got := st.appGuardLevels(); len(got) != appGuardNesting+1 || got[0] != 3 || got[len(got)-1] != 3+appGuardNesting {
-		t.Errorf("in a container: %v", got)
+	if !st.nested() {
+		t.Error("not nested in a container")
 	}
 }
 
@@ -131,18 +176,36 @@ func TestAppGuardJumps(t *testing.T) {
 }
 
 // guardEnv is a site engine whose fake systemd and nft keep the state the
-// guard depends on: where each app runs, the slices' control groups, the
-// unit's enablement and the table in the kernel.
+// guard depends on: where cairn-web and each app run, the slices' control
+// groups, the unit's enablement and the table in the kernel.
 type guardEnv struct {
 	*siteEnv
 	mu sync.Mutex
-	// placement: an app's unit's slice and its processes' control group;
-	// an app absent from it runs in its slice.
+	// placement: a unit's slice and its processes' control group, by unit;
+	// a unit absent from it runs in its slice (placedIn).
 	placement map[string][2]string
 	// noGroup: slices whose control group "systemctl start" does not make.
 	noGroup map[string]bool
 	loaded  string // the table in the kernel (the file it was loaded from)
 	bpf     bool
+}
+
+// placedIn is where a unit runs that its slice has: cairn-web in the
+// panel's, an app in its own.
+func placedIn(unit string) [2]string {
+	if unit == panelUnit {
+		return [2]string{panelSlice, "/" + panelSliceGroup + "/" + unit}
+	}
+	code := strings.TrimSuffix(strings.TrimPrefix(unit, "cairn-app-"), ".service")
+	return [2]string{appSlice(code), "/" + appSliceGroup(code) + "/" + unit}
+}
+
+// place says where systemd has a unit: its loaded slice and its processes'
+// control group ("" while it is stopped).
+func (g *guardEnv) place(unit, slice, group string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.placement[unit] = [2]string{slice, group}
 }
 
 func newGuardEnv(t *testing.T) *guardEnv {
@@ -164,8 +227,12 @@ func newGuardEnv(t *testing.T) *guardEnv {
 		switch {
 		case strings.HasPrefix(cmd, "systemctl start "):
 			for _, s := range strings.Fields(cmd)[2:] {
+				group := filepath.Join(appSliceParent, s)
+				if s == panelSlice {
+					group = panelSliceGroup
+				}
 				if strings.HasSuffix(s, ".slice") && !g.noGroup[s] {
-					if err := os.MkdirAll(filepath.Join(root, cgroupMount, appSliceParent, s), 0o750); err != nil {
+					if err := os.MkdirAll(filepath.Join(root, cgroupMount, group), 0o750); err != nil {
 						t.Error(err)
 					}
 				}
@@ -191,8 +258,7 @@ func newGuardEnv(t *testing.T) *guardEnv {
 			g.loaded = ""
 		case strings.HasPrefix(cmd, "systemctl restart cairn-app-"):
 			// Started again, an app runs in the slice its unit names.
-			code := strings.TrimSuffix(strings.TrimPrefix(strings.Fields(cmd)[2], "cairn-app-"), ".service")
-			delete(g.placement, code)
+			delete(g.placement, strings.Fields(cmd)[2])
 		}
 	}
 	inner := queryCommand
@@ -201,10 +267,9 @@ func newGuardEnv(t *testing.T) *guardEnv {
 		cmd := strings.Join(append([]string{name}, args...), " ")
 		switch {
 		case name == "systemctl" && len(args) == 3 && args[0] == "show" && args[2] == "--property=Slice,ControlGroup":
-			code := strings.TrimSuffix(strings.TrimPrefix(args[1], "cairn-app-"), ".service")
-			p, ok := g.placement[code]
+			p, ok := g.placement[args[1]]
 			if !ok {
-				p = [2]string{appSlice(code), "/" + appSliceGroup(code) + "/" + args[1]}
+				p = placedIn(args[1])
 			}
 			g.mu.Unlock()
 			return "Slice=" + p[0] + "\nControlGroup=" + p[1] + "\n", nil
@@ -263,10 +328,10 @@ func (g *guardEnv) table() string {
 func (g *guardEnv) status(code string) helperapi.AppPortGuard {
 	g.t.Helper()
 	g.mu.Lock()
-	p, ok := g.placement[code]
+	p, ok := g.placement[appUnit(code)]
 	g.mu.Unlock()
 	if !ok {
-		p = [2]string{appSlice(code), "/" + appSliceGroup(code) + "/" + appUnit(code)}
+		p = placedIn(appUnit(code))
 	}
 	g.f.mu.Lock()
 	g.f.systemctlShow = "ActiveState=active\nSubState=running\nMainPID=42\nLoadState=loaded\nSlice=" + p[0] + "\nControlGroup=" + p[1] + "\n"
@@ -402,11 +467,9 @@ func TestAppGuardLeavesOutAppsOutsideTheirSlice(t *testing.T) {
 	for _, s := range []helperapi.SiteSpec{appSpec("api", 20001), appSpec("web", 20002), appSpec("job", 20003)} {
 		g.apply(s)
 	}
-	g.mu.Lock()
-	g.placement["api"] = [2]string{appSlice("api"), "/system.slice/cairn-app-api.service"}
-	g.placement["web"] = [2]string{appSlice("web"), ""}
-	g.placement["job"] = [2]string{"system.slice", ""}
-	g.mu.Unlock()
+	g.place(appUnit("api"), appSlice("api"), "/system.slice/cairn-app-api.service")
+	g.place(appUnit("web"), appSlice("web"), "")
+	g.place(appUnit("job"), "system.slice", "")
 	e.f.mu.Lock()
 	e.f.cmds = nil
 	e.f.mu.Unlock()
@@ -499,8 +562,8 @@ func TestAppGuardFailureLeavesAppsRunning(t *testing.T) {
 				if e.exists(appGuardFile) || (name != "no nft" && g.table() != "") {
 					t.Errorf("a guard left in force: file %v, table %q", e.exists(appGuardFile), g.table())
 				}
-				if !strings.Contains(log, "Warning: the apps' port guard is not in force") ||
-					!strings.Contains(logs.String(), "app port guard not in force") {
+				if !strings.Contains(log, "Warning: the port guard of the panel and the apps is not in force") ||
+					!strings.Contains(logs.String(), "port guard not in force") {
 					t.Errorf("not reported:\n%s\nhelper log:\n%s", log, logs.String())
 				}
 			}
@@ -573,8 +636,20 @@ func TestAppGuardSharedPort(t *testing.T) {
 	if tab := g.table(); strings.Contains(tab, "dport 20001") || !strings.Contains(tab, "dport 20003 jump app_job\n") {
 		t.Errorf("table:\n%s", tab)
 	}
-	if !strings.Contains(log, "The port of app api (20001) is not guarded: another app has the same port.") {
+	if !strings.Contains(log, "The port of app api (20001) is not guarded: another app or the panel has the same port.") {
 		t.Errorf("log:\n%s", log)
+	}
+	// An app on the panel's port: neither is guarded.
+	e.st.PanelPort = 20003
+	_, log = g.run(helperapi.ActionPanelGuard, helperapi.Empty{})
+	if tab := g.table(); tab != "" {
+		t.Errorf("table with the panel's port taken by an app:\n%s", tab)
+	}
+	for _, want := range []string{"The panel's port (20003) is not guarded: an app has the same port.",
+		"The port of app job (20003) is not guarded: another app or the panel has the same port."} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
 	}
 }
 
@@ -589,4 +664,197 @@ func TestAppGuardInContainer(t *testing.T) {
 		!strings.Contains(tab, "level 11 \"cairn.slice/cairn-app.slice/cairn-app-api.slice\" return\n") {
 		t.Errorf("table:\n%s", tab)
 	}
+}
+
+// panelRule reports whether the table in the kernel guards the panel's port.
+func (g *guardEnv) panelRule() bool {
+	return strings.Contains(g.table(), " jump "+panelChain+"\n")
+}
+
+// keptOut reports whether the table would keep cairn-web out of its own
+// port, as the fake systemd has it now: the rule is there while cairn-web
+// runs outside its slice, or would start outside it.
+func (g *guardEnv) keptOut() bool {
+	g.mu.Lock()
+	p, ok := g.placement[panelUnit]
+	g.mu.Unlock()
+	if !ok {
+		p = placedIn(panelUnit)
+	}
+	return g.panelRule() && (p[0] != panelSlice || (p[1] != "" && !inSlice(panelSliceGroup, p[1])))
+}
+
+// guardPanel runs panel.guard, as cairn-web does once it has started.
+func (g *guardEnv) guardPanel() helperapi.PanelGuardStatus {
+	g.t.Helper()
+	op, log := g.run(helperapi.ActionPanelGuard, helperapi.Empty{})
+	if op.State != helperapi.OpSucceeded {
+		g.t.Fatalf("panel.guard: %+v\n%s", op.Error, log)
+	}
+	var st helperapi.PanelGuardStatus
+	if err := json.Unmarshal(op.Result, &st); err != nil {
+		g.t.Fatalf("panel.guard result %s: %v", op.Result, err)
+	}
+	return st
+}
+
+// The panel's port is guarded to cairn-web's slice whether or not there are
+// apps: the table outlives the last app, holding the panel's rule alone,
+// and a helper without nginx (a new installation) guards it as well.
+func TestPanelGuard(t *testing.T) {
+	g := newGuardEnv(t)
+	e := g.siteEnv
+	e.st.PanelPort = 28443
+	e.st.Refresh(t.Context(), slog.New(slog.DiscardHandler))
+	if got := e.read(appGuardFile); got != panelOnlyTable {
+		t.Errorf("table file:\n%s", got)
+	}
+	if g.table() != panelOnlyTable || e.exists(appGuardDropIn) || !e.f.ran("systemctl start "+panelSlice) {
+		t.Errorf("loaded %q, drop-in %v, commands %v", g.table(), e.exists(appGuardDropIn), e.f.cmds)
+	}
+	if st := e.st.PanelGuardStatus(t.Context()); st != (helperapi.PanelGuardStatus{Port: 28443, Guarded: true}) {
+		t.Errorf("status: %+v", st)
+	}
+	// The status follows systemd, not only the table: cairn-web's unit
+	// loaded elsewhere since, or cairn-web run elsewhere, is not guarded.
+	for _, p := range [][2]string{{"other.slice", ""}, {panelSlice, "/system.slice/cairn-web.service"}} {
+		g.place(panelUnit, p[0], p[1])
+		if st := e.st.PanelGuardStatus(t.Context()); st.Guarded {
+			t.Errorf("status with cairn-web at %v: %+v", p, st)
+		}
+	}
+	g.mu.Lock()
+	delete(g.placement, panelUnit)
+	g.mu.Unlock()
+	g.apply(appSpec("api", 20001))
+	if g.table() != panelTable {
+		t.Errorf("with an app:\n%s", g.table())
+	}
+	g.remove("api")
+	if g.table() != panelOnlyTable || !e.exists(appGuardWants) || e.exists(appGuardDropIn) || g.count("systemctl disable --now "+appGuardUnit) != 0 {
+		t.Errorf("after the last app: loaded %q, enabled %v, drop-in %v, commands %v", g.table(), e.exists(appGuardWants), e.exists(appGuardDropIn), e.f.cmds)
+	}
+	// A new installation, before nginx is installed.
+	if err := os.Remove(filepath.Join(e.st.Root, nginxBinary)); err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	g.loaded = ""
+	g.mu.Unlock()
+	e.st.Refresh(t.Context(), slog.New(slog.DiscardHandler))
+	if g.table() != panelOnlyTable {
+		t.Errorf("without nginx:\n%s", g.table())
+	}
+	// Without the panel's port nothing is guarded, and nothing said to be.
+	e.st.PanelPort = 0
+	var logs bytes.Buffer
+	e.st.Refresh(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)))
+	if g.table() != "" || e.exists(appGuardFile) || !strings.Contains(logs.String(), "The panel's port is not guarded: the helper does not know it.") {
+		t.Errorf("without the panel's port: loaded %q, file %v\n%s", g.table(), e.exists(appGuardFile), logs.String())
+	}
+	if st := e.st.PanelGuardStatus(t.Context()); st != (helperapi.PanelGuardStatus{}) {
+		t.Errorf("status without the panel's port: %+v", st)
+	}
+}
+
+// The panel's rule is in the table only while systemd runs cairn-web in its
+// slice, or has it stopped with its unit loaded there (it starts there): it
+// never keeps cairn-web out of its own port.
+func TestPanelGuardNeverKeepsThePanelOut(t *testing.T) {
+	for name, tc := range map[string]struct {
+		slice, group string
+		guarded      bool
+		why, reason  string
+	}{
+		"in its slice":           {panelSlice, "/" + panelSliceGroup + "/" + panelUnit, true, "", ""},
+		"stopped, in its slice":  {panelSlice, "", true, "", ""},
+		"an earlier version's":   {panelSlice, "/system.slice/cairn-web.service", false, "it runs outside its slice until it restarts", helperapi.AppGuardRestart},
+		"stopped, loaded before": {"system.slice", "", false, "systemd has not loaded its unit with its slice", ""},
+		"put elsewhere":          {"other.slice", "/other.slice/cairn-web.service", false, "systemd has not loaded its unit with its slice", ""},
+		"no control group":       {panelSlice, "", false, "its slice has no control group in /sys/fs/cgroup", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGuardEnv(t)
+			e := g.siteEnv
+			e.st.PanelPort = 28443
+			g.apply(appSpec("api", 20001))
+			g.place(panelUnit, tc.slice, tc.group)
+			if name == "no control group" {
+				g.mu.Lock()
+				g.noGroup[panelSlice] = true
+				g.mu.Unlock()
+				if err := os.RemoveAll(filepath.Join(e.st.Root, cgroupMount, panelSliceGroup)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var logs bytes.Buffer
+			e.st.Refresh(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)))
+			if g.panelRule() != tc.guarded || g.keptOut() || !strings.Contains(g.table(), "jump app_api\n") {
+				t.Errorf("table:\n%s", g.table())
+			}
+			if tc.why != "" && !strings.Contains(logs.String(), "The panel's port (28443) is not guarded: "+tc.why+".") {
+				t.Errorf("log lacks why:\n%s", logs.String())
+			}
+			st := e.st.PanelGuardStatus(t.Context())
+			if st.Guarded != tc.guarded || st.Reason != tc.reason || st.Port != 28443 {
+				t.Errorf("status: %+v", st)
+			}
+		})
+	}
+}
+
+// Upgrades and restarts of cairn-web, step by step: at no step does the
+// table keep cairn-web out of its port, and once cairn-web has run in its
+// slice the port stays guarded, while an online update has it stopped too.
+func TestPanelGuardAcrossUpgrades(t *testing.T) {
+	g := newGuardEnv(t)
+	e := g.siteEnv
+	e.st.PanelPort = 28443
+	step := func(name string, guarded bool) {
+		t.Helper()
+		if g.panelRule() != guarded || g.keptOut() {
+			t.Errorf("%s: rule %v (want %v), keeps cairn-web out %v", name, g.panelRule(), guarded, g.keptOut())
+		}
+	}
+	refresh := func() { e.st.Refresh(t.Context(), slog.New(slog.DiscardHandler)) }
+
+	// The package's postinst restarts the helper and cairn-web: the new
+	// helper may refresh while the earlier cairn-web still runs in
+	// system.slice, with the new unit already loaded.
+	g.place(panelUnit, panelSlice, "/system.slice/cairn-web.service")
+	refresh()
+	step("refresh beside the earlier cairn-web", false)
+	// Between its stop and its start.
+	g.place(panelUnit, panelSlice, "")
+	refresh()
+	step("refresh while cairn-web restarts", true)
+	// Started in its slice, cairn-web asks for the guard.
+	g.place(panelUnit, panelSlice, "/"+panelSliceGroup+"/"+panelUnit)
+	if st := g.guardPanel(); !st.Guarded {
+		t.Errorf("panel.guard: %+v", st)
+	}
+	step("cairn-web started in its slice", true)
+
+	// An online update: run-update stops cairn-web, the package's postinst
+	// restarts the helper, whose refresh keeps the rule while nothing listens.
+	g.place(panelUnit, panelSlice, "")
+	refresh()
+	step("the update's refresh, cairn-web stopped", true)
+	// run-update starts cairn-web again.
+	g.place(panelUnit, panelSlice, "/"+panelSliceGroup+"/"+panelUnit)
+	reloads := g.count("systemctl reload-or-restart " + appGuardUnit)
+	g.guardPanel()
+	step("cairn-web started after the update", true)
+	// Loaded again: a slice made anew (stopped by hand) has another number.
+	if g.count("systemctl reload-or-restart "+appGuardUnit) != reloads+1 {
+		t.Error("cairn-web's start did not load the table again")
+	}
+
+	// An administrator moves cairn-web to another slice and restarts it: the
+	// guard it asks for once started takes the rule away.
+	g.place(panelUnit, "other.slice", "/other.slice/cairn-web.service")
+	if st := g.guardPanel(); st.Guarded || st.Reason != "" {
+		t.Errorf("panel.guard elsewhere: %+v", st)
+	}
+	step("cairn-web put elsewhere", false)
 }

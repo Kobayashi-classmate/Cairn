@@ -259,11 +259,15 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   Layer-4 proxies set up without the firewall permission cannot forward
   to the server's own addresses or to cloud metadata services, and an
   app can listen only on its own port, which other sites cannot take
-  while it restarts. Where systemd cannot enforce this (Debian 12,
-  Ubuntu 22.04 and 24.04, EL 9), an nftables table of the panel's own,
-  in force with the firewall on or off, refuses connections to an
-  app's port unless the app takes them (the package depends on
-  nftables for it); the app's page says when neither is in force.
+  while it restarts. systemd enforces this only when built with its
+  BPF framework (not on Debian 12, Ubuntu 22.04 and 24.04, EL 9) and
+  drops it from a running service at a configuration reload, so an
+  nftables table of the panel's own, in force with the firewall on or
+  off, refuses connections to an app's port unless the app takes them
+  (the package depends on nftables for it); the app's page says when
+  it is not in force. The same table keeps the panel's own port to the
+  panel while it restarts, as for an online update, so that no site's
+  code can pose as it; the overview says whether it does.
 - Extracting an archive never leaves files writable by group or others,
   and a move to another file system keeps whatever it could not copy
   intact where it was. Closing a terminal ends its shell, also one that

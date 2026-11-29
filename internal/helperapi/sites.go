@@ -547,14 +547,36 @@ type AppPortGuard struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// Reasons the nftables table does not guard an app's port.
+// Reasons the nftables table does not guard an app's port, or the panel's.
 const (
 	// AppGuardNoNft: the nft command (package nftables) is not installed.
 	AppGuardNoNft = "nft_missing"
-	// AppGuardRestart: the app still runs where a version of Cairn without
-	// the table started it; the table takes it in once it restarts.
+	// AppGuardRestart: the app (or cairn-web) still runs where a version
+	// of Cairn without the table started it; the table takes it in once
+	// it restarts.
 	AppGuardRestart = "restart"
 )
+
+// The panel's port is guarded by the same table: while cairn-web restarts,
+// a site's code listening there could pose as the panel. cairn-web, once
+// started, has the helper bring the guard up to date (an operation, without
+// parameters), and the overview reads whether the guard is in force.
+const (
+	ActionPanelGuard       = "panel.guard"
+	ActionPanelGuardStatus = "panel.guard_status"
+)
+
+// PanelGuardStatus says whether the port guard keeps other code off the
+// panel's port.
+type PanelGuardStatus struct {
+	// Port is the panel's port; 0 when the helper does not know it, or
+	// cannot guard anything here (no systemd).
+	Port    int  `json:"port"`
+	Guarded bool `json:"guarded"`
+	// Reason is why it is not, when the helper can tell: AppGuardNoNft or
+	// AppGuardRestart.
+	Reason string `json:"reason,omitempty"`
+}
 
 // AppLogRequest reads an app's journal: the last lines, or the lines after
 // a cursor returned before.

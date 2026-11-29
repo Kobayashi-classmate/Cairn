@@ -36,9 +36,10 @@ case "$1" in
 			# their unit files go away with the package. firewalld and ufw
 			# keep the other rules made in the panel.
 			systemctl disable cairn-firewall.service cairn-forward.service >/dev/null 2>&1 || true
-			# The apps' port guard goes now (stopping it deletes its table):
-			# the apps keep running, and with nobody to bring it up to date
-			# it could refuse an app the port another one had.
+			# The port guard of the panel and the apps goes now (stopping it
+			# deletes its table): the apps keep running, and with nobody to
+			# bring it up to date it could refuse an app the port another one
+			# had, or whatever takes the panel's port later.
 			systemctl disable --now cairn-appguard.service >/dev/null 2>&1 || true
 		fi
 		;;

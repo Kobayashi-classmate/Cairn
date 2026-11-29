@@ -20,7 +20,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 )
 
-// The app port guard. nginx sends an app site's requests to 127.0.0.1 on
+// The port guard. nginx sends an app site's requests to 127.0.0.1 on
 // the app's port, and while the app restarts, whatever listens there first
 // gets them. systemd keeps the sites' code off the apps' ports (the app
 // units' SocketBindAllow, siteBindDeny, fpmPortsConf), but only where it
@@ -48,6 +48,20 @@ import (
 //
 // The table is no part of the firewall: it is the same with every backend,
 // and in force with the firewall switched off.
+//
+// The panel's own port is guarded the same way, to cairn-web's slice
+// (cairn-panel.slice, named in its packaged unit and wanted by the guard's):
+// while cairn-web restarts (an online update, a restart by hand), a site's
+// code listening there could pose as the panel with a certificate of its
+// own. The rule never keeps the panel itself out for longer than a start
+// of cairn-web: it is there only while systemd runs cairn-web in that
+// slice, or has it stopped with its unit loaded in it (it starts there
+// again); and cairn-web, once started, has the helper bring the guard up to
+// date (panel.guard), which drops the rule if cairn-web runs elsewhere and
+// loads a slice made anew by its number. systemd's SocketBindDeny on the
+// panel's port (fpmPortsConf, siteBindDeny) only helps: after a
+// daemon-reload, systemd 257 no longer applies it to a running service
+// until that restarts.
 
 const (
 	appGuardFile   = "/etc/cairn-firewall/appguard.nft"
@@ -59,10 +73,19 @@ const (
 	appGuardWants = "/etc/systemd/system/sysinit.target.wants/cairn-appguard.service"
 	// appSliceParent holds the apps' slices: cairn-app.slice in cairn.slice.
 	appSliceParent = "cairn.slice/cairn-app.slice"
-	cgroupMount    = "/sys/fs/cgroup"
+	// panelSlice is cairn-web's slice (its packaged unit's Slice=), in
+	// cairn.slice; panelChain is the table's chain for the panel's port.
+	panelSlice      = "cairn-panel.slice"
+	panelSliceGroup = "cairn.slice/" + panelSlice
+	panelChain      = "panel"
+	cgroupMount     = "/sys/fs/cgroup"
 	// appGuardNesting is how many levels of control groups above a
-	// container's own the rules allow for (appGuardLevels).
+	// container's own the rules allow for (guardLevels).
 	appGuardNesting = 8
+	// The levels of the apps' slices and of the panel's in the control
+	// group tree of a host.
+	appSliceLevel   = 3
+	panelSliceLevel = 2
 )
 
 // unitNameEscape escapes s for a part of a unit name as systemd-escape
@@ -91,61 +114,85 @@ func appSlice(code string) string { return "cairn-app-" + unitNameEscape(code) +
 // appSliceGroup is that slice's control group, below the cgroup mount.
 func appSliceGroup(code string) string { return appSliceParent + "/" + appSlice(code) }
 
-// inAppSlice reports whether a control group, as systemd names it
-// (ControlGroup), is in the app's slice.
-func inAppSlice(code, group string) bool {
-	return strings.HasPrefix(group, "/"+appSliceGroup(code)+"/")
+// inSlice reports whether a control group, as systemd names it
+// (ControlGroup), is in the slice whose group is slice.
+func inSlice(slice, group string) bool {
+	return strings.HasPrefix(group, "/"+slice+"/")
 }
+
+// inAppSlice reports whether a control group is in the app's slice.
+func inAppSlice(code, group string) bool { return inSlice(appSliceGroup(code), group) }
 
 // appGuardChain names an app's chain in the table. Site codes are made of
 // lowercase letters, digits and dashes, never an underscore.
 func appGuardChain(code string) string { return "app_" + strings.ReplaceAll(code, "-", "_") }
 
-// appGuardLevels are the levels of the control group tree at which the
-// rules look for an app's slice: 3 on a host (cairn.slice, cairn-app.slice,
-// the app's). In a container whose cgroup namespace begins below the tree's
-// root (its root has cgroup.events, which the real root lacks), the kernel
-// counts the levels from the namespace's root or, depending on its
-// version, from the real root the container does not see: the rules look
-// further down as well. The group at a level is the slice itself or
-// another (their numbers are unique), so no level lets in a process
-// outside the slice.
-func (st *Sites) appGuardLevels() []int {
-	if _, err := os.Stat(st.path(cgroupMount + "/cgroup.events")); err != nil {
-		return []int{3}
+// nested reports whether the cgroup mount's root is not the tree's: the
+// root of a container's cgroup namespace has cgroup.events, which the real
+// root lacks.
+func (st *Sites) nested() bool {
+	_, err := os.Stat(st.path(cgroupMount + "/cgroup.events"))
+	return err == nil
+}
+
+// guardLevels are the levels of the control group tree at which the rules
+// look for a slice that is at level base on a host (3 for an app's:
+// cairn.slice, cairn-app.slice, the app's; 2 for the panel's). In a
+// container whose cgroup namespace begins below the tree's root, the kernel
+// counts the levels from the namespace's root or, depending on its version,
+// from the real root the container does not see: the rules look further
+// down as well. The group at a level is the slice itself or another (their
+// numbers are unique), so no level lets in a process outside the slice.
+func guardLevels(base int, nested bool) []int {
+	if !nested {
+		return []int{base}
 	}
 	levels := make([]int, 0, appGuardNesting+1)
-	for l := 3; l <= 3+appGuardNesting; l++ {
+	for l := base; l <= base+appGuardNesting; l++ {
 		levels = append(levels, l)
 	}
 	return levels
 }
 
-// guardedApp is an app whose port the table guards.
-type guardedApp struct {
-	code string
-	port int
+// guardedPort is a port the table guards: a connection to it reaches only
+// a listener in the slice whose control group is group, at level on a host.
+type guardedPort struct {
+	port  int
+	chain string
+	group string
+	level int
 }
 
-// renderAppGuard renders the table for apps, in order. nft replaces the
+// appGuardPort is an app's guardedPort.
+func appGuardPort(code string, port int) guardedPort {
+	return guardedPort{port: port, chain: appGuardChain(code), group: appSliceGroup(code), level: appSliceLevel}
+}
+
+// panelGuardPort is the panel's guardedPort.
+func panelGuardPort(port int) guardedPort {
+	return guardedPort{port: port, chain: panelChain, group: panelSliceGroup, level: panelSliceLevel}
+}
+
+// renderAppGuard renders the table for ports, in order. nft replaces the
 // table whole, in one transaction, when it loads the file.
-func renderAppGuard(apps []guardedApp, levels []int) string {
+func renderAppGuard(ports []guardedPort, nested bool) string {
 	var b strings.Builder
 	b.WriteString("#!/usr/sbin/nft -f\n# " + siteManaged + "\n" +
-		"# A connection to an app site's port is refused unless the app, in its\n" +
-		"# own slice, would take it. Its first packet is checked, against the\n" +
-		"# listening socket: \"socket mark\" is read from full sockets only, not\n" +
-		"# from half-open connections or those in TIME_WAIT, which pass.\n")
+		"# A connection to the panel's port or an app site's is refused unless\n" +
+		"# the panel or the app, in its own slice, would take it. Its first\n" +
+		"# packet is checked, against the listening socket: \"socket mark\" is\n" +
+		"# read from full sockets only, not from half-open connections or those\n" +
+		"# in TIME_WAIT, which pass.\n")
 	b.WriteString("table inet " + appGuardTable + "\ndelete table inet " + appGuardTable + "\n")
 	b.WriteString("table inet " + appGuardTable + " {\n\tchain input {\n\t\ttype filter hook input priority filter - 20; policy accept;\n")
-	for _, a := range apps {
-		b.WriteString("\t\ttcp flags & (fin | syn | rst | ack) == syn tcp dport " + strconv.Itoa(a.port) + " jump " + appGuardChain(a.code) + "\n")
+	for _, p := range ports {
+		b.WriteString("\t\ttcp flags & (fin | syn | rst | ack) == syn tcp dport " + strconv.Itoa(p.port) + " jump " + p.chain + "\n")
 	}
 	b.WriteString("\t}\n")
-	for _, a := range apps {
-		b.WriteString("\tchain " + appGuardChain(a.code) + " {\n")
-		for _, l := range levels {
-			b.WriteString("\t\tsocket cgroupv2 level " + strconv.Itoa(l) + " \"" + appSliceGroup(a.code) + "\" return\n")
+	for _, p := range ports {
+		b.WriteString("\tchain " + p.chain + " {\n")
+		for _, l := range guardLevels(p.level, nested) {
+			b.WriteString("\t\tsocket cgroupv2 level " + strconv.Itoa(l) + " \"" + p.group + "\" return\n")
 		}
 		b.WriteString("\t\tsocket mark >= 0 reject with tcp reset\n\t}\n")
 	}
@@ -167,25 +214,33 @@ func renderAppGuardDropIn(codes []string) string {
 		"[Unit]\nWants=" + s + "\nAfter=" + s + "\n"
 }
 
-// guardApps brings the port guard to the apps after one changed. A guard
-// that cannot be put in force does not fail the change: the app's status
-// says that its port is not guarded, and the logs say why.
+// guardApps brings the port guard to the apps after one changed (and to
+// cairn-web after it started). A guard that cannot be put in force does not
+// fail the change: the app's status says that its port is not guarded, the
+// overview that the panel's is not, and the logs say why.
 func (st *Sites) guardApps(ctx context.Context, log io.Writer) {
 	err := st.applyAppGuard(ctx, log)
 	if err == nil {
 		return
 	}
-	_, _ = fmt.Fprintf(log, "Warning: the apps' port guard is not in force: %v\n", err)
+	_, _ = fmt.Fprintf(log, "Warning: the port guard of the panel and the apps is not in force: %v\n", err)
 	if st.Log != nil {
-		st.Log.Warn("app port guard not in force", "err", err)
+		st.Log.Warn("port guard not in force", "err", err)
 	}
 }
 
-// applyAppGuard brings the port guard to the app sites applied now: the
-// drop-in with their slices, and the table with every app that runs in its
-// slice or is stopped. When the table cannot be loaded, none is left in
-// force: the rules of before could refuse the connections of an app that
-// has taken another one's port since.
+// guardPanel implements panel.guard: cairn-web has started, maybe in a
+// slice made anew or in another place than before.
+func (st *Sites) guardPanel(ctx context.Context, _ helperapi.Caller, _ helperapi.Empty, log io.Writer) (any, error) {
+	st.guardApps(ctx, log)
+	return st.PanelGuardStatus(ctx), nil
+}
+
+// applyAppGuard brings the port guard to the panel's port and the app sites
+// applied now: the drop-in with the apps' slices, and the table with the
+// panel and every app that runs in its slice or is stopped there. When the
+// table cannot be loaded, none is left in force: the rules of before could
+// refuse the connections of an app that has taken another one's port since.
 func (st *Sites) applyAppGuard(ctx context.Context, log io.Writer) error {
 	if !systemdRunning() {
 		return nil
@@ -210,15 +265,12 @@ func (st *Sites) applyAppGuard(ctx context.Context, log io.Writer) error {
 			return err
 		}
 	}
-	if len(codes) == 0 {
-		return st.dropAppGuard(ctx, log)
-	}
-	apps, err := st.appsToGuard(ctx, log, states, codes)
+	ports, err := st.portsToGuard(ctx, log, states, codes)
 	switch {
-	case err == nil && len(apps) == 0:
+	case err == nil && len(ports) == 0:
 		return st.dropAppGuard(ctx, log)
 	case err == nil:
-		err = st.loadAppGuard(ctx, log, apps)
+		err = st.loadAppGuard(ctx, log, ports)
 	}
 	if err != nil {
 		if derr := st.dropAppGuard(ctx, log); derr != nil {
@@ -252,13 +304,29 @@ func (st *Sites) writeAppGuardDropIn(log io.Writer, codes []string) (bool, error
 	return true, writeFile(p, want)
 }
 
-// appsToGuard starts the apps' slices (a reload of the guard's unit does
-// not start what it wants) and returns the apps whose ports the table can
-// guard. An app that still runs where an earlier version started it is
-// left out until it restarts: the table would refuse its own connections.
-func (st *Sites) appsToGuard(ctx context.Context, log io.Writer, states map[string]helperapi.SiteState, codes []string) ([]guardedApp, error) {
+// validPort reports whether p is a TCP port.
+func validPort(p int) bool { return p >= 1 && p <= 65535 }
+
+// portsToGuard starts the slices (a reload of the guard's unit does not
+// start what it wants) and returns the ports the table can guard: the
+// panel's first, then the apps'. A service that still runs where an earlier
+// version started it is left out until it restarts, and so is one whose
+// unit systemd has not loaded with its slice: the table would refuse its
+// own connections. The panel's port is left out while it is not known.
+func (st *Sites) portsToGuard(ctx context.Context, log io.Writer, states map[string]helperapi.SiteState, codes []string) ([]guardedPort, error) {
+	panel := validPort(st.PanelPort)
+	if !panel {
+		_, _ = fmt.Fprintf(log, "The panel's port is not guarded: the helper does not know it.\n")
+	}
+	if !panel && len(codes) == 0 {
+		return nil, nil
+	}
 	args := []string{"start"}
 	owners := map[int]int{}
+	if panel {
+		args = append(args, panelSlice)
+		owners[st.PanelPort]++
+	}
 	for _, c := range codes {
 		args = append(args, appSlice(c))
 		owners[states[c].Spec.App.Port]++
@@ -266,44 +334,56 @@ func (st *Sites) appsToGuard(ctx context.Context, log io.Writer, states map[stri
 	if err := runCommand(ctx, log, "systemctl", args...); err != nil {
 		return nil, err
 	}
-	var apps []guardedApp
+	var ports []guardedPort
+	if panel {
+		why := "an app has the same port"
+		if owners[st.PanelPort] == 1 {
+			why = st.unguarded(ctx, panelUnit, panelSlice, panelSliceGroup)
+		}
+		if why == "" {
+			ports = append(ports, panelGuardPort(st.PanelPort))
+		} else {
+			_, _ = fmt.Fprintf(log, "The panel's port (%d) is not guarded: %s.\n", st.PanelPort, why)
+		}
+	}
 	for _, code := range codes {
 		port := states[code].Spec.App.Port
-		why := "another app has the same port"
+		why := "another app or the panel has the same port"
 		if owners[port] == 1 {
-			why = st.appUnguarded(ctx, code)
+			why = st.unguarded(ctx, appUnit(code), appSlice(code), appSliceGroup(code))
 		}
 		if why != "" {
 			_, _ = fmt.Fprintf(log, "The port of app %s (%d) is not guarded: %s.\n", code, port, why)
 			continue
 		}
-		apps = append(apps, guardedApp{code: code, port: port})
+		ports = append(ports, appGuardPort(code, port))
 	}
-	return apps, nil
+	return ports, nil
 }
 
-// appUnguarded says why the table cannot guard an app's port now, or "".
-func (st *Sites) appUnguarded(ctx context.Context, code string) string {
-	slice, group, err := appPlacement(ctx, code)
+// unguarded says why the table cannot guard the port of the service unit,
+// whose slice is slice with the control group group, now; or "".
+func (st *Sites) unguarded(ctx context.Context, unit, slice, group string) string {
+	loaded, running, err := unitPlacement(ctx, unit)
 	switch {
 	case err != nil:
 		return "systemd does not say where it runs (" + err.Error() + ")"
-	case slice != appSlice(code):
+	case loaded != slice:
 		// It would start outside its slice and be refused.
 		return "systemd has not loaded its unit with its slice"
-	case group != "" && !inAppSlice(code, group):
+	case running != "" && !inSlice(group, running):
 		return "it runs outside its slice until it restarts"
 	}
-	if info, err := os.Stat(st.path(cgroupMount + "/" + appSliceGroup(code))); err != nil || !info.IsDir() {
+	if info, err := os.Stat(st.path(cgroupMount + "/" + group)); err != nil || !info.IsDir() {
 		return "its slice has no control group in " + cgroupMount
 	}
 	return ""
 }
 
-// appPlacement reads the slice systemd has an app's unit in and the
-// control group its processes run in (empty while it is stopped).
-func appPlacement(ctx context.Context, code string) (slice, group string, err error) {
-	out, err := queryCommand(ctx, "systemctl", "show", appUnit(code), "--property=Slice,ControlGroup")
+// unitPlacement reads the slice systemd has a unit in and the control
+// group its processes run in (empty while it is stopped).
+func unitPlacement(ctx context.Context, unit string) (slice, group string, err error) {
+	out, err := queryCommand(ctx, "systemctl", "show", unit, "--property=Slice,ControlGroup")
 	if err != nil {
 		return "", "", err
 	}
@@ -318,9 +398,9 @@ func appPlacement(ctx context.Context, code string) (slice, group string, err er
 	return slice, group, nil
 }
 
-// loadAppGuard writes the table for apps, checks it and has the guard's
+// loadAppGuard writes the table for ports, checks it and has the guard's
 // unit load it (and at every boot).
-func (st *Sites) loadAppGuard(ctx context.Context, log io.Writer, apps []guardedApp) error {
+func (st *Sites) loadAppGuard(ctx context.Context, log io.Writer, ports []guardedPort) error {
 	if !fileExists(st.path(nftBinary)) {
 		return errors.New("nft is not installed")
 	}
@@ -328,7 +408,7 @@ func (st *Sites) loadAppGuard(ctx context.Context, log io.Writer, apps []guarded
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	want := []byte(renderAppGuard(apps, st.appGuardLevels()))
+	want := []byte(renderAppGuard(ports, st.nested()))
 	if have, err := os.ReadFile(p); err != nil || !bytes.Equal(have, want) { //nolint:gosec // G304: a fixed path.
 		_, _ = fmt.Fprintf(log, "Writing %s\n", appGuardFile)
 		if err := writeFileMode(p, want, 0o600); err != nil {
@@ -396,7 +476,11 @@ func (st *Sites) portGuard(ctx context.Context, code, slice, group string) helpe
 		g.Reason = helperapi.AppGuardNoNft
 		return g
 	case group != "" && !inAppSlice(code, group):
-		g.Reason = helperapi.AppGuardRestart
+		// A restart moves it in only when systemd has loaded its unit
+		// with its slice.
+		if slice == appSlice(code) {
+			g.Reason = helperapi.AppGuardRestart
+		}
 		return g
 	case slice != appSlice(code):
 		return g
@@ -406,8 +490,36 @@ func (st *Sites) portGuard(ctx context.Context, code, slice, group string) helpe
 	if err != nil || json.Unmarshal(data, &s) != nil || s.Spec.App == nil {
 		return g
 	}
-	g.Firewall = st.appGuardInForce(ctx, code, s.Spec.App.Port)
+	g.Firewall = guardJumps(ctx)[s.Spec.App.Port] == appGuardChain(code)
 	return g
+}
+
+// PanelGuardStatus reports whether the table guards the panel's port, given
+// where systemd has cairn-web.
+func (st *Sites) PanelGuardStatus(ctx context.Context) helperapi.PanelGuardStatus {
+	s := helperapi.PanelGuardStatus{}
+	if !validPort(st.PanelPort) || !systemdRunning() {
+		return s
+	}
+	s.Port = st.PanelPort
+	if !fileExists(st.path(nftBinary)) {
+		s.Reason = helperapi.AppGuardNoNft
+		return s
+	}
+	slice, group, err := unitPlacement(ctx, panelUnit)
+	switch {
+	case err != nil:
+		return s
+	case group != "" && !inSlice(panelSliceGroup, group):
+		if slice == panelSlice {
+			s.Reason = helperapi.AppGuardRestart
+		}
+		return s
+	case slice != panelSlice:
+		return s
+	}
+	s.Guarded = guardJumps(ctx)[st.PanelPort] == panelChain
+	return s
 }
 
 // socketBindWorks reports whether systemd puts SocketBindAllow= and
@@ -418,11 +530,14 @@ func socketBindWorks(ctx context.Context) bool {
 	return err == nil && strings.Contains(out, "+BPF_FRAMEWORK")
 }
 
-// appGuardInForce reports whether the table in the kernel sends the
-// connections to port to the app's chain.
-func (st *Sites) appGuardInForce(ctx context.Context, code string, port int) bool {
+// guardJumps reads, from the table in the kernel, the chain each port's
+// connections go to; nothing without the table.
+func guardJumps(ctx context.Context) map[int]string {
 	out, err := queryCommand(ctx, nftBinary, "-n", "list", "chain", "inet", appGuardTable, "input")
-	return err == nil && appGuardJumps(out)[port] == appGuardChain(code)
+	if err != nil {
+		return nil
+	}
+	return appGuardJumps(out)
 }
 
 // appGuardJumps reads, from a listing of the table's input chain, the

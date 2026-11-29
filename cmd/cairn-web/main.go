@@ -110,6 +110,7 @@ func run(cfgPath string, log *slog.Logger) error {
 
 	helper := helperapi.NewClient(cfg.Paths.HelperSocket)
 	pingHelper(ctx, helper, log)
+	go guardPanel(ctx, helper, log)
 
 	messages, err := i18n.NewCatalog()
 	if err != nil {
@@ -246,6 +247,20 @@ func pingHelper(ctx context.Context, h *helperapi.Client, log *slog.Logger) {
 		return
 	}
 	log.Info("root helper reachable", "version", pong.Version)
+}
+
+// guardPanel has the helper bring the port guard up to date now that this
+// process runs: the guard's rule for the panel's port follows where systemd
+// runs cairn-web (its slice made anew, or the unit put elsewhere), so that
+// it never keeps the panel itself out for longer than this takes. The
+// helper does it as an operation; nothing waits for it.
+func guardPanel(ctx context.Context, h *helperapi.Client, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var ref helperapi.OpRef
+	if err := h.Call(ctx, helperapi.ActionPanelGuard, helperapi.Caller{Source: "web"}, nil, &ref); err != nil {
+		log.Warn("the port guard was not brought up to date for the panel", "err", err)
+	}
 }
 
 type platformInfo struct {

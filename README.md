@@ -90,7 +90,7 @@ Removing the package never touches the websites: their files, accounts, units (`
 | Helper state (`/var/lib/cairn-helper`: backup plans with their bucket settings, certificates, update packages) | kept | removed | kept |
 | Scheduled tasks (`/etc/cairn-cron`, `cairn-cron-*` units) | kept, stopped | removed | kept, stopped |
 | Cairn's firewall (nftables tables `cairn` and `cairn_forward`, `/etc/cairn-firewall`) | tables stay loaded until reboot, files kept | removed | as with `apt remove` |
-| The apps' port guard (`cairn-appguard.service`, nftables table `cairn_appguard`) | stopped, its table deleted; the apps keep running | removed, with its drop-in | as with `apt remove` |
+| The port guard of the panel's and the apps' ports (`cairn-appguard.service`, nftables table `cairn_appguard`) | stopped, its table deleted; the apps keep running | removed, with its drop-in | as with `apt remove` |
 | Terminal colours (`/etc/profile.d/cairn-term.sh`, which acts only in the panel's terminal) | kept | removed | removed (kept as `.rpmsave` if you changed it) |
 
 - Installed again after `apt remove` or `dnf remove`, Cairn carries on with the kept data and turns the scheduled tasks and the firewall back on.

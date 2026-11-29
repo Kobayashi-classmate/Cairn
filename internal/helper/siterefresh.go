@@ -49,6 +49,8 @@ func (st *Sites) Refresh(ctx context.Context, logger *slog.Logger) {
 		return
 	}
 	if _, err := os.Stat(st.path(nginxBinary)); err != nil {
+		// No site to refresh; the panel's port is guarded all the same.
+		st.refreshGuard(ctx, logger)
 		return
 	}
 	// The logs' directory of an earlier version kept nginx's workers out.
@@ -70,12 +72,7 @@ func (st *Sites) Refresh(ctx context.Context, logger *slog.Logger) {
 	// The apps' units, rewritten and reloaded, name their slices: the port
 	// guard follows them (an app still running where an earlier version
 	// started it stays out of it until it restarts).
-	out.Reset()
-	err = st.applyAppGuard(ctx, &out)
-	logLines(logger, slog.LevelInfo, "site refresh", "", out.String())
-	if err != nil {
-		logger.Warn("site refresh: the app port guard is not in force", "err", err)
-	}
+	st.refreshGuard(ctx, logger)
 	if !bridged {
 		return
 	}
@@ -86,6 +83,17 @@ func (st *Sites) Refresh(ctx context.Context, logger *slog.Logger) {
 	case <-ctx.Done():
 	case <-time.After(bridgeSettle):
 		st.refreshSites(ctx, logger)
+	}
+}
+
+// refreshGuard brings the port guard to the panel's port as the helper
+// reads it now and to the apps, logging what it did.
+func (st *Sites) refreshGuard(ctx context.Context, logger *slog.Logger) {
+	var out bytes.Buffer
+	err := st.applyAppGuard(ctx, &out)
+	logLines(logger, slog.LevelInfo, "site refresh", "", out.String())
+	if err != nil {
+		logger.Warn("site refresh: the port guard is not in force", "err", err)
 	}
 }
 

@@ -9,6 +9,10 @@ After=network-online.target cairn-helper.socket
 
 [Service]
 Type=simple
+# A slice of its own, which outlives a restart of the service: the port
+# guard (cairn-appguard.service) lets connections to the panel's port
+# through only to processes in it.
+Slice=cairn-panel.slice
 User=cairn
 Group=cairn
 ExecStart=/usr/bin/cairn-web

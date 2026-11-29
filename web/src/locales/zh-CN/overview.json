@@ -42,6 +42,7 @@
     "firewall": "防火墙",
     "ssh": "SSH",
     "certs": "面板证书",
+    "panel": "面板端口",
     "auth": "两步验证"
   },
   "check": {
@@ -61,6 +62,12 @@
     "certs": {
       "panel": "{name} · 有效期至 {notAfter}",
       "panel_self_signed": "自签名证书，浏览器会提示不安全"
+    },
+    "panel": {
+      "guard_on": "端口 {port}：只有面板能接收它的连接",
+      "guard_off": "端口 {port}：面板重启期间，其他站点的代码可能抢占它",
+      "guard_restart": "端口 {port}：面板重启后才受保护",
+      "guard_nft_missing": "端口 {port}：保护它需要 nft 命令（nftables 软件包）"
     },
     "auth": {
       "totp_on": "你的账号已开启",

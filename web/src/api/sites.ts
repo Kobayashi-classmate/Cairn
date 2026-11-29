@@ -262,7 +262,11 @@ export interface AppStatus {
 
 /** The two layers that keep other sites' code from taking an app's port. */
 export interface AppPortGuard {
-  /** systemd refuses the port to the other sites' services (it needs systemd's BPF framework). */
+  /**
+   * systemd refuses the port to the other sites' services (it needs systemd's
+   * BPF framework, and systemd drops it from running services at a reload):
+   * shown for information, the table is what keeps the port.
+   */
   socketBind: boolean
   /** The panel's nftables table refuses connections to the port that another process would take. */
   firewall: boolean

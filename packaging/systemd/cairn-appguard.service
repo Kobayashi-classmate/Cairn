@@ -1,20 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Loads the port guard of Cairn's app sites (nftables table inet
-# cairn_appguard) at boot: a connection to an app's port is refused unless
-# the app itself would take it, so that other sites' code cannot answer for
-# an app while it restarts. It works with every firewall backend, and with
-# the firewall switched off. Enabled by the panel while app sites run.
-# The rules name the apps' slices, which a drop-in the panel writes
+# Loads Cairn's port guard (nftables table inet cairn_appguard) at boot: a
+# connection to the panel's port or an app site's is refused unless the
+# panel or the app itself would take it, so that other sites' code cannot
+# answer for them while they restart. It works with every firewall backend,
+# and with the firewall switched off. Enabled by the helper while it guards
+# a port. The rules name the slices of the panel (cairn-panel.slice, wanted
+# here) and of the apps, which a drop-in the helper writes
 # (cairn-appguard.service.d/cairn-slices.conf) pulls in before them.
 # Restarting or reloading nftables.service flushes every table, so this
 # unit follows it.
 [Unit]
-Description=Cairn app port guard (nftables)
+Description=Cairn port guard (nftables)
 Documentation=https://github.com/Kobayashi-classmate/Cairn
 DefaultDependencies=no
-Wants=network-pre.target
+Wants=network-pre.target cairn-panel.slice
 Before=network-pre.target shutdown.target
-After=nftables.service
+After=nftables.service cairn-panel.slice
 PartOf=nftables.service
 ReloadPropagatedFrom=nftables.service
 Conflicts=shutdown.target

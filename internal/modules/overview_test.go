@@ -5,6 +5,7 @@ package modules_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,6 +113,7 @@ func TestOverviewAndSiteSummaries(t *testing.T) {
 	e.helper.respond(helperapi.ActionHostStatus, helperapi.HostStatus{RebootRequired: true,
 		Updates: helperapi.UpdateList{Packages: []helperapi.PackageUpdate{{Name: "openssl", Security: true}, {Name: "curl"}}}})
 	e.helper.respond(helperapi.ActionCertStatus, helperapi.CertStatus{Certs: map[string]helperapi.CertInfo{"c0123456789abcde": {Sites: []string{"shop"}}}})
+	e.helper.respond(helperapi.ActionPanelGuardStatus, helperapi.PanelGuardStatus{Port: 28443, Guarded: true})
 
 	ov := admin.expect(admin.do("GET", "/api/v1/overview", nil), 200, "")
 	services := ov.body["services"].([]any)
@@ -122,7 +124,7 @@ func TestOverviewAndSiteSummaries(t *testing.T) {
 		t.Fatalf("service: %v", s)
 	}
 	checks := codesOf(ov.body["checks"])
-	for _, want := range []string{"auth.totp_off", "certs.panel_self_signed", "firewall.on", "ssh.password"} {
+	for _, want := range []string{"auth.totp_off", "certs.panel_self_signed", "firewall.on", "ssh.password", "panel.guard_on"} {
 		if !slices.Contains(checks, want) {
 			t.Errorf("check %s missing: %v", want, checks)
 		}
@@ -130,6 +132,28 @@ func TestOverviewAndSiteSummaries(t *testing.T) {
 	if c := findCode(ov.body["checks"], "firewall.on"); c["params"].(map[string]any)["rules"] != float64(2) || c["route"] != "firewall" {
 		t.Errorf("firewall: %v", c)
 	}
+	if c := findCode(ov.body["checks"], "panel.guard_on"); c["status"] != "ok" || c["params"].(map[string]any)["port"] != float64(28443) {
+		t.Errorf("panel port: %v", c)
+	}
+	// The panel's port while nothing guards it, and why when the helper knows.
+	for status, code := range map[helperapi.PanelGuardStatus]string{
+		{Port: 28443}: "panel.guard_off",
+		{Port: 28443, Reason: helperapi.AppGuardRestart}: "panel.guard_restart",
+		{Port: 28443, Reason: helperapi.AppGuardNoNft}:   "panel.guard_nft_missing",
+	} {
+		e.helper.respond(helperapi.ActionPanelGuardStatus, status)
+		ov := admin.expect(admin.do("GET", "/api/v1/overview", nil), 200, "")
+		if c := findCode(ov.body["checks"], code); c == nil || c["status"] != "warn" {
+			t.Errorf("%+v: %v", status, ov.body["checks"])
+		}
+	}
+	// Nothing when the helper does not know the panel's port.
+	e.helper.respond(helperapi.ActionPanelGuardStatus, helperapi.PanelGuardStatus{})
+	if checks := codesOf(admin.expect(admin.do("GET", "/api/v1/overview", nil), 200, "").body["checks"]); slices.ContainsFunc(checks, func(c string) bool { return strings.HasPrefix(c, "panel.") }) {
+		t.Errorf("checks without the panel's port: %v", checks)
+	}
+	// Below, a token without system.read does not see it.
+	e.helper.respond(helperapi.ActionPanelGuardStatus, helperapi.PanelGuardStatus{Port: 28443, Guarded: true})
 	notices := codesOf(ov.body["notices"])
 	for _, want := range []string{"sites.failed", "certs.expiring", "backups.failed", "host.updates", "host.reboot"} {
 		if !slices.Contains(notices, want) {

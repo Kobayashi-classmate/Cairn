@@ -90,7 +90,7 @@ type Sites struct {
 	// firewall alone).
 	Firewall *Firewall
 	// Log receives what the operations' own logs do not show elsewhere
-	// (the app port guard failing to load); nil discards it.
+	// (the port guard failing to load); nil discards it.
 	Log *slog.Logger
 }
 
@@ -135,6 +135,13 @@ func RegisterSites(r *Registry, o *Ops, st *Sites) {
 		Locks: func(s helperapi.StreamSpec) []string { return web(s) }, Run: st.applyStream})
 	RegisterOp(r, o, helperapi.ActionStreamRemove, OpSpec[helperapi.StreamRef]{
 		Locks: func(s helperapi.StreamRef) []string { return web(s) }, Run: st.removeStream})
+	// The port guard follows cairn-web after it started; asking for that
+	// again does nothing but bring the guard up to date.
+	RegisterOp(r, o, helperapi.ActionPanelGuard, OpSpec[helperapi.Empty]{
+		Locks: func(s helperapi.Empty) []string { return web(s) }, Run: st.guardPanel})
+	Register(r, helperapi.ActionPanelGuardStatus, func(ctx context.Context, _ helperapi.Caller, _ helperapi.Empty) (helperapi.PanelGuardStatus, error) {
+		return st.PanelGuardStatus(ctx), nil
+	})
 }
 
 func (st *Sites) path(p string) string { return filepath.Join(st.Root, p) }

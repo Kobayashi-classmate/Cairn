@@ -13,8 +13,8 @@ import StatusPill from '@/components/common/StatusPill.vue'
 import { useNavRoutes } from '@/composables/useNavRoutes'
 import { CHECK_TONE, checkRows, checkStatusLabel, findingLocation } from './labels'
 
-// How the firewall, SSH, the panel certificate and sign-in stand, with the
-// number of findings to look at in the header.
+// How the firewall, SSH, the panel certificate and port and sign-in stand,
+// with the number of findings to look at in the header.
 const props = defineProps<{
   checks: readonly OverviewCheck[] | null
   error: unknown

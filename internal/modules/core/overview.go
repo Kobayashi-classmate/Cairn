@@ -8,6 +8,7 @@ import (
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
+	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/module"
 )
 
@@ -25,12 +26,45 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request) error {
 }
 
 // Summarize implements module.Summarizer: whether the caller's own account
-// has two-step sign-in.
-func (m *Module) Summarize(r *http.Request, _ func(authz.Permission) bool) (module.Summary, error) {
+// has two-step sign-in and, for those who may read the system's state,
+// whether the port guard keeps other code off the panel's port.
+func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (module.Summary, error) {
 	p, _ := api.PrincipalFrom(r.Context())
 	c := module.Check{Code: "auth.totp_on", Status: module.StatusOK}
 	if !p.TOTPEnabled {
 		c = module.Check{Code: "auth.totp_off", Status: module.StatusWarn, Route: "settings"}
 	}
-	return module.Summary{Checks: []module.Check{c}}, nil
+	sum := module.Summary{Checks: []module.Check{c}}
+	if can(authz.SystemRead) {
+		if g, ok := m.panelGuardCheck(r); ok {
+			sum.Checks = append(sum.Checks, g)
+		}
+	}
+	return sum, nil
+}
+
+// panelGuardCheck words whether the port guard keeps other code off the
+// panel's port, where a site's code could pose as the panel while cairn-web
+// restarts. Nothing when the helper cannot tell (no systemd, the port
+// unknown, the helper not answering): the sign-in check still shows.
+func (m *Module) panelGuardCheck(r *http.Request) (module.Check, bool) {
+	if m.Helper == nil {
+		return module.Check{}, false
+	}
+	p, _ := api.PrincipalFrom(r.Context())
+	caller := helperapi.Caller{UserID: p.UserID, Username: p.Username, Remote: api.ClientIP(r), Source: "web"}
+	var st helperapi.PanelGuardStatus
+	if err := m.Helper.Call(r.Context(), helperapi.ActionPanelGuardStatus, caller, nil, &st); err != nil || st.Port == 0 {
+		return module.Check{}, false
+	}
+	c := module.Check{Code: "panel.guard_off", Status: module.StatusWarn, Params: map[string]any{"port": st.Port}}
+	switch {
+	case st.Guarded:
+		c.Code, c.Status = "panel.guard_on", module.StatusOK
+	case st.Reason == helperapi.AppGuardNoNft:
+		c.Code = "panel.guard_nft_missing"
+	case st.Reason == helperapi.AppGuardRestart:
+		c.Code = "panel.guard_restart"
+	}
+	return c, true
 }

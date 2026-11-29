@@ -10,7 +10,7 @@ import { formatDate, formatNumber } from '@/i18n/format'
 import type { Tone } from '@/lib/tone'
 
 /** Order of the security card's rows, by the area before the dot of a code. */
-const CHECK_ORDER = ['firewall', 'ssh', 'certs', 'auth']
+const CHECK_ORDER = ['firewall', 'ssh', 'certs', 'panel', 'auth']
 
 /** Parameters holding Unix times, shown as dates. */
 const DATE_PARAMS = new Set(['notAfter', 'soonest'])

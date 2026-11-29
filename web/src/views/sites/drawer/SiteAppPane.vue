@@ -175,13 +175,15 @@ const uptime = computed(() => {
 })
 
 /**
- * Neither systemd nor the panel's nftables table keeps other sites' code off
- * the app's port: why, when the helper can tell. A restart of the app brings
- * the table in, also after nftables has been installed.
+ * The panel's nftables table does not keep other sites' code off the app's
+ * port: why, when the helper can tell. systemd's SocketBind does not count
+ * on its own, as systemd drops it from running services at a configuration
+ * reload. A restart of the app brings the table in, also after nftables has
+ * been installed.
  */
 const portGuardNotice = computed<'off' | 'restart' | 'nft_missing' | null>(() => {
   const guard = status.value?.portGuard
-  if (!guard || guard.socketBind || guard.firewall) return null
+  if (!guard || guard.firewall) return null
   return guard.reason ?? 'off'
 })
 </script>
