@@ -522,8 +522,11 @@ done
 systemctl show "$unit" -p RuntimeMaxUSec -p ExecStopPost >/root/update-unit.txt
 systemctl list-units --all --type=service --plain --no-legend 'cairn-update-*' >/root/update-units.txt
 # The run dies (as in a crash, or killed for memory): systemd stops the
-# rest of the unit and runs its ExecStopPost.
-systemctl kill --kill-whom=main -s KILL "$unit" || fail "systemctl kill $unit failed"
+# rest of the unit and runs its ExecStopPost. (systemctl kill names the
+# main process --kill-whom from systemd 252 on, --kill-who before.)
+mainpid=$(systemctl show -p MainPID --value "$unit")
+[ -n "$mainpid" ] && [ "$mainpid" != 0 ] || fail "no main process in $unit"
+kill -KILL "$mainpid" || fail "killing $unit's main process $mainpid failed"
 for _ in $(seq 20); do systemctl is-active --quiet "$unit" || break; sleep 0.5; done
 ! systemctl is-active --quiet "$unit" ||
 	fail "the update unit $unit still runs after systemctl kill: $(systemctl status "$unit" --no-pager 2>&1 | head -15); the units: $(cat /root/update-units.txt)"
