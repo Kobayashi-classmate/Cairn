@@ -373,9 +373,14 @@ PHP
 	elif [ "$out" = refused ]; then
 		step "PHP-FPM $fpm_svc: PHP cannot listen on 20001 (SocketBindDeny from $dropin, without restarting PHP-FPM)"
 	else
+		# systemd drops SocketBindDeny from a running service at a later
+		# daemon-reload until it restarts (ACC-F15): the nftables port guard
+		# is what keeps the apps' ports. Once restarted, PHP-FPM is held.
 		systemctl restart "$fpm_svc"
 		sleep 2
-		later "PHP listened on 127.0.0.1:20001 ($out) after $dropin and a daemon-reload, before PHP-FPM restarted; after systemctl restart $fpm_svc: $(curl -s -H 'Host: php.test' http://127.0.0.1/p.php)"
+		again=$(curl -s -H 'Host: php.test' http://127.0.0.1/p.php)
+		[ "$again" = refused ] || fail "PHP listened on 127.0.0.1:20001 after a restart of $fpm_svc with $dropin: $again"
+		step "PHP-FPM $fpm_svc: PHP could listen on 20001 before PHP-FPM restarted (SocketBindDeny lost at a daemon-reload, ACC-F15), and cannot after the restart"
 	fi
 fi
 
