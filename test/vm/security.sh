@@ -844,6 +844,183 @@ else
 	step "SSH: Port 2224 set outside the panel (sshd reloaded$([ "$labeled" = yes ] && echo ', ssh_port_t')): the page said it was not let through yet and the panel let it through in ${took}s, without a helper restart (22 kept, audit firewall.ssh_ports by the system), nobody's listener named sshd ($fakeport) not taken for SSH, 2224 answered from another host; with the line gone 2224 stayed until the helper's start; root SSH servers on 22: $nreal"
 fi
 
+# SSH: a random port to move to, and who may reach SSH through the firewall
+# (the SSH page's "Access from other hosts"). Other hosts are a network
+# namespace with two addresses, 10.99.0.2 and 10.99.1.2, connecting to
+# 10.99.0.1. Limited to 10.99.0.2, only it gets in; closed, neither does,
+# while the panel still answers from there and SSH from this host itself.
+# Every change is confirmed over a new connection like any firewall change
+# and announced once kept; one left unconfirmed goes back to the setting
+# before it. While SSH is closed, a port SSH moves to outside the panel is
+# not let through by the panel's check, which runs every minute. On ufw a
+# rule of the administrator's own that lets SSH in refuses the limit; on
+# firewalld the zone's ssh service is overridden. ssh-open, from the
+# console, opens SSH at once. Should the section stop half-way, ssh-open
+# lets host.sh in again.
+for _ in 1 2 3 4 5; do
+	rp=$(api "$base/api/v1/ssh/port/random" | json 'd["port"]') || fail "random port: $(api "$base/api/v1/ssh/port/random")"
+	[ "$rp" -ge 10000 ] && [ "$rp" -le 19999 ] || fail "random port $rp outside 10000-19999"
+	! listening "$rp" || fail "random port $rp is in use: $(ss -Htlnp sport = :"$rp")"
+	[ "$rp" != "$port" ] || fail "random port $rp is the panel's"
+	rps="${rps:+$rps }$rp"
+done
+step "SSH: random ports $rps: in 10000-19999, none in use or the panel's"
+
+access_up() {
+	netns_up
+	ip addr add 10.99.1.1/24 dev cairn-p0
+	ip netns exec cairn-probe ip addr add 10.99.1.2/24 dev cairn-p1
+}
+# reach SOURCE PORT: what another host gets on PORT from SOURCE ("SSH-" when
+# sshd answers).
+reach() {
+	ip netns exec cairn-probe python3 - "$1" "$2" <<'EOF'
+import socket, sys
+s = socket.socket()
+s.settimeout(6)
+try:
+    s.bind((sys.argv[1], 0))
+    s.connect(("10.99.0.1", int(sys.argv[2])))
+    print(s.recv(4).decode(errors="replace") or "closed")
+except OSError as e:
+    print(type(e).__name__)
+EOF
+}
+# reaches FROM...: these sources get in on 22, every other one of the two
+# does not.
+reaches() {
+	local src got want
+	for src in 10.99.0.2 10.99.1.2; do
+		got=$(reach "$src" 22)
+		want=blocked
+		case " $* " in *" $src "*) want=SSH- ;; esac
+		if [ "$want" = SSH- ]; then
+			[ "$got" = SSH- ] || fail "SSH from $src: $got, want an answer; access $(api "$base/api/v1/firewall" | json 'd["sshAccess"]'); $(rules)"
+		else
+			[ "$got" != SSH- ] || fail "SSH from $src answered, want it blocked; access $(api "$base/api/v1/firewall" | json 'd["sshAccess"]'); $(rules)"
+		fi
+	done
+}
+# access MODE [SOURCES_JSON]: asks for the setting; prints the pending change.
+access() {
+	local r
+	r=$(api -X PUT "$base/api/v1/firewall/ssh-access" -d "{\"mode\":\"$1\"${2:+,\"sources\":$2}}")
+	printf '%s' "$r" | json 'd["pending"]["id"]' 2>/dev/null || fail "SSH access $1: $r"
+}
+access_is() { # MODE [SOURCES]: the firewall page and the SSH page say so
+	api "$base/api/v1/firewall" | json "d['sshAccess']['mode'] == '$1' and ' '.join(d['sshAccess'].get('sources') or []) == '${2:-}'" | grep_q True ||
+		fail "the firewall page: $(api "$base/api/v1/firewall" | json 'd["sshAccess"]'), want $1 ${2:-}"
+	api "$base/api/v1/ssh" | json "d['access']['mode'] == '$1'" | grep_q True || fail "the SSH page: $(api "$base/api/v1/ssh" | json 'd["access"]')"
+}
+# lets_through PORT: Cairn's rules allow PORT (lines that drop it aside).
+lets_through() { rules | grep -v -i -E 'drop|deny|reject' | grep -E "(^|[^0-9])$1([^0-9]|$)" >/dev/null; }
+undo="/usr/lib/cairn/cairn-helper firewall ssh-open; netns_down"
+access_up
+reaches 10.99.0.2 10.99.1.2
+
+# (A rule of ufw's own for another source than Cairn's rules: ufw would
+# take an identical one for Cairn's, without its comment.)
+elsewhere=""
+if [ "$backend" = ufw ]; then
+	own="proto tcp from 10.99.1.2 to any port 22"
+	# shellcheck disable=SC2086 # a ufw rule
+	ufw allow $own >/dev/null || fail "ufw allow $own"
+	r=$(api -X PUT "$base/api/v1/firewall/ssh-access" -d '{"mode":"closed"}')
+	printf '%s' "$r" | grep_q '"firewall.ssh_elsewhere"' && printf '%s' "$r" | grep_q 'allow tcp 22 from 10.99.1.2' || fail "closing SSH with ufw's own rule for 22: $r"
+	# shellcheck disable=SC2086
+	ufw delete allow $own >/dev/null || fail "ufw delete allow $own"
+	access_is open
+	reaches 10.99.0.2 10.99.1.2
+	elsewhere=", refused while ufw had a rule of its own for 22 (firewall.ssh_elsewhere)"
+fi
+
+pending=$(access sources '["10.99.0.2"]') || exit 1
+confirm "$pending"
+access_is sources 10.99.0.2
+reaches 10.99.0.2
+notified firewall.ssh_limited 60 '10.99.0.2' || { cat "$hooklog" >&2; fail "no firewall.ssh_limited notification"; }
+
+# Not confirmed: back to the sources after its minute.
+access closed >/dev/null || exit 1
+reaches
+sleep 70
+api "$base/api/v1/firewall" | json 'd["pending"] is None and d["lastRollback"]["kind"] == "ssh.access"' | grep_q True ||
+	fail "the unconfirmed change was not rolled back: $(api "$base/api/v1/firewall")"
+access_is sources 10.99.0.2
+reaches 10.99.0.2
+
+pending=$(access closed) || exit 1
+confirm "$pending"
+access_is closed
+reaches
+[ "$(ip netns exec cairn-probe curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://10.99.0.1:$port/api/v1/meta")" = 200 ] ||
+	fail "the panel does not answer from another host with SSH closed"
+[ "$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/22 && head -c 4 <&3')" = SSH- ] || fail "SSH from this host itself with SSH closed"
+api "$base/api/v1/firewall" | json '"ssh" not in [r.get("owner") for r in d["rules"]]' | grep_q True || fail "the SSH rule is still listed"
+notified firewall.ssh_closed 60 || { cat "$hooklog" >&2; fail "no firewall.ssh_closed notification"; }
+
+# SSH moved outside the panel while closed: not let through, past the
+# panel's minute check.
+t6=$(date +%s)
+moved_back() {
+	if [ -f /etc/systemd/system/ssh.socket.d/cairn-test.conf ]; then
+		socket_back
+	else
+		rm -f /etc/ssh/sshd_config.d/10-cairn-vm-port.conf
+		sshd_reload
+		[ "${labeled6:-no}" = no ] || semanage port -d -t ssh_port_t -p tcp 2224 2>/dev/null || true
+	fi
+}
+undo="moved_back; $undo"
+if systemctl is-active --quiet ssh.socket; then
+	mkdir -p /etc/systemd/system/ssh.socket.d
+	printf '[Socket]\nListenStream=0.0.0.0:2224\nListenStream=[::]:2224\n' >/etc/systemd/system/ssh.socket.d/cairn-test.conf
+	systemctl daemon-reload
+	systemctl restart ssh.socket
+else
+	labeled6=no
+	if [ "$family" = el ] && ! semanage port -l | grep -E '^ssh_port_t' | grep -E '(^|[^0-9])2224([^0-9]|$)' >/dev/null; then
+		semanage port -a -t ssh_port_t -p tcp 2224 || fail "semanage port -a -t ssh_port_t -p tcp 2224"
+		labeled6=yes
+	fi
+	printf 'Port 2224\n' >/etc/ssh/sshd_config.d/10-cairn-vm-port.conf
+	sshd_reload
+fi
+for _ in $(seq 30); do listening 2224 && break; sleep 0.5; done
+listening 2224 && listening 22 || fail "sshd on 22 and 2224: $(ss -Htln)"
+api "$base/api/v1/firewall" | json '2224 in d["sshPorts"] and not d.get("sshMissing")' | grep_q True ||
+	fail "with SSH closed, 2224: $(api "$base/api/v1/firewall" | json '(d["sshPorts"], d.get("sshMissing"))')"
+while [ $(($(date +%s) - t6)) -le "$syncwait" ]; do
+	! lets_through 2224 || fail "2224 was let through while SSH is closed: $(rules)"
+	sleep 5
+done
+[ "$(reach 10.99.0.2 2224)" != SSH- ] || fail "2224 answers from another host while SSH is closed"
+! ssh_audited "$t6" 2224 || fail "the panel's check let 2224 through while SSH is closed"
+moved_back
+undo="/usr/lib/cairn/cairn-helper firewall ssh-open; netns_down"
+for _ in $(seq 30); do listening 2224 || break; sleep 0.5; done
+! listening 2224 || fail "sshd still on 2224"
+reaches
+
+pending=$(access open) || exit 1
+confirm "$pending"
+access_is open
+reaches 10.99.0.2 10.99.1.2
+notified firewall.ssh_opened 60 || { cat "$hooklog" >&2; fail "no firewall.ssh_opened notification"; }
+
+# From the console: closed again, then opened at once.
+pending=$(access closed) || exit 1
+confirm "$pending"
+reaches
+/usr/lib/cairn/cairn-helper firewall ssh-open >/root/ssh-open.log 2>&1 || { cat /root/ssh-open.log >&2; fail "cairn-helper firewall ssh-open"; }
+access_is open
+reaches 10.99.0.2 10.99.1.2
+api "$base/api/v1/audit?action=firewall.ssh_access&since=$t6&limit=50" | json 'sorted(set(e["params"]["mode"] for e in d["entries"] if e["result"] == "ok"))' | grep_q "\['closed', 'open'\]" ||
+	fail "audit of firewall.ssh_access: $(api "$base/api/v1/audit?action=firewall.ssh_access&limit=10")"
+netns_down
+undo=""
+step "SSH access: every host, then only 10.99.0.2 (the other source blocked$elsewhere), an unconfirmed close rolled back to it after 60 s; closed: no other host, the panel and SSH from this host still answer, 2224 set outside the panel not let through in ${syncwait}s; open again from the panel and from the console (ssh-open); notified and audited"
+
 run_job PUT /api/v1/ssh/settings '{"passwordAuthentication":false,"permitRootLogin":"no"}' "ssh settings"
 sshd -T | grep_q '^passwordauthentication no$' || fail "password login still on"
 sshd -T | grep_q '^permitrootlogin no$' || fail "root login still on"
