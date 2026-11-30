@@ -47,7 +47,7 @@ func TestSignAndVerify(t *testing.T) {
 	if err := kr.Verify(data, []byte("garbage")); !errors.Is(err, ErrSignature) {
 		t.Fatal("garbage signature verified")
 	}
-	empty, _ := NewKeyring(nil)
+	empty, _ := KeyringOf(nil)
 	if err := empty.Verify(data, Sign(data, priv)); !errors.Is(err, ErrNoTrustedKey) {
 		t.Fatalf("empty keyring: %v", err)
 	}

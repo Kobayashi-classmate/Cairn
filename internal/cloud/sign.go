@@ -25,9 +25,9 @@ import (
 var trustedKeysFile string
 
 // BuiltinKeys are the release signing keys trusted by every build, as
-// base64 raw public keys, read from trusted_keys.txt. The official key is
-// added there once the project owner has generated it (make release-keygen);
-// the private key never enters any repository. Additional keys can be
+// base64 raw public keys, read from trusted_keys.txt. The official key there
+// is the one the project owner generated with make release-keygen; the
+// private key never enters any repository. Additional keys can be
 // trusted through the configuration (self-hosted mirrors, tests).
 var BuiltinKeys = ParseKeyList(trustedKeysFile)
 

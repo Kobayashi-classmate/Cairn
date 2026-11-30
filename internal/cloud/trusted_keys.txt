@@ -2,3 +2,4 @@
 # installer. One base64 raw ed25519 public key per line, as printed by
 # `make release-keygen`; text after the key is ignored. Lines starting with #
 # are comments. Removing a key revokes it for builds made afterwards.
+NbgEp9gv/Kp4PzOKU/7MORCLROMBML8TM+ZVy/g+JYU= 6a53ec2a61a4f7f7 official release key, 2026-11-30

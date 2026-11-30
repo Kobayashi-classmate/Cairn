@@ -75,11 +75,16 @@ func TestCloudMessagesAndUpdates(t *testing.T) {
 
 	admin := e.setupAdmin("admin")
 
-	// Without a trusted key nothing is accepted.
+	// Signed by a key the build does not trust, nothing is accepted. A build
+	// with no built-in key at all (from a fork) says that instead.
+	want := "verification_failed"
+	if len(cloud.BuiltinKeys) == 0 {
+		want = "no_trusted_key"
+	}
 	useFeed(e, feed.URL)
 	e.cloud.Refresh(context.Background())
-	if r := admin.expect(admin.do("GET", "/api/v1/updates", nil), 200, ""); r.body["reason"] != "no_trusted_key" {
-		t.Fatalf("without key: %v", r.body)
+	if r := admin.expect(admin.do("GET", "/api/v1/updates", nil), 200, ""); r.body["reason"] != want {
+		t.Fatalf("untrusted key: %v", r.body)
 	}
 	if r := admin.do("GET", "/api/v1/announcements", nil); len(r.body["announcements"].([]any)) != 0 {
 		t.Fatalf("unsigned-by-trusted-key messages shown: %v", r.body)
