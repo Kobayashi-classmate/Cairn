@@ -114,11 +114,10 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 - The Logs page shows the system journal, the logs of each site and SSH
   sign-ins in tabs. Journal filters stay in the address, and the software
   and site panels link to them.
-- Files, the terminal and logs in the new layout: files in a table with
-  tabs for site directories, the backup directory and the trash, actions
-  for the selected entries, and an editor that asks before unsaved changes
-  are lost. The file editor and the terminal follow the light or dark
-  scheme.
+- Files in a table with tabs for site directories, the backup directory
+  and the trash, actions for the selected entries, and an editor that asks
+  before unsaved changes are lost. The file editor and the terminal follow
+  the light or dark scheme.
 - Port forwards in the firewall: connections addressed to the server on
   one of its ports go on to another of its ports or to a port of another
   IPv4 host, on nftables, ufw and firewalld, with the same 60-second
@@ -128,16 +127,14 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   host switches IPv4 forwarding on while it is needed, and the server then
   routes nothing else for its neighbors, while container and VM networks
   keep working; forwarding that was already on is left to you.
-- The firewall, SSH, host, jobs, users, audit, messages and settings pages
-  in the new layout. Firewall and SSH port changes show a banner with
-  their steps and the time left, and a firewall change can be rolled back
-  at once. Settings are grouped in a side menu with a new Appearance
-  page for the colour scheme and language. The sidebar shows the server's
-  address.
+- Firewall and SSH port changes show a banner with their steps and the
+  time left, and a firewall change can be rolled back at once. Settings
+  are grouped in a side menu with an Appearance page for the colour scheme
+  and language. The sidebar shows the server's address.
 - The audit log filters by result and time range, and the jobs list by
   status and kind, over the whole history rather than the loaded page.
 - The interface works with the keyboard and with screen readers on every
-  page, and on tablets and phones; the old component library is gone.
+  page, and on tablets and phones.
 - Roles keep root-level work for administrators: editing the configuration
   files of services, the backup directory and the whole disk in the file
   manager (where reading, downloading and every change need a recent
@@ -249,8 +246,8 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   (MySQL from Ubuntu or Oracle, MariaDB 10.6 on Ubuntu 22.04, the
   system's nginx), and checks that its service is gone. MariaDB and MySQL
   are not installed on a data directory that a newer version or the other
-  product left. Package transactions are no longer cut off after 30
-  minutes, one left unfinished is completed first, and the server is not
+  product left. Long package transactions are not cut off, one left
+  unfinished is completed first, and the server is not
   restarted while the package manager is busy. A task that waits for
   another package manager transaction shows as queued and says in its
   log which one it waits for. Source addresses are shown without the
@@ -270,7 +267,7 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   from signing in on the server itself; the Databases page points out
   anonymous accounts on a server the panel did not install.
 - Each PHP version has its own socket for a site, so moving a site to
-  another version no longer stops PHP for the sites already on it. Site
+  another version does not stop PHP for the sites already on it. Site
   and layer-4 proxy logs keep being written after the daily rotation.
   Layer-4 proxies set up without the firewall permission cannot forward
   to the server's own addresses or to cloud metadata services, and an
@@ -288,6 +285,6 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   and a move to another file system keeps whatever it could not copy
   intact where it was. Closing a terminal ends its shell, also one that
   ignores the hang-up, and a terminal stops after 13 hours at the latest.
-- Reading the whole system journal needs the new `logs.system`
-  permission, held by administrators; `logs.read` covers the panel, the
+- Reading the whole system journal needs the `logs.system` permission,
+  held by administrators; `logs.read` covers the panel, the
   installed software, app sites and tasks that do not run as root.
