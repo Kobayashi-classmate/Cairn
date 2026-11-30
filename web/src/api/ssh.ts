@@ -5,7 +5,7 @@
 // and port changes run as jobs. Key pairs can also be made on the server:
 // it authorizes the public key and hands the private key out once.
 import { api } from './client'
-import type { FirewallBackend } from './firewall'
+import type { FirewallBackend, SshAccess } from './firewall'
 import type { Job } from './jobs'
 
 export type PermitRootLogin = 'yes' | 'prohibit-password' | 'no'
@@ -52,7 +52,10 @@ export interface SshView {
   users: SshUser[]
   /** False: root's keys are read-only (root access is off in the settings). */
   rootKeys: boolean
+  /** The firewall enforcing rules; "" while it is off. */
   firewall: FirewallBackend
+  /** Who may connect to SSH through the firewall (in force only while it is on). */
+  access: SshAccess
 }
 
 export interface SshKey {
@@ -100,6 +103,18 @@ export function updateSshSettings(body: { passwordAuthentication: boolean; permi
 /** Starts listening on `port` too; the old port closes after `closeAfterMinutes`. */
 export function changeSshPort(port: number, closeAfterMinutes: number): Promise<Job> {
   return jobOf(api.post('/ssh/port', { port, closeAfterMinutes }))
+}
+
+/** The range a random port is drawn from (see randomSshPort). */
+export const RANDOM_PORT_MIN = 10000
+export const RANDOM_PORT_MAX = 19999
+
+/**
+ * A random free port to move SSH to, clear of the ports of apps, proxies,
+ * forwards, firewall rules and common services. Changes nothing.
+ */
+export async function randomSshPort(): Promise<number> {
+  return (await api.get<{ port: number }>('/ssh/port/random')).port
 }
 
 /** Closes the old port now. */

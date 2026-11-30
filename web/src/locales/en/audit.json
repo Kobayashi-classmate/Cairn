@@ -241,7 +241,8 @@
       "forward_update": "Changed port forward: {protocol} {port} to port {toPort} of this server",
       "forward_delete": "Deleted a port forward",
       "rollback": "Rolled back a firewall change",
-      "ssh_ports": "Let SSH through the firewall on {ports} (moved outside the panel)"
+      "ssh_ports": "Let SSH through the firewall on {ports} (moved outside the panel)",
+      "ssh_access": "Changed who can connect to SSH"
     },
     "ssh": {
       "key_add": "Authorized an SSH key for {user}",
@@ -348,6 +349,11 @@
       },
       "forward_update": {
         "remote": "Changed port forward: {protocol} {port} to {toAddress}:{toPort}"
+      },
+      "ssh_access": {
+        "open": "Let every host connect to SSH",
+        "sources": "Limited SSH to {sources}",
+        "closed": "Closed SSH to other hosts"
       }
     },
     "host": {

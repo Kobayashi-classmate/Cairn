@@ -86,7 +86,10 @@
       },
       "ping": "A ping setting",
       "enable": "Turning on the firewall",
-      "other": "A firewall change"
+      "other": "A firewall change",
+      "ssh": {
+        "access": "A change of SSH access"
+      }
     },
     "unconfirmedTitle": "Change not confirmed",
     "unconfirmedText": "The panel could not confirm the change ({error}). The server rolls it back when its minute is up."
@@ -111,7 +114,9 @@
   "enable": {
     "title": "Turn on the firewall?",
     "text": "The firewall ({backend}) blocks all incoming connections except the port rules. SSH {ssh} and the panel {panel} stay open.",
-    "submit": "Turn on"
+    "submit": "Turn on",
+    "textClosed": "The firewall ({backend}) blocks all incoming connections except the port rules. The panel {panel} stays open; SSH {ssh} stays closed to other hosts, as set on the SSH page.",
+    "textSources": "The firewall ({backend}) blocks all incoming connections except the port rules. The panel {panel} stays open; SSH {ssh} is open only to {sources}, as set on the SSH page."
   },
   "disable": {
     "title": "Turn off the firewall?",
@@ -218,7 +223,9 @@
     "ipForward": "IPv4 forwarding",
     "on": "On",
     "off": "Off",
-    "ipForwardHint": "Forwards to other hosts need it. The panel switches it on for them, and off again when the last one goes if it was the panel that switched it on."
+    "ipForwardHint": "Forwards to other hosts need it. The panel switches it on for them, and off again when the last one goes if it was the panel that switched it on.",
+    "alwaysOpenPanel": "Panel {panel} (SSH is closed to other hosts)",
+    "alwaysOpenLimited": "Panel {panel} · SSH {ssh} only to {sources}"
   },
   "external": {
     "title": "Rules not made by the panel ({count})",
@@ -231,5 +238,8 @@
     "firewalld_old": "firewalld {version} is too old",
     "nft_missing": "with ufw, port forwards need the nft command (package nftables), which is not installed",
     "ufw_before_rules": "ufw's before.rules has lost its “# End required lines” marker, so the forwarding rules have no place to go"
-  }
+  },
+  "sshClosed": "SSH ({ports}) is closed to other hosts: only this server and trusted addresses can connect to it. Change this on the SSH page.",
+  "sshLimited": "SSH ({ports}) is open only to {sources}. Change this on the SSH page.",
+  "sshAccessLink": "SSH access"
 }

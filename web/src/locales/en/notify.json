@@ -96,7 +96,10 @@
     },
     "firewall": {
       "rolled_back": "Firewall change rolled back",
-      "rollback_failed": "Firewall rollback failed"
+      "rollback_failed": "Firewall rollback failed",
+      "ssh_closed": "SSH closed to other hosts",
+      "ssh_limited": "SSH limited to some addresses",
+      "ssh_opened": "SSH open to every host again"
     }
   },
   "channel": {

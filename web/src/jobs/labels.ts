@@ -66,6 +66,8 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
       return typeof params.block === 'boolean' ? (params.block ? 'block' : 'allow') : null
     case 'firewall.address_add':
       return params.action === 'allow' || params.action === 'deny' ? params.action : null
+    case 'firewall.ssh_access':
+      return params.mode === 'open' || params.mode === 'sources' || params.mode === 'closed' ? params.mode : null
     case 'firewall.forward_add':
     case 'firewall.forward_update':
       // Forwards to another host name it; those to this host have no address.

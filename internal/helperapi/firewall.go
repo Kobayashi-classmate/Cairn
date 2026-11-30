@@ -13,9 +13,10 @@ import (
 // The firewall: Cairn keeps its own rules (port rules, trusted and blocked
 // addresses, ping, port forwards) and renders them into the backend the
 // system uses: firewalld (policies of its own), ufw (rules tagged with a
-// comment) or nftables (a table of its own). The SSH ports and the panel port are
-// always allowed. A change from the panel is rolled back after 60 seconds
-// unless it is confirmed over a new connection.
+// comment) or nftables (a table of its own). The panel port is always
+// allowed, and the SSH ports are too unless an administrator limited or
+// closed SSH access (FirewallSSHAccess). A change from the panel is rolled
+// back after 60 seconds unless it is confirmed over a new connection.
 const (
 	ActionFirewallStatus        = "firewall.status"         // synchronous
 	ActionFirewallRuleSet       = "firewall.rule.set"       // synchronous: add (no id) or change a rule
@@ -28,6 +29,7 @@ const (
 	ActionFirewallConfirm       = "firewall.confirm"        // synchronous: keep a pending change
 	ActionFirewallRollback      = "firewall.rollback"       // synchronous: undo a pending change now
 	ActionFirewallSSHSync       = "firewall.ssh.sync"       // synchronous: let through SSH ports the rules miss
+	ActionFirewallSSHAccess     = "firewall.ssh.access"     // synchronous: who may reach the SSH ports
 	ActionFirewallEnable        = "firewall.enable"         // operation: may install the backend
 	ActionFirewallDisable       = "firewall.disable"        // operation
 )
@@ -70,6 +72,10 @@ const (
 	// CodeFirewallRollbackFailed: a change could not be undone; its rules
 	// are still in force and it stays pending.
 	CodeFirewallRollbackFailed = "firewall.rollback_failed"
+	// CodeFirewallSSHElsewhere: rules the panel did not make let other
+	// hosts reach SSH, so limiting SSH access would not hold; they are
+	// listed ("rules") for the administrator to remove first.
+	CodeFirewallSSHElsewhere = "firewall.ssh_elsewhere"
 )
 
 // Limits.
@@ -81,6 +87,16 @@ const (
 	FirewallMaxForwards = 100
 	// FirewallConfirmSeconds is how long a change waits for confirmation.
 	FirewallConfirmSeconds = 60
+)
+
+// Who may reach the SSH ports from other hosts (FirewallSSHAccess.Mode).
+// This host (loopback) always can, and so can trusted addresses, which are
+// let through on every port: the firewall only stops connections from
+// other hosts, and connections already made stay up.
+const (
+	SSHAccessOpen    = "open"    // every host (the default)
+	SSHAccessSources = "sources" // only the listed addresses and networks
+	SSHAccessClosed  = "closed"  // no other host
 )
 
 // Rule actions and protocols.
@@ -198,8 +214,43 @@ type FirewallStatus struct {
 	StateLost bool `json:"stateLost,omitempty"`
 	// SSHMissing are SSH ports (among SSHPorts) that the rules in force do
 	// not let through yet: SSH was moved outside the panel since they were
-	// made. ActionFirewallSSHSync lets them through.
+	// made. ActionFirewallSSHSync lets them through. Never set while SSH
+	// access is closed.
 	SSHMissing []int `json:"sshMissing,omitempty"`
+	// SSHAccess is who may reach the SSH ports from other hosts.
+	SSHAccess FirewallSSHAccess `json:"sshAccess"`
+}
+
+// FirewallSSHAccess limits who may reach the SSH ports from other hosts:
+// with Mode SSHAccessSources only Sources, with SSHAccessClosed nobody.
+// It goes with the SSH ports wherever SSH moves, and is set only while the
+// firewall is on.
+type FirewallSSHAccess struct {
+	Mode    string   `json:"mode"`
+	Sources []string `json:"sources,omitempty"`
+}
+
+// Validate implements the helper's request validation hook.
+func (a FirewallSSHAccess) Validate() error {
+	switch a.Mode {
+	case SSHAccessOpen, SSHAccessClosed:
+		if len(a.Sources) > 0 {
+			return invalid("sources", "unexpected")
+		}
+		return nil
+	case SSHAccessSources:
+	default:
+		return invalid("mode", "oneof")
+	}
+	if len(a.Sources) == 0 || len(a.Sources) > FirewallMaxSources {
+		return invalid("sources", "count")
+	}
+	for _, s := range a.Sources {
+		if _, ok := ParseSource(s); !ok {
+			return invalid("sources", "cidr")
+		}
+	}
+	return nil
 }
 
 // FirewallSSHSync is the answer to ActionFirewallSSHSync: the SSH ports it

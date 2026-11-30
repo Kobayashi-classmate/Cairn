@@ -68,12 +68,18 @@ const (
 	SSHLogin               = "ssh.login"
 	FirewallRolledBack     = "firewall.rolled_back"
 	FirewallRollbackFailed = "firewall.rollback_failed"
+	// FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened: a change of
+	// who may reach SSH through the firewall was confirmed (no other host,
+	// only some sources, every host again).
+	FirewallSSHClosed  = "firewall.ssh_closed"
+	FirewallSSHLimited = "firewall.ssh_limited"
+	FirewallSSHOpened  = "firewall.ssh_opened"
 )
 
 // Types lists every event type; each has a notification text.
 var Types = []string{SecurityLockout, SecurityLogin, SecurityTOTPDisabled, UsersChange, SystemTest, CloudAnnouncement,
 	CertRenewFailed, CertExpiring, AppUnhealthy, CronFailed, BackupFailed, JobFailed, SSHLogin, FirewallRolledBack,
-	FirewallRollbackFailed}
+	FirewallRollbackFailed, FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened}
 
 // Categories are the prefixes a notification channel can subscribe to.
 var Categories = []string{"security.", "users.", "system.", "cloud.", "cert.", "app.", "cron.", "backup.", "ssh.", "firewall."}

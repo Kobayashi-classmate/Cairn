@@ -33,6 +33,21 @@ export interface FirewallRule {
 
 export type RuleRequest = Omit<FirewallRule, 'id' | 'owner'>
 
+/**
+ * Who may connect to SSH from other hosts: every host (the default), only
+ * the listed sources, or no other host. This server itself and trusted
+ * addresses always can, and connections already open stay up. It is set
+ * only while the firewall is on and follows SSH to another port.
+ */
+export type SshAccessMode = 'open' | 'sources' | 'closed'
+export const SSH_ACCESS_MODES: readonly SshAccessMode[] = ['open', 'sources', 'closed']
+
+export interface SshAccess {
+  mode: SshAccessMode
+  /** Addresses or CIDR ranges, with mode "sources" only. */
+  sources?: string[]
+}
+
 export interface FirewallAddress {
   id: string
   /** An address or a CIDR range. */
@@ -112,6 +127,8 @@ export interface FirewallView {
    * within a minute.
    */
   sshMissing?: number[]
+  /** Who may connect to SSH from other hosts; the SSH page changes it. */
+  sshAccess: SshAccess
   panelPort: number
   rules: FirewallRule[]
   addresses: FirewallAddress[]
@@ -192,6 +209,11 @@ export function deleteForward(id: string): Promise<ChangeResult> {
 
 export function setPingBlocked(block: boolean): Promise<ChangeResult> {
   return api.put('/firewall/ping', { block })
+}
+
+/** Limits who may connect to SSH, or lifts the limit; only while the firewall is on. */
+export function setSshAccess(body: SshAccess): Promise<ChangeResult> {
+  return api.put('/firewall/ssh-access', body)
 }
 
 /** Installs the backend if needed; the job's result names the change to confirm. */

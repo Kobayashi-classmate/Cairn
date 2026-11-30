@@ -2,8 +2,17 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowRightLeft, ListChecks, LoaderCircle } from '@lucide/vue'
-import { CLOSE_AFTER_DEFAULT, CLOSE_AFTER_MAX, CLOSE_AFTER_MIN, changeSshPort, type SshView } from '@/api/ssh'
+import { ArrowRightLeft, Dices, ListChecks, LoaderCircle } from '@lucide/vue'
+import {
+  CLOSE_AFTER_DEFAULT,
+  CLOSE_AFTER_MAX,
+  CLOSE_AFTER_MIN,
+  RANDOM_PORT_MAX,
+  RANDOM_PORT_MIN,
+  changeSshPort,
+  randomSshPort,
+  type SshView,
+} from '@/api/ssh'
 import Card from '@/components/common/Card.vue'
 import FormField from '@/components/common/FormField.vue'
 import Notice from '@/components/common/Notice.vue'
@@ -12,10 +21,12 @@ import { Input } from '@/components/ui/input'
 import { confirmAction } from '@/composables/useConfirmDialog'
 import { validationMessage } from '@/i18n/errors'
 import { launchJob } from '@/jobs/dock'
+import { notifyError } from '@/lib/notify'
 
 // Moves SSH to another port in two steps: first both ports listen (the
 // banner on top follows that), then the old one closes on its own after the
-// chosen time, or earlier from the banner.
+// chosen time, or earlier from the banner. "Random" asks the server for a
+// free port clear of other services' ports.
 const props = defineProps<{ view: SshView; canManage: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
@@ -24,6 +35,8 @@ const form = reactive({ port: '', closeAfter: String(CLOSE_AFTER_DEFAULT) })
 const errors = ref<Partial<Record<'port' | 'closeAfter', string>>>({})
 /** The move job runs. */
 const moving = ref(false)
+/** A random port is being fetched. */
+const drawing = ref(false)
 
 function number(value: string): number | null {
   return /^\d{1,5}$/.test(value.trim()) ? Number(value.trim()) : null
@@ -36,11 +49,31 @@ const editable = computed(() => props.canManage && props.view.installed && !prop
 const steps = computed(() => {
   const target = port.value ?? '…'
   const list = [t('ssh.port.steps.listen', { port: target })]
-  if (props.view.firewall) list.push(t('ssh.port.steps.firewall', { port: target, firewall: props.view.firewall }))
+  if (props.view.firewall) {
+    const step = { open: 'firewall', sources: 'firewallSources', closed: 'firewallClosed' }[props.view.access.mode]
+    list.push(t(`ssh.port.steps.${step}`, { port: target, firewall: props.view.firewall }))
+  }
   list.push(t('ssh.port.steps.selinux'), t('ssh.port.steps.check', { port: target }))
   list.push(t('ssh.port.steps.close', { old: props.view.ports.join(', '), port: target, minutes: minutes.value ?? CLOSE_AFTER_DEFAULT }))
   return list
 })
+
+/** SSH is closed to other hosts: nobody from outside can show the new port works. */
+const closedToOthers = computed(() => !!props.view.firewall && props.view.access.mode === 'closed')
+
+async function drawPort() {
+  drawing.value = true
+  try {
+    form.port = String(await randomSshPort())
+    const next = { ...errors.value }
+    delete next.port
+    errors.value = next
+  } catch (err) {
+    notifyError(err)
+  } finally {
+    drawing.value = false
+  }
+}
 
 function validate(): boolean {
   const next: typeof errors.value = {}
@@ -95,10 +128,31 @@ function move() {
           {{ t('ssh.port.current', { ports: view.ports.join(', ') }, view.ports.length) }}
         </p>
         <Notice v-if="view.pending" tone="info">{{ t('ssh.port.inProgress') }}</Notice>
+        <Notice v-else-if="closedToOthers" tone="warning">{{ t('ssh.port.closedNotice') }}</Notice>
         <div class="flex flex-wrap gap-x-6 gap-y-4">
-          <FormField id="ssh-port" :label="t('ssh.port.new')" :error="errors.port">
+          <FormField
+            id="ssh-port"
+            :label="t('ssh.port.new')"
+            :hint="canManage ? t('ssh.port.randomHint', { min: RANDOM_PORT_MIN, max: RANDOM_PORT_MAX }) : undefined"
+            :error="errors.port"
+          >
             <template #default="field">
-              <Input v-bind="field" v-model="form.port" inputmode="numeric" autocomplete="off" class="w-40 font-mono" placeholder="2222" :disabled="!editable" />
+              <div class="flex items-center gap-2">
+                <Input v-bind="field" v-model="form.port" inputmode="numeric" autocomplete="off" class="w-40 font-mono" placeholder="2222" :disabled="!editable" />
+                <Button
+                  v-if="canManage"
+                  type="button"
+                  variant="outline"
+                  class="max-md:h-11"
+                  :title="t('ssh.port.randomLabel')"
+                  :disabled="!editable || drawing"
+                  @click="drawPort"
+                >
+                  <LoaderCircle v-if="drawing" class="animate-spin" aria-hidden="true" />
+                  <Dices v-else aria-hidden="true" />
+                  {{ t('ssh.port.random') }}
+                </Button>
+              </div>
             </template>
           </FormField>
           <FormField

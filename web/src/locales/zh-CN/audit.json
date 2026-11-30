@@ -241,7 +241,8 @@
       "forward_update": "修改了端口转发：{protocol} {port} → 本机端口 {toPort}",
       "forward_delete": "删除了端口转发",
       "rollback": "回滚了防火墙修改",
-      "ssh_ports": "防火墙放行了在面板外改动的 SSH 端口 {ports}"
+      "ssh_ports": "防火墙放行了在面板外改动的 SSH 端口 {ports}",
+      "ssh_access": "修改了 SSH 对外访问"
     },
     "ssh": {
       "key_add": "为 {user} 授权了 SSH 密钥",
@@ -348,6 +349,11 @@
       },
       "forward_update": {
         "remote": "修改了端口转发：{protocol} {port} → {toAddress}:{toPort}"
+      },
+      "ssh_access": {
+        "open": "允许所有主机连接 SSH",
+        "sources": "把 SSH 限制为只允许 {sources}",
+        "closed": "关闭了 SSH 对外访问"
       }
     },
     "host": {

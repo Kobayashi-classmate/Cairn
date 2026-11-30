@@ -10,7 +10,9 @@
     "ports": "端口 {ports}",
     "passwordsOn": "允许密码登录",
     "passwordsOff": "仅限密钥登录",
-    "root": "root：{value}"
+    "root": "root：{value}",
+    "closed": "已对外关闭",
+    "limited": "对外仅限部分地址"
   },
   "status": {
     "title": "服务器",
@@ -58,7 +60,9 @@
       "firewall": "在防火墙（{firewall}）中放行端口 {port}",
       "selinux": "在启用了 SELinux 的系统上，允许 SSH 使用新端口",
       "check": "确认 SSH 在端口 {port} 上有响应",
-      "close": "{minutes} 分钟后，如果已有人从其他主机连接过端口 {port}，就关闭端口 {old}；也可以提前手动关闭"
+      "close": "{minutes} 分钟后，如果已有人从其他主机连接过端口 {port}，就关闭端口 {old}；也可以提前手动关闭",
+      "firewallSources": "在防火墙（{firewall}）中只对允许的地址放行端口 {port}",
+      "firewallClosed": "按“对外访问”的设置，防火墙（{firewall}）对其他主机继续挡住端口 {port}"
     },
     "submit": "修改端口",
     "title": "把 SSH 改到端口 {port}？",
@@ -81,7 +85,11 @@
     "finish": "立即关闭旧端口",
     "finishTitle": "立即关闭端口 {old}？",
     "finishText": "只保留端口 {port}。请确认你已经用它登录过。",
-    "cancel": "取消改端口"
+    "cancel": "取消改端口",
+    "random": "随机",
+    "randomLabel": "填入一个随机的空闲端口",
+    "randomHint": "“随机”从 {min} 到 {max} 中挑一个空闲端口，避开应用、四层代理、端口转发和常见服务的端口。",
+    "closedNotice": "SSH 已对外关闭，没有外部连接能证明新端口可用，所以旧端口不会到时自动关闭。从本机或受信任的地址确认新端口可用后，请在横幅里手动关闭旧端口。"
   },
   "keys": {
     "userOption": "{name}（{count} 个密钥）",
@@ -162,5 +170,48 @@
     "accepted": "成功",
     "failed": "失败",
     "invalid_user": "用户不存在"
+  },
+  "access": {
+    "title": "对外访问",
+    "intro": "防火墙允许哪些主机连接 SSH。本机和防火墙里受信任的地址始终可以连接。",
+    "mode": {
+      "open": "所有主机",
+      "openHint": "默认：任何地方都能连接 SSH。",
+      "sources": "只允许以下地址",
+      "sourcesHint": "其他主机无法连接。SSH 改端口后，这份名单继续生效。",
+      "closed": "不允许其他主机",
+      "closedHint": "只通过面板管理服务器，面板的终端照常可用。"
+    },
+    "state": {
+      "open": "所有主机都能连接",
+      "sources": "只有 {sources} 能连接",
+      "closed": "已对其他主机关闭"
+    },
+    "sources": "允许的地址",
+    "sourcesHint": "IP 地址或 CIDR 网段，最多 {max} 个。",
+    "firewallOff": "防火墙没有开启，所有主机都能连接 SSH。开启防火墙后才能限制。",
+    "firewallOffKept": "防火墙没有开启，所有主机都能连接 SSH。重新开启后，之前的设置会再次生效：{state}。",
+    "openFirewall": "前往防火墙",
+    "noPermission": "修改这项需要管理防火墙的权限。",
+    "warningTitle": "限制 SSH 之前请注意",
+    "warning": {
+      "cut": "其他主机将无法再建立到端口 {ports} 的 SSH 连接。已建立的连接不会断开；断开后就无法再从外部登录。",
+      "kept": "本机（127.0.0.1、::1）和防火墙里受信任的地址不受影响。",
+      "panel": "之后只能在面板里重新打开。如果面板也进不去（服务故障、证书问题、云服务商的安全组挡住了面板端口），只能用云服务商的控制台（VNC）登录，以 root 运行：cairn-helper firewall ssh-open",
+      "confirm": "修改后浏览器会经新连接确认面板仍可访问；60 秒内没有确认，SSH 自动重新放行。"
+    },
+    "submit": "应用",
+    "discard": "放弃修改",
+    "closeTitle": "关闭 SSH 对外访问？",
+    "closeText": "其他主机将无法再连接 SSH（端口 {ports}），已建立的连接保持。之后只能在面板里重新打开；面板也进不去时，在云服务商的控制台里以 root 运行下面的命令。面板 60 秒内没能确认这次修改，SSH 会自动重新放行。",
+    "closeSubmit": "关闭对外访问",
+    "limitTitle": "只允许这些地址连接 SSH？",
+    "limitText": "其他主机中只有 {sources} 能连接 SSH（端口 {ports}），已建立的连接保持。之后只能在面板里改回；面板也进不去时，在云服务商的控制台里以 root 运行下面的命令。面板 60 秒内没能确认这次修改，就恢复之前的设置。",
+    "limitSubmit": "限制访问",
+    "summary": {
+      "open": "SSH 对所有主机开放",
+      "sources": "SSH 只允许 {sources}",
+      "closed": "SSH 已对外关闭"
+    }
   }
 }

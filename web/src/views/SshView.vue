@@ -18,6 +18,7 @@ import { usePageTab } from '@/composables/usePageTab'
 import { formatDuration } from '@/i18n/format'
 import { launchJob } from '@/jobs/dock'
 import { useSessionStore } from '@/stores/session'
+import AccessPanel from './ssh/AccessPanel.vue'
 import PortPanel from './ssh/PortPanel.vue'
 import SettingsPanel from './ssh/SettingsPanel.vue'
 import SshKeys from './ssh/SshKeys.vue'
@@ -25,8 +26,8 @@ import SshLogins from './ssh/SshLogins.vue'
 
 // SSH server ("list" skeleton with tabs, ?tab=): how people sign in
 // (passwords, root), the port (moved safely: both ports listen until the
-// old one closes, shown in the banner on top), authorized keys per user and
-// the sign-ins.
+// old one closes, shown in the banner on top) and which hosts the firewall
+// lets reach it, authorized keys per user and the sign-ins.
 type Tab = 'settings' | 'port' | 'keys' | 'logins'
 const TABS: readonly Tab[] = ['settings', 'port', 'keys', 'logins']
 
@@ -46,6 +47,8 @@ const loadError = ref<unknown>(null)
 const portBusy = ref(false)
 
 const canManage = computed(() => session.can('ssh.manage'))
+/** SSH access is a firewall setting. */
+const canManageFirewall = computed(() => session.can('firewall.manage'))
 
 let loadSeq = 0
 async function load() {
@@ -75,8 +78,11 @@ const status = computed(() => {
   const current = view.value
   if (!current) return ''
   if (!current.installed) return t('errors.ssh.not_installed')
+  const parts = [t('ssh.header.ports', { ports: current.ports.join(', ') }, current.ports.length)]
+  // Limited in the firewall (in force only while it is on).
+  if (current.firewall && current.access.mode !== 'open') parts.push(t(`ssh.header.${current.access.mode === 'closed' ? 'closed' : 'limited'}`))
   return [
-    t('ssh.header.ports', { ports: current.ports.join(', ') }, current.ports.length),
+    ...parts,
     current.passwordAuthentication ? t('ssh.header.passwordsOn') : t('ssh.header.passwordsOff'),
     t('ssh.header.root', { value: t(`ssh.permitRootLogin.${current.permitRootLogin}`) }),
   ].join(' · ')
@@ -229,7 +235,10 @@ const steps = computed(() => {
         </PendingChangeBanner>
 
         <SettingsPanel v-if="tab === 'settings'" :view="view" :can-manage="canManage" @changed="load" />
-        <PortPanel v-else-if="tab === 'port'" :view="view" :can-manage="canManage" @changed="load" />
+        <template v-else-if="tab === 'port'">
+          <PortPanel :view="view" :can-manage="canManage" @changed="load" />
+          <AccessPanel :view="view" :can-manage="canManageFirewall" @changed="load" />
+        </template>
         <SshKeys
           v-else-if="tab === 'keys'"
           :users="view.users"

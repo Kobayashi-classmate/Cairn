@@ -37,6 +37,7 @@ type SSH struct {
 	Files    *Files    // users and the root access switch
 	Firewall *Firewall // keeps the SSH ports open (nil: none)
 	Software *Software // installs the SELinux tools when needed
+	Sites    *Sites    // the ports of apps and proxies, which a random port avoids (nil: none)
 	// Service is the platform's SSH unit: ssh (Debian) or sshd (EL).
 	Service    string
 	Executable string
@@ -87,6 +88,7 @@ func RegisterSSH(r *Registry, o *Ops, s *SSH) {
 		}})
 	RegisterOp(r, o, helperapi.ActionSSHPortCancel, OpSpec[helperapi.Empty]{
 		Locks: func(q helperapi.Empty) []string { return locks(q) }, Run: s.cancelPort})
+	Register(r, helperapi.ActionSSHPortRandom, s.randomPort)
 	Register(r, helperapi.ActionSSHKeys, func(_ context.Context, _ helperapi.Caller, q helperapi.SSHKeysRequest) (helperapi.SSHKeys, error) {
 		return s.keys(q.User)
 	})
@@ -224,7 +226,7 @@ func (s *SSH) socketActivated(ctx context.Context) bool {
 // Status describes the SSH server.
 func (s *SSH) Status(ctx context.Context) helperapi.SSHStatus {
 	st := helperapi.SSHStatus{Service: s.Service, Ports: []int{}, ListenAddresses: []string{}, Users: []helperapi.SSHUser{},
-		Installed: s.installed()}
+		Installed: s.installed(), Access: helperapi.FirewallSSHAccess{Mode: helperapi.SSHAccessOpen}}
 	state := s.load()
 	st.Pending = state.Pending
 	if s.Files != nil {
@@ -232,6 +234,7 @@ func (s *SSH) Status(ctx context.Context) helperapi.SSHStatus {
 	}
 	if s.Firewall != nil {
 		st.Firewall = s.Firewall.ActiveBackend(ctx)
+		st.Access = s.Firewall.SSHAccess()
 	}
 	for _, u := range s.users() {
 		keys, _ := s.keys(u.Name)

@@ -32,12 +32,17 @@ const state = computed<{ tone: Tone; text: string }>(() => {
   return view.loaded ? { tone: 'success', text: t('firewall.state.enabled') } : { tone: 'warning', text: t('firewall.state.notLoaded') }
 })
 
-const alwaysOpen = computed(() =>
-  t('firewall.basic.alwaysOpenValue', {
+const alwaysOpen = computed(() => {
+  const named = {
     ssh: props.view.sshPorts.map((port) => `${port}/tcp`).join(', '),
     panel: `${props.view.panelPort}/tcp`,
-  }),
-)
+    sources: (props.view.sshAccess.sources ?? []).join(', '),
+  }
+  // Limited on the SSH page: SSH is no longer open to everyone.
+  if (props.view.sshAccess.mode === 'closed') return t('firewall.basic.alwaysOpenPanel', named)
+  if (props.view.sshAccess.mode === 'sources') return t('firewall.basic.alwaysOpenLimited', named)
+  return t('firewall.basic.alwaysOpenValue', named)
+})
 
 const blockPing = computed({
   get: () => props.view.blockPing,

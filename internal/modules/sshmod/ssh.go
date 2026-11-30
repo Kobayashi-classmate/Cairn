@@ -81,6 +81,8 @@ func (m *Module) Routes(r *api.Router) {
 		doc("Close the old ports now (starts a job)"), job)
 	r.Handle("POST /api/v1/ssh/port/cancel", m.portStep(helperapi.ActionSSHPortCancel, "ssh.port_cancel"), api.Require(Manage), api.StepUp(), api.NoBody(),
 		doc("Keep the old ports and drop the new one (starts a job)"), job)
+	r.Handle("GET /api/v1/ssh/port/random", m.randomPort, api.Require(Manage),
+		doc("A random free port to move SSH to, clear of other services' ports; changes nothing"), api.Returns(200, helperapi.SSHRandomPort{}))
 	r.Handle("GET /api/v1/ssh/keys", m.keys, api.Require(Read), doc("A user's authorized keys: ?user="), api.Returns(200, helperapi.SSHKeys{}))
 	r.Handle("POST /api/v1/ssh/keys", m.addKey, api.Require(Manage), api.StepUp(), api.Body(helperapi.SSHKeyAddRequest{}),
 		doc("Authorize a public key"), api.Returns(200, keyResponse{}))
@@ -178,6 +180,14 @@ func (m *Module) port(w http.ResponseWriter, r *http.Request) error {
 		return validation(err)
 	}
 	return m.startJob(w, r, "ssh.port", map[string]any{"port": q.Port, "closeAfterMinutes": q.CloseAfterMinutes}, helperapi.ActionSSHPort, q)
+}
+
+func (m *Module) randomPort(w http.ResponseWriter, r *http.Request) error {
+	var out helperapi.SSHRandomPort
+	if err := m.call(r, helperapi.ActionSSHPortRandom, nil, &out); err != nil {
+		return err
+	}
+	return api.WriteJSON(w, http.StatusOK, out)
 }
 
 func (m *Module) portStep(action, kind string) func(http.ResponseWriter, *http.Request) error {

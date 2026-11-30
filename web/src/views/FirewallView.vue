@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import { Plus, Power, PowerOff, Undo2 } from '@lucide/vue'
 import { serverClockOffset, serverNow } from '@/api/client'
 import {
@@ -210,13 +211,16 @@ async function startEnable(rethrow: boolean) {
 function enable() {
   const current = view.value
   if (!current) return
+  // SSH limited on the SSH page stays limited when the firewall comes on.
+  const text = { open: 'text', sources: 'textSources', closed: 'textClosed' }[current.sshAccess.mode]
   void confirmAction({
     title: t('firewall.enable.title'),
     description:
-      t('firewall.enable.text', {
+      t(`firewall.enable.${text}`, {
         backend: current.backend,
         ssh: current.sshPorts.map((port) => `${port}/tcp`).join(', '),
         panel: `${current.panelPort}/tcp`,
+        sources: (current.sshAccess.sources ?? []).join(', '),
       }) + (current.sshUnread ? ` ${t('firewall.sshUnread')}` : ''),
     confirmLabel: t('firewall.enable.submit'),
     // Step-up protected: the client asks for the password and retries.
@@ -266,6 +270,7 @@ function openForward(forward: FirewallForward | null) {
 }
 
 const keptPorts = computed(() => (view.value ? [...view.value.sshPorts, view.value.panelPort] : []))
+const sshPortList = computed(() => (view.value?.sshPorts ?? []).map((port) => `${port}/tcp`).join(', '))
 
 const tabs = computed<PageTab<Tab>[]>(() => [
   { value: 'rules', label: t('firewall.tabs.rules'), count: view.value?.rules.length },
@@ -366,6 +371,18 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
             </template>
           </Notice>
           <Notice v-if="view.sshUnread" tone="warning">{{ t('firewall.sshUnread') }}</Notice>
+          <Notice v-if="view.enabled && view.sshAccess.mode !== 'open'" tone="info">
+            {{
+              view.sshAccess.mode === 'closed'
+                ? t('firewall.sshClosed', { ports: sshPortList })
+                : t('firewall.sshLimited', { ports: sshPortList, sources: (view.sshAccess.sources ?? []).join(', ') })
+            }}
+            <template #action>
+              <RouterLink :to="{ name: 'ssh', query: { tab: 'port' } }" class="underline underline-offset-2 hover:no-underline">
+                {{ t('firewall.sshAccessLink') }}
+              </RouterLink>
+            </template>
+          </Notice>
           <Notice v-if="view.sshMissing?.length" tone="warning">
             {{ t('firewall.sshMissing', { ports: view.sshMissing.map((port) => `${port}/tcp`).join(', ') }) }}
           </Notice>

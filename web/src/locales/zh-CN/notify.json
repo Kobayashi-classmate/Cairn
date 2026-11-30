@@ -96,7 +96,10 @@
     },
     "firewall": {
       "rolled_back": "防火墙修改已撤销",
-      "rollback_failed": "防火墙回滚失败"
+      "rollback_failed": "防火墙回滚失败",
+      "ssh_closed": "SSH 已对外关闭",
+      "ssh_limited": "SSH 仅限部分地址",
+      "ssh_opened": "SSH 重新对所有主机开放"
     }
   },
   "channel": {

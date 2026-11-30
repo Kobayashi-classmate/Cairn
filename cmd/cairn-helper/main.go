@@ -249,7 +249,7 @@ func newEngines(cfg config.Config, manager string, log *slog.Logger) (*engines, 
 	e.firewall = &helper.Firewall{StateDir: stateDir, Software: software, Default: "none", PanelPort: e.sites.PanelPort,
 		Executable: helperExecutable(), Log: log}
 	e.host = &helper.Host{StateDir: stateDir, Software: software, Log: log}
-	e.ssh = &helper.SSH{StateDir: stateDir, Files: e.files, Firewall: e.firewall, Software: software, Service: "ssh",
+	e.ssh = &helper.SSH{StateDir: stateDir, Files: e.files, Firewall: e.firewall, Software: software, Sites: e.sites, Service: "ssh",
 		Executable: e.firewall.Executable, Log: log}
 	if p, _, err := platform.Detect(); err == nil {
 		e.firewall.Default = p.Firewall
@@ -299,12 +299,15 @@ func runSSH(args []string, log *slog.Logger) error {
 //	cairn-helper firewall undo <tx>              (undo a pending change now)
 //	cairn-helper firewall rollback <tx>          (undo a change nobody confirmed in time)
 //	cairn-helper firewall recover                (take over a change left pending by a reboot)
+//	cairn-helper firewall ssh-open               (let every host reach SSH again, at once;
+//	                                             from the console when SSH access was
+//	                                             limited and the panel cannot be reached)
 //
 // --ssh-port is the server port of the SSH connection the installer runs
 // in (the fourth field of SSH_CONNECTION): it stays open whatever the
 // detection of the SSH ports finds.
 func runFirewall(args []string, log *slog.Logger) error {
-	const usage = "usage: cairn-helper firewall plan|setup [--ssh-port N] [--confirm] | confirm|undo|rollback <tx> | recover"
+	const usage = "usage: cairn-helper firewall plan|setup [--ssh-port N] [--confirm] | confirm|undo|rollback <tx> | recover | ssh-open"
 	if os.Geteuid() != 0 {
 		return errors.New("the firewall commands run as root")
 	}
@@ -355,6 +358,11 @@ func runFirewall(args []string, log *slog.Logger) error {
 			return errors.New(usage)
 		}
 		return e.firewall.Recover(ctx)
+	case "ssh-open":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		return e.firewall.OpenSSH(ctx, os.Stdout)
 	case "confirm", "undo", "rollback":
 		if len(args) != 2 || !helperapi.ValidFirewallTxID(args[1]) {
 			return errors.New(usage)

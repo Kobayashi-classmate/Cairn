@@ -10,7 +10,9 @@
     "ports": "Port {ports} | Ports {ports}",
     "passwordsOn": "Passwords allowed",
     "passwordsOff": "Keys only",
-    "root": "Root: {value}"
+    "root": "Root: {value}",
+    "closed": "Closed to other hosts",
+    "limited": "Limited to some addresses"
   },
   "status": {
     "title": "Server",
@@ -58,7 +60,9 @@
       "firewall": "Open port {port} in the firewall ({firewall})",
       "selinux": "On systems with SELinux, allow SSH on the new port",
       "check": "Check that SSH answers on port {port}",
-      "close": "Close port {old} after {minutes} minutes if someone has connected to port {port} from another host by then, or earlier when you close it"
+      "close": "Close port {old} after {minutes} minutes if someone has connected to port {port} from another host by then, or earlier when you close it",
+      "firewallSources": "Open port {port} in the firewall ({firewall}) to the allowed addresses only",
+      "firewallClosed": "Keep port {port} closed to other hosts in the firewall ({firewall}), as SSH access is set"
     },
     "submit": "Move SSH",
     "title": "Move SSH to port {port}?",
@@ -81,7 +85,11 @@
     "finish": "Close the old port now",
     "finishTitle": "Close port {old} now?",
     "finishText": "Only port {port} stays open. Make sure you have logged in on it.",
-    "cancel": "Cancel the move"
+    "cancel": "Cancel the move",
+    "random": "Random",
+    "randomLabel": "Fill in a random free port",
+    "randomHint": "Random picks a free port from {min} to {max} that no app, proxy, forward or common service uses.",
+    "closedNotice": "SSH is closed to other hosts, so no connection from outside can show that the new port works, and the old port is not closed on its own. Once you have checked the new port (from this server or a trusted address), close the old one in the banner."
   },
   "keys": {
     "userOption": "{name} (no keys) | {name} (one key) | {name} ({count} keys)",
@@ -162,5 +170,48 @@
     "accepted": "Accepted",
     "failed": "Failed",
     "invalid_user": "Unknown user"
+  },
+  "access": {
+    "title": "Access from other hosts",
+    "intro": "Which hosts the firewall lets connect to SSH. This server itself and the firewall's trusted addresses always can.",
+    "mode": {
+      "open": "Every host",
+      "openHint": "The default: SSH can be reached from anywhere.",
+      "sources": "Only these addresses",
+      "sourcesHint": "Other hosts cannot connect. The list stays with SSH when it moves to another port.",
+      "closed": "No other host",
+      "closedHint": "Manage the server through the panel only; its terminal keeps working."
+    },
+    "state": {
+      "open": "Every host can connect",
+      "sources": "Only {sources} can connect",
+      "closed": "Closed to other hosts"
+    },
+    "sources": "Allowed addresses",
+    "sourcesHint": "IP addresses or CIDR ranges, up to {max}.",
+    "firewallOff": "The firewall is off, so every host can connect to SSH. Turn the firewall on to limit who can.",
+    "firewallOffKept": "The firewall is off, so every host can connect to SSH. When it is turned on again, the earlier setting applies again: {state}.",
+    "openFirewall": "Go to the firewall",
+    "noPermission": "Changing this needs the permission to manage the firewall.",
+    "warningTitle": "Before you limit SSH",
+    "warning": {
+      "cut": "Other hosts can no longer open SSH connections to port {ports}. Connections already open stay up; once they end, nobody can log in from another host.",
+      "kept": "This server (127.0.0.1, ::1) and the firewall's trusted addresses are not affected.",
+      "panel": "SSH can then be opened again only here in the panel. If the panel cannot be reached either (a failed service, a certificate problem, a cloud security group blocking the panel port), log in through your cloud provider's console (VNC) and run as root: cairn-helper firewall ssh-open",
+      "confirm": "After the change the browser checks over a new connection that the panel can still be reached; without that confirmation within 60 seconds, SSH is opened again on its own."
+    },
+    "submit": "Apply",
+    "discard": "Discard",
+    "closeTitle": "Close SSH to other hosts?",
+    "closeText": "Other hosts can no longer connect to SSH (port {ports}); open connections stay up. SSH can then be opened again only in the panel, or, if the panel cannot be reached, by running the command below as root on your cloud provider's console. Unless the panel confirms the change within 60 seconds, SSH is opened again.",
+    "closeSubmit": "Close SSH",
+    "limitTitle": "Limit SSH to these addresses?",
+    "limitText": "Only {sources} can connect to SSH (port {ports}) from other hosts; open connections stay up. SSH can then be opened again only in the panel, or, if the panel cannot be reached, by running the command below as root on your cloud provider's console. Unless the panel confirms the change within 60 seconds, the previous setting comes back.",
+    "limitSubmit": "Limit SSH",
+    "summary": {
+      "open": "SSH open to every host",
+      "sources": "SSH limited to {sources}",
+      "closed": "SSH closed to other hosts"
+    }
   }
 }

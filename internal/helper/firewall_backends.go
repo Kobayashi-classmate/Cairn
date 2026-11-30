@@ -283,6 +283,8 @@ type ufwTuple struct {
 	app                            bool
 	comment                        string
 	v6                             bool
+	// out: a rule for outgoing traffic.
+	out bool
 }
 
 func parseUFWTuples(data []byte, v6 bool) []ufwTuple {
@@ -310,6 +312,7 @@ func parseUFWTuples(data []byte, v6 bool) []ufwTuple {
 		}
 		t.action, t.proto, t.dport, t.dst, t.src = plain[0], plain[1], plain[2], plain[3], plain[5]
 		t.app = len(plain) > 7
+		t.out = plain[len(plain)-1] == "out"
 		out = append(out, t)
 	}
 	return out
@@ -572,6 +575,38 @@ func (u *ufwBackend) disable(ctx context.Context, log io.Writer) error {
 	return setForwardTable(ctx, log, u.root, fwRender{})
 }
 
+// sshOpeners lists the rules Cairn did not make that let other hosts reach
+// one of the SSH ports: limiting SSH access in the panel would not stop
+// them (Cairn's own rules only ever add to ufw's).
+func (u *ufwBackend) sshOpeners(ssh []int) []string {
+	var out []string
+	for _, t := range u.tuples() {
+		if strings.HasPrefix(t.comment, ufwTagHead) || t.out || (t.proto != "any" && t.proto != helperapi.ProtoTCP) ||
+			(!strings.HasPrefix(t.action, "allow") && !strings.HasPrefix(t.action, "limit")) {
+			continue
+		}
+		if slices.ContainsFunc(ssh, func(p int) bool { return ufwPortsCover(t.dport, p) }) && !slices.Contains(out, t.String()) {
+			out = append(out, t.String())
+		}
+	}
+	return out
+}
+
+// ufwPortsCover reports whether a tuple's destination ports ("any", "22",
+// "22,2222", "2000:3000") take in port.
+func ufwPortsCover(dport string, port int) bool {
+	if dport == "any" {
+		return true
+	}
+	for _, spec := range strings.Split(dport, ",") {
+		lo, hi, ok := helperapi.ParsePortRange(strings.Replace(spec, ":", "-", 1))
+		if ok && lo <= port && port <= hi {
+			return true
+		}
+	}
+	return false
+}
+
 func (u *ufwBackend) external(context.Context) []string {
 	out := []string{}
 	for _, t := range u.tuples() {
@@ -660,11 +695,15 @@ type fwdRichXML struct {
 }
 
 // Rich rule priorities: blocked addresses, then trusted ones, then deny
-// rules; allow rules with sources sit with the ports.
+// rules; allow rules with sources sit with the ports. After them, while SSH
+// access is limited or closed, the SSH ports are dropped for every source
+// not let in before: the policy's target is CONTINUE, and the zones behind
+// it (the default zone has the ssh service) would let them through.
 const (
 	fwdPrioDenyAddr  = -300
 	fwdPrioAllowAddr = -200
 	fwdPrioDenyRule  = -100
+	fwdPrioSSHLimit  = 100
 )
 
 func fwdPortString(p string) string {
@@ -717,6 +756,9 @@ func renderFirewalld(r fwRender) ([]byte, error) {
 				}
 			}
 		}
+	}
+	for _, p := range r.SSHLimited {
+		pol.Rules = append(pol.Rules, fwdRichXML{Priority: fwdPrioSSHLimit, Port: &fwdPort{fwdPortString(p), helperapi.ProtoTCP}, Drop: &struct{}{}})
 	}
 	// firewalld refuses duplicate entries (the panel port may also be in a
 	// user rule).

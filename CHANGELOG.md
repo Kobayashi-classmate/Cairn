@@ -67,6 +67,22 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   optional passphrase): the public key is authorized for the chosen user
   at once, and the private key is shown once to copy or download. The
   panel does not keep it.
+- A random port when moving SSH: a free port from 10000 to 19999 that no
+  app, layer-4 proxy, port forward, firewall rule or common service uses,
+  and on SELinux one that SSH may use.
+- SSH access in the firewall: every host, only some addresses, or no other
+  host, so that the server is managed through the panel alone. This server
+  itself and trusted addresses can always connect, open connections stay
+  up, and the setting follows SSH to another port; the check that lets SSH
+  through after it moved outside the panel never opens it again. On
+  firewalld the limit also holds against the zones' own SSH service; on
+  ufw it is refused, with the rules named, while rules added outside the
+  panel let SSH in. Like the other firewall changes, a new setting is
+  rolled back unless the panel can still be reached over a new
+  connection; it needs the firewall on and a re-authentication, is
+  audited, and every administrator is notified once it is kept.
+  `cairn-helper firewall ssh-open` opens SSH again from the server's
+  console, and installing the panel again opens it too.
 - Support for SELinux in enforcing mode on Enterprise Linux.
 - English and Simplified Chinese interfaces.
 - Light, dark and system colour schemes, saved with each account; a menu

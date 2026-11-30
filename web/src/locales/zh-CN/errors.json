@@ -363,7 +363,8 @@
       "unsupported": "此系统上的防火墙不支持这项操作：{reasonText}。",
       "protected": "端口 {port} 留给 SSH 或面板使用，它们必须始终可以访问，因此这里不能使用。",
       "forward_taken": "已有转发在监听端口 {port}。",
-      "rollback_failed": "这次修改未能回滚：{detail}。它的规则仍在生效。"
+      "rollback_failed": "这次修改未能回滚：{detail}。它的规则仍在生效。",
+      "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则：{rules}"
     },
     "ssh": {
       "config_invalid": "SSH 配置无效：{output}",
@@ -373,7 +374,8 @@
       "not_listening": "SSH 没有在端口 {port} 上监听。",
       "port_unreached": "还没有人从其他主机连接过端口 {port}，旧端口保持开放。",
       "no_keys": "删除此密钥后，{user} 在密码登录关闭的情况下将没有可用的密钥，该账号将无法登录。请先添加其他密钥或开启密码登录。",
-      "no_login": "删除此密钥后，将没有任何账号能通过 SSH 登录：{user} 不再有可用的密钥，其他账号也没有 SSH 接受的密码或密钥。请先添加其他密钥。"
+      "no_login": "删除此密钥后，将没有任何账号能通过 SSH 登录：{user} 不再有可用的密钥，其他账号也没有 SSH 接受的密码或密钥。请先添加其他密钥。",
+      "no_free_port": "{min} 到 {max} 的端口都已占用或保留，请自己填写一个端口。"
     },
     "host": {
       "swap_unsupported": "{reasonText}",
@@ -570,7 +572,8 @@
     "confirm_retry": "暂时还无法确认此修改。",
     "no_pending": "没有等待确认的修改（已被撤销或已过期）。",
     "forward_taken": "已有转发在监听这个端口。",
-    "rollback_failed": "这次修改未能回滚，它的规则仍在生效。"
+    "rollback_failed": "这次修改未能回滚，它的规则仍在生效。",
+    "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则。"
   },
   "ssh": {
     "not_installed": "未安装 SSH 服务器。",
@@ -597,7 +600,8 @@
       "too_many": "该用户的 authorized_keys 文件已超过 1 MiB，请先删除一些密钥再添加。",
       "rsa_short": "此 RSA 密钥短于 2048 位，请使用更长的 RSA 密钥或 Ed25519 密钥。",
       "not_found": "此密钥未被授权（或已被删除）。"
-    }
+    },
+    "no_free_port": "没有可挑选的空闲端口，请自己填写一个。"
   },
   "host": {
     "hostname_invalid": "只能使用字母、数字、连字符和点，最多 253 个字符。",

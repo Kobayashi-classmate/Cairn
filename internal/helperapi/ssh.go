@@ -17,6 +17,7 @@ const (
 	ActionSSHPort       = "ssh.port"        // operation: add a port, close the old ones later
 	ActionSSHPortFinish = "ssh.port.finish" // operation: close the old ports now
 	ActionSSHPortCancel = "ssh.port.cancel" // operation: keep the old ports, drop the new one
+	ActionSSHPortRandom = "ssh.port.random" // synchronous: a free port to move SSH to
 	ActionSSHKeys       = "ssh.keys"        // synchronous
 	ActionSSHKeyAdd     = "ssh.key.add"     // synchronous
 	ActionSSHKeyDelete  = "ssh.key.delete"  // synchronous
@@ -38,10 +39,12 @@ const (
 	// CodeSSHPortUnreached: the time of a port change is up and nobody
 	// connected to the new port from another host, so the old ports stay.
 	CodeSSHPortUnreached = "ssh.port_unreached"
-	CodeSSHKeyInvalid    = "ssh.key_invalid"
-	CodeSSHKeyExists     = "ssh.key_exists"
-	CodeSSHUserNotFound  = "ssh.user_not_found"
-	CodeSSHRootDisabled  = "ssh.root_disabled"
+	// CodeSSHNoFreePort: no port for SSH is left to suggest.
+	CodeSSHNoFreePort   = "ssh.no_free_port"
+	CodeSSHKeyInvalid   = "ssh.key_invalid"
+	CodeSSHKeyExists    = "ssh.key_exists"
+	CodeSSHUserNotFound = "ssh.user_not_found"
+	CodeSSHRootDisabled = "ssh.root_disabled"
 	// CodeSSHNoLogin: after the change nobody could log in, although sshd
 	// takes passwords (CodeSSHNoKeys: with passwords off).
 	CodeSSHNoLogin = "ssh.no_login"
@@ -108,7 +111,16 @@ type SSHStatus struct {
 	Pending                *SSHPortPending `json:"pending"`
 	Users                  []SSHUser       `json:"users"`
 	RootKeys               bool            `json:"rootKeys"`
-	Firewall               string          `json:"firewall"`
+	// Firewall is the backend enforcing rules ("" while the firewall is off).
+	Firewall string `json:"firewall"`
+	// Access is who may reach the SSH ports through the firewall.
+	Access FirewallSSHAccess `json:"access"`
+}
+
+// SSHRandomPort is a port SSH could move to: free, and none other services
+// are known to use (see the helper's sshRandomPort).
+type SSHRandomPort struct {
+	Port int `json:"port"`
 }
 
 // SSHSettingsRequest sets how users may log in.

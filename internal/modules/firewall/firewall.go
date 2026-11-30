@@ -126,6 +126,8 @@ func (m *Module) Routes(r *api.Router) {
 		doc("Delete a port forward (confirm within 60 s)"), change)
 	r.Handle("PUT /api/v1/firewall/ping", m.ping, api.Require(Manage), api.StepUp(), api.Body(pingRequest{}),
 		doc("Block or allow ping (confirm within 60 s)"), change)
+	r.Handle("PUT /api/v1/firewall/ssh-access", m.sshAccess, api.Require(Manage), api.StepUp(), api.Body(helperapi.FirewallSSHAccess{}),
+		doc("Let every host, only some sources or no other host reach SSH; only while the firewall is on (confirm within 60 s)"), change)
 	r.Handle("POST /api/v1/firewall/confirm", m.confirm, api.Require(Manage), api.Body(confirmRequest{}),
 		doc("Keep a pending change; must arrive over a connection opened after the change"), api.Returns(200, struct{}{}))
 	r.Handle("POST /api/v1/firewall/rollback", m.rollback, api.Require(Manage), api.Body(confirmRequest{}),
@@ -343,6 +345,52 @@ func (m *Module) ping(w http.ResponseWriter, r *http.Request) error {
 	return m.apply(w, r, helperapi.ActionFirewallPing, "firewall.ping", helperapi.FirewallPingRequest{Block: q.Block}, map[string]any{"block": q.Block})
 }
 
+// sshAccess limits who may reach the SSH ports from other hosts, or lifts
+// the limit. Kept only once confirmed over a new connection, which shows
+// the panel, where it is undone, can still be reached.
+func (m *Module) sshAccess(w http.ResponseWriter, r *http.Request) error {
+	var q helperapi.FirewallSSHAccess
+	if err := api.DecodeJSON(r, &q); err != nil {
+		return err
+	}
+	for i, s := range q.Sources {
+		q.Sources[i] = strings.TrimSpace(s)
+	}
+	if err := q.Validate(); err != nil {
+		return validation(err)
+	}
+	params := map[string]any{"mode": q.Mode}
+	if len(q.Sources) > 0 {
+		params["sources"] = strings.Join(q.Sources, ", ")
+	}
+	return m.apply(w, r, helperapi.ActionFirewallSSHAccess, "firewall.ssh_access", q, params)
+}
+
+// sshAccessEvents are the notifications of a confirmed change of SSH access.
+var sshAccessEvents = map[string]string{
+	helperapi.SSHAccessClosed:  events.FirewallSSHClosed,
+	helperapi.SSHAccessSources: events.FirewallSSHLimited,
+	helperapi.SSHAccessOpen:    events.FirewallSSHOpened,
+}
+
+// announceSSHAccess tells every administrator who may reach SSH now, once
+// a change of it was kept: closing SSH changes how everyone gets in.
+func (m *Module) announceSSHAccess(r *http.Request, st helperapi.FirewallStatus, tx string) {
+	typ, ok := sshAccessEvents[st.SSHAccess.Mode]
+	if !ok {
+		return
+	}
+	ports := make([]string, len(st.SSHPorts))
+	for i, p := range st.SSHPorts {
+		ports[i] = strconv.Itoa(p)
+	}
+	params := map[string]any{"user": modutil.ActorOf(r).Username, "ports": strings.Join(ports, ", ")}
+	if len(st.SSHAccess.Sources) > 0 {
+		params["sources"] = strings.Join(st.SSHAccess.Sources, ", ")
+	}
+	m.Events.Publish(events.Event{Type: typ, Level: events.Warning, Params: params, DedupeKey: "firewall.ssh_access:" + tx})
+}
+
 // confirm keeps a pending change, but only over a connection opened after
 // the change: one that already existed would survive the new rules even
 // if they lock the panel out.
@@ -374,6 +422,10 @@ func (m *Module) confirm(w http.ResponseWriter, r *http.Request) error {
 		return helperError(err)
 	}
 	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "firewall.confirm", "ok", map[string]any{"pending": q.ID, "kind": st.Pending.Kind})
+	if st.Pending.Kind == "ssh.access" {
+		// The status read above already has the change in place.
+		m.announceSSHAccess(r, st, q.ID)
+	}
 	return api.WriteJSON(w, http.StatusOK, struct{}{})
 }
 

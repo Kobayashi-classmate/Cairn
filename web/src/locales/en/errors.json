@@ -363,7 +363,8 @@
       "unsupported": "This is not possible with the firewall on this system: {reasonText}.",
       "protected": "Port {port} is kept for SSH or the panel, which always stay reachable, so it cannot be used here.",
       "forward_taken": "Another forward already listens on port {port}.",
-      "rollback_failed": "The change could not be rolled back: {detail}. Its rules are still in force."
+      "rollback_failed": "The change could not be rolled back: {detail}. Its rules are still in force.",
+      "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first: {rules}"
     },
     "ssh": {
       "config_invalid": "The SSH configuration is not valid: {output}",
@@ -373,7 +374,8 @@
       "not_listening": "SSH is not listening on port {port}.",
       "port_unreached": "Nobody has connected to port {port} from another host yet, so the old port stays open.",
       "no_keys": "Deleting this key would leave {user} without a usable key while password sign-in is off, so the account could no longer sign in. Add another key or turn on password sign-in first.",
-      "no_login": "Deleting this key would leave no account that can log in over SSH: {user} would have no usable key left, and no other account has a password or key that SSH accepts. Add another key first."
+      "no_login": "Deleting this key would leave no account that can log in over SSH: {user} would have no usable key left, and no other account has a password or key that SSH accepts. Add another key first.",
+      "no_free_port": "Every port from {min} to {max} is in use or reserved; type a port yourself."
     },
     "host": {
       "swap_unsupported": "{reasonText}",
@@ -570,7 +572,8 @@
     "confirm_retry": "The change could not be confirmed yet.",
     "no_pending": "There is no change waiting for confirmation (it was rolled back or has expired).",
     "forward_taken": "Another forward already listens on this port.",
-    "rollback_failed": "The change could not be rolled back; its rules are still in force."
+    "rollback_failed": "The change could not be rolled back; its rules are still in force.",
+    "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first."
   },
   "ssh": {
     "not_installed": "The SSH server is not installed.",
@@ -597,7 +600,8 @@
       "too_many": "The user's authorized_keys file is already larger than 1 MiB; remove keys before adding another.",
       "rsa_short": "This RSA key is shorter than 2048 bits; use a longer RSA key or an Ed25519 key.",
       "not_found": "This key is not authorized (any more)."
-    }
+    },
+    "no_free_port": "No free port is left to pick; type one yourself."
   },
   "host": {
     "hostname_invalid": "Use letters, digits, hyphens and dots, at most 253 characters.",

@@ -5,6 +5,7 @@ package modules_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -295,4 +296,81 @@ func TestHostModule(t *testing.T) {
 	}
 	e.helper.fail(helperapi.ActionSysSourcesRestore, &helperapi.Error{Code: helperapi.CodeSysSrcBackupNotFound})
 	admin.expect(admin.do("POST", "/api/v1/host/sources/restore", map[string]any{"id": "bad"}), 400, "validation.invalid")
+}
+
+// SSH access is a firewall change: step-up protected, checked before it
+// reaches the helper, audited, and announced to every administrator once
+// it is confirmed (not when it is made: it may still be rolled back).
+func TestFirewallSSHAccess(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	pending := helperapi.FirewallPending{ID: "x0123456789abcde", Expires: time.Now().Add(-time.Second).Unix() + helperapi.FirewallConfirmSeconds,
+		Kind: "ssh.access"}
+	e.helper.respond(helperapi.ActionFirewallSSHAccess, helperapi.FirewallChange{Pending: &pending})
+	closed := map[string]any{"mode": "closed"}
+	admin.expect(admin.do("PUT", "/api/v1/firewall/ssh-access", closed), 403, "auth.step_up_required")
+	admin.elevate("")
+	for _, bad := range []map[string]any{
+		{"mode": "nobody"},
+		{"mode": "sources"},
+		{"mode": "sources", "sources": []string{"not an address"}},
+		{"mode": "closed", "sources": []string{"203.0.113.9"}},
+	} {
+		admin.expect(admin.do("PUT", "/api/v1/firewall/ssh-access", bad), 400, "validation.invalid")
+	}
+	if e.helper.called(helperapi.ActionFirewallSSHAccess) {
+		t.Fatal("an invalid request reached the helper")
+	}
+	res := admin.expect(admin.do("PUT", "/api/v1/firewall/ssh-access",
+		map[string]any{"mode": "sources", "sources": []string{" 203.0.113.9 ", "198.51.100.0/24"}}), 200, "")
+	if res.obj("pending")["id"] != pending.ID {
+		t.Fatalf("change %v", res.body)
+	}
+	if q := sentAs[helperapi.FirewallSSHAccess](t, e, helperapi.ActionFirewallSSHAccess); q.Mode != "sources" ||
+		len(q.Sources) != 2 || q.Sources[0] != "203.0.113.9" {
+		t.Fatalf("sent %+v", q)
+	}
+	var params string
+	if err := e.db.QueryRow(`SELECT params FROM audit_log WHERE action = 'firewall.ssh_access'`).Scan(&params); err != nil ||
+		!strings.Contains(params, `"mode":"sources"`) || !strings.Contains(params, "203.0.113.9, 198.51.100.0/24") {
+		t.Fatalf("audit %q %v", params, err)
+	}
+	e.helper.fail(helperapi.ActionFirewallSSHAccess, &helperapi.Error{Code: helperapi.CodeFirewallNotEnabled})
+	admin.expect(admin.do("PUT", "/api/v1/firewall/ssh-access", closed), 409, helperapi.CodeFirewallNotEnabled)
+
+	// Confirmed: announced, with who may reach SSH now.
+	limited, opened := e.published(events.FirewallSSHLimited), e.published(events.FirewallSSHOpened)
+	e.helper.respond(helperapi.ActionFirewallStatus, helperapi.FirewallStatus{Enabled: true, Pending: &pending, SSHPorts: []int{22, 2222},
+		SSHAccess: helperapi.FirewallSSHAccess{Mode: "sources", Sources: []string{"203.0.113.9"}}})
+	admin.expect(admin.do("POST", "/api/v1/firewall/confirm", map[string]any{"id": pending.ID}), 200, "")
+	if ev := limited(); len(ev) != 1 || ev[0].Level != events.Warning || ev[0].Params["user"] != "admin" ||
+		ev[0].Params["ports"] != "22, 2222" || ev[0].Params["sources"] != "203.0.113.9" {
+		t.Fatalf("events %+v", ev)
+	}
+	// Other changes are not.
+	other := helperapi.FirewallPending{ID: "x00000000000000b", Expires: pending.Expires, Kind: "ping"}
+	e.helper.respond(helperapi.ActionFirewallStatus, helperapi.FirewallStatus{Enabled: true, Pending: &other})
+	admin.expect(admin.do("POST", "/api/v1/firewall/confirm", map[string]any{"id": other.ID}), 200, "")
+	if n := len(limited()) + len(opened()); n != 1 {
+		t.Fatalf("events %d", n)
+	}
+}
+
+// A random port is only a suggestion: it needs the manage permission, not
+// a step-up, and starts nothing.
+func TestSSHRandomPort(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	e.helper.respond(helperapi.ActionSSHPortRandom, helperapi.SSHRandomPort{Port: 14321})
+	if r := admin.expect(admin.do("GET", "/api/v1/ssh/port/random", nil), 200, ""); r.body["port"] != float64(14321) {
+		t.Fatalf("port %v", r.body)
+	}
+	e.helper.fail(helperapi.ActionSSHPortRandom, &helperapi.Error{Code: helperapi.CodeSSHNoFreePort})
+	admin.expect(admin.do("GET", "/api/v1/ssh/port/random", nil), 409, helperapi.CodeSSHNoFreePort)
+
+	admin.elevate("")
+	admin.expect(admin.do("POST", "/api/v1/users", map[string]any{"username": "oper", "password": pw, "role": "operator"}), 201, "")
+	op := e.client()
+	op.expect(op.login("oper", pw), 200, "")
+	op.expect(op.do("GET", "/api/v1/ssh/port/random", nil), 403, "auth.forbidden")
 }
