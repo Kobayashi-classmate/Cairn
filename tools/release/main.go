@@ -115,8 +115,10 @@ Key ID:     %s
 
 Next steps:
   1. Add the public key as a line to internal/cloud/trusted_keys.txt and commit it.
-  2. Store the private key file's content as the GitHub Actions secret
-     CAIRN_RELEASE_KEY of the repository (Settings > Secrets and variables).
+  2. Store the private key file's content as the secret CAIRN_RELEASE_KEY
+     of the "release" environment (Settings > Environments), not as a
+     repository secret; .github/workflows/release.yml lists the settings
+     that environment needs.
 `, *file, base64.StdEncoding.EncodeToString(pub), cloud.KeyID(pub))
 	return err
 }
