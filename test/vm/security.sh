@@ -15,7 +15,8 @@
 # (let through by the panel itself within a minute, only adding, and not
 # while the firewall is off; another user's listener named sshd is no SSH
 # port), sshd -T's format, keys added and made on the server, the login
-# log (and lines forged into it), nobody locked out by a setting or a
+# log (and lines forged into it), who is signed in (and ending one of
+# them, an SSH tunnel to the panel marked), nobody locked out by a setting or a
 # deleted key; host name, time zone, swap, updates (the package manager in
 # a unit of its own, which outlives a helper restart, a job waiting for it
 # shown queued with what it waits for, can be canceled, and keeps the
@@ -1203,6 +1204,99 @@ code=$(api -o /dev/null -w '%{http_code}' -X DELETE "$base/api/v1/notify/channel
 [ "$code" = 204 ] || fail "deleting the notification channel: $code"
 kill "$hookpid" 2>/dev/null || true
 step "SSH: logins from another host (accepted, wrong password, unknown user) from sshd's unit as root or sshd (${comms% }), in the log, ssh.login sent; forged sshd lines in neither"
+
+# Who is signed in over SSH (Q-019): three connections of sshsess from the
+# other host that stay open, one with a terminal (ssh -tt, its input kept
+# open by a pipe), one running a command without one, and one forwarding a
+# port of the other host to the panel (no session at all). The list has
+# all three, from 10.99.0.2 with their ports, the terminal on the first
+# only; a request reaching the panel through the forward sees that
+# session marked as its tunnel. Each is ended through the API (step-up
+# protected), its connection closes, it leaves the list, the audit log
+# names it; ending one again finds nothing.
+useradd -m -s /bin/bash sshsess
+echo 'sshsess:Vm-Sess-Pass-1' | chpasswd
+netns_up
+ip netns exec cairn-probe ip link set lo up
+undo="pkill -f 'sshsess@10.99.0.1' || true; pkill -f '^sleep 611\$' || true; netns_down; loginctl terminate-user sshsess 2>/dev/null || true; userdel -r sshsess 2>/dev/null || true"
+sshbg() { # log ssh-arguments...: a connection of sshsess from the other host, until it ends
+	local log=$1
+	shift
+	CAIRN_VM_PW=Vm-Sess-Pass-1 SSH_ASKPASS=/root/cairn-vm-askpass SSH_ASKPASS_REQUIRE=force DISPLAY=none \
+		ip netns exec cairn-probe ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+		-o ConnectTimeout=20 -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 \
+		"$@" >"$log" 2>&1
+}
+# A process that has not exited (an exited child not yet reaped is a zombie).
+running() { [ -n "$(ps -o stat= -p "$1" 2>/dev/null | grep -v '^Z')" ]; }
+# The sessions of sshsess in a list: id address port tty (- for none)
+# tunnel sameAddress started, one per line.
+sess_list() {
+	python3 -c '
+import json, sys
+for s in json.load(sys.stdin)["sessions"]:
+    if s["user"] == "sshsess":
+        print(s["id"], s["address"], s["port"], s["tty"] or "-", s["tunnel"], s["sameAddress"], s["started"])'
+}
+sleep 611 | sshbg /root/sess-tty.log -tt sshsess@10.99.0.1 sleep 300 &
+p_tty=$!
+sshbg /root/sess-notty.log -n sshsess@10.99.0.1 sleep 300 &
+p_notty=$!
+sshbg /root/sess-fwd.log -n -N -L "127.0.0.1:18443:127.0.0.1:$port" sshsess@10.99.0.1 &
+p_fwd=$!
+t_sess=$(date +%s)
+for _ in $(seq 30); do
+	api "$base/api/v1/ssh/sessions" | sess_list >/root/sess.txt 2>/dev/null || true
+	[ "$(grep -c . /root/sess.txt)" -ge 3 ] && break
+	sleep 1
+done
+[ "$(grep -c . /root/sess.txt)" = 3 ] ||
+	fail "sessions of sshsess: $(cat /root/sess.txt); all: $(api "$base/api/v1/ssh/sessions"); loginctl: $(loginctl list-sessions --no-legend 2>&1 | tr '\n' ';'); clients: $(cat /root/sess-*.log 2>&1 | tr '\n' ' ')"
+[ -z "$(awk -v now="$(date +%s)" -v t0="$t_sess" '$2 != "10.99.0.2" || $3 < 1024 || $5 != "False" || $6 != "False" || $7 < t0 - 5 || $7 > now + 5' /root/sess.txt)" ] ||
+	fail "the sessions' address, port, marks or start: $(cat /root/sess.txt) (started from $t_sess)"
+[ "$(awk '$4 ~ /^pts\/[0-9]+$/' /root/sess.txt | grep -c .)" = 1 ] && [ "$(awk '$4 == "-"' /root/sess.txt | grep -c .)" = 2 ] ||
+	fail "one session with a terminal, two without: $(cat /root/sess.txt)"
+ids=$(awk '{print $1}' /root/sess.txt | tr '\n' ' ')
+# Through the forward, the panel sees a connection from 127.0.0.1 made by
+# sshd: the forwarding session is the request's tunnel.
+for _ in $(seq 10); do
+	ip netns exec cairn-probe curl -sk -m 20 -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' \
+		"https://127.0.0.1:18443/api/v1/ssh/sessions" >/root/sess-via.json 2>/dev/null && break
+	sleep 1
+done
+sess_list </root/sess-via.json >/root/sess-via.txt 2>/dev/null || fail "the list through the forward: $(cat /root/sess-via.json) $(cat /root/sess-fwd.log)"
+[ "$(awk '$5 == "True"' /root/sess-via.txt | grep -c .)" = 1 ] && [ "$(awk '$5 == "True" {print $4}' /root/sess-via.txt)" = - ] ||
+	fail "the forwarding session is not the request's tunnel: $(cat /root/sess-via.txt)"
+fwd_id=$(awk '$5 == "True" {print $1}' /root/sess-via.txt)
+tty_id=$(awk '$4 != "-" {print $1}' /root/sess.txt)
+notty_id=$(awk '$4 == "-" && $1 != "'"$fwd_id"'" {print $1}' /root/sess.txt)
+[ -n "$tty_id" ] && [ -n "$notty_id" ] && [ -n "$fwd_id" ] || fail "sessions $(cat /root/sess.txt), tunnel $fwd_id"
+for which in "$tty_id $p_tty /root/sess-tty.log" "$notty_id $p_notty /root/sess-notty.log" "$fwd_id $p_fwd /root/sess-fwd.log"; do
+	read -r id pid log <<<"$which"
+	r=$(api -X DELETE "$base/api/v1/ssh/sessions/$id")
+	printf '%s' "$r" | json 'd["session"]["user"], d["session"]["address"]' | grep_q "^('sshsess', '10.99.0.2')$" || fail "ending $id: $r"
+	for _ in $(seq 20); do running "$pid" || break; sleep 1; done
+	! running "$pid" || fail "the connection of $id is still open: $(cat "$log"); $(ps -ef | grep -E 'sshd|sshsess' | grep -v grep | tr '\n' ';')"
+	for _ in $(seq 10); do api "$base/api/v1/ssh/sessions" | sess_list | grep_q "^$id " || break; sleep 1; done
+	! api "$base/api/v1/ssh/sessions" | sess_list | grep_q "^$id " || fail "$id is still listed after it ended"
+done
+[ "$(api "$base/api/v1/audit?action=ssh.session_end&since=$t_sess&limit=10" |
+	json '" ".join(sorted(e["params"]["session"] for e in d["entries"] if e["result"] == "ok" and e["username"] == "admin" and e["params"]["user"] == "sshsess"))')" = \
+	"$(printf '%s\n' $ids | sort | tr '\n' ' ' | sed 's/ $//')" ] ||
+	fail "the audit log of the ended sessions: $(api "$base/api/v1/audit?action=ssh.session_end&since=$t_sess&limit=10")"
+code=$(api -o /root/sess-again.json -w '%{http_code}' -X DELETE "$base/api/v1/ssh/sessions/$tty_id")
+[ "$code" = 404 ] && grep_q '"ssh.session_not_found"' /root/sess-again.json || fail "ending $tty_id again: $code $(cat /root/sess-again.json)"
+pkill -f 'sshsess@10.99.0.1' || true
+pkill -f '^sleep 611$' || true
+netns_down
+for _ in $(seq 30); do
+	loginctl terminate-user sshsess 2>/dev/null || true
+	userdel -r sshsess 2>/dev/null && break
+	sleep 1
+done
+undo=""
+! id sshsess >/dev/null 2>&1 || fail "sshsess is still there: $(ps -o pid,comm -u sshsess 2>&1 | tr '\n' ' ')"
+step "SSH sessions: three of another host listed (address, port, a terminal on one, the forwarding one the tunnel of a request through it), each ended through the API with step-up, its connection closed and audited"
 
 # Nobody is locked out (ACC-064): with root the only account that could
 # log in (a password, no key), root login "no" or "keys only" is refused
