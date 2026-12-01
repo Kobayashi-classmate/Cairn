@@ -102,7 +102,8 @@
       "step_up": "Changed re-authentication for sensitive operations",
       "panel_port": "Moved the panel to port {port}",
       "panel_port_confirm": "Confirmed the move of the panel to port {port}",
-      "panel_port_rollback": "Put the panel back on port {port}: the move to port {unconfirmed} was not confirmed in time"
+      "panel_port_rollback": "Put the panel back on port {port}: the move to port {unconfirmed} was not confirmed in time",
+      "entry": "Changed the panel's entry address"
     },
     "notify": {
       "channel_create": "Added notification channel {name}",
@@ -402,6 +403,10 @@
       "step_up": {
         "enable": "Turned on re-authentication for sensitive operations",
         "disable": "Turned off re-authentication for sensitive operations"
+      },
+      "entry": {
+        "enable": "Set a new entry address for the panel",
+        "disable": "Removed the panel's entry address"
       }
     }
   },

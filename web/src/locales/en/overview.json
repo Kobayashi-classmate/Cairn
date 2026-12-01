@@ -92,6 +92,9 @@
     },
     "firewall": {
       "off": "The firewall is off, so incoming connections are not filtered."
+    },
+    "panel": {
+      "entry_off": "The panel has no entry address: anyone who finds its port sees the sign-in page. Set one to hide the panel."
     }
   },
   "noticeAction": {
@@ -100,6 +103,7 @@
     "backups": "View backups",
     "sites": "View sites",
     "firewall": "View firewall",
+    "panel": "Set entry address",
     "default": "Open"
   }
 }

@@ -160,6 +160,27 @@
     "enabled": "Sensitive operations ask you to confirm your identity again.",
     "disabled": "Sensitive operations no longer ask you to confirm your identity."
   },
+  "entry": {
+    "title": "Entry address",
+    "description": "With an entry address, the panel answers only browsers that opened that address first; everyone else gets a plain “not found”, so a scanner cannot tell that a panel runs here. API tokens work without it.",
+    "current": "Address",
+    "off": "Not set: the panel answers at any address of this server.",
+    "offWarning": "Without an entry address, anyone who finds the panel's port sees its sign-in page. Set one, and keep the new address somewhere safe.",
+    "masked": "Address hidden",
+    "show": "Show address",
+    "hide": "Hide address",
+    "copy": "Copy address",
+    "generate": "Generate new address",
+    "custom": "Set custom address",
+    "customLabel": "Entry path",
+    "customHint": "6 to 64 characters: letters, digits, “-” and “_”, and not the name of a panel page.",
+    "save": "Use this path",
+    "confirmTitle": "Change the entry address?",
+    "confirmDescription": "The panel will answer only at the address below. The old address stops working at once, in every browser, and this browser moves to the new one. If you lose it, run “sudo cairn panel-url” on the server.",
+    "confirmSaved": "I have saved the new address",
+    "confirmLabel": "Change address",
+    "changed": "Entry address changed."
+  },
   "navLabel": "Settings categories",
   "group": {
     "personal": "Personal",

@@ -18,8 +18,12 @@ export interface ConfirmOptions {
   destructive?: boolean
   /** The user types this exact text (a site's primary domain) to enable the button. */
   typeToConfirm?: string
-  /** An extra choice shown as a checkbox, such as "Also delete the files". */
-  option?: { label: string; checked?: boolean }
+  /**
+   * An extra choice shown as a checkbox, such as "Also delete the files".
+   * With `required`, the confirming button waits for it to be ticked ("I
+   * have saved the new address").
+   */
+  option?: { label: string; checked?: boolean; required?: boolean }
   /**
    * Runs when confirmed. The dialog stays open with a busy button until it
    * settles; an error is shown in the dialog, which stays open. A declined

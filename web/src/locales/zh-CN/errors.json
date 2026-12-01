@@ -118,7 +118,9 @@
       "trash_id": "{field}不是回收站里的条目。",
       "upload_id": "{field}不是上传任务。",
       "tus": "上传请求的格式不对。",
-      "tus_metadata": "上传请求没有正确给出文件名和所在目录。"
+      "tus_metadata": "上传请求没有正确给出文件名和所在目录。",
+      "entry": "{field}须为 6 到 64 个字符，只能包含字母、数字、“-”和“_”。",
+      "entry_reserved": "{field}与面板的页面同名，请换一个。"
     }
   },
   "locale": {

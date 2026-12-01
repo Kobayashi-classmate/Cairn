@@ -87,10 +87,13 @@ export function checkStatusLabel(status: OverviewCheck['status']): string {
 
 /**
  * Where a finding is dealt with, when that page is in the user's menu.
- * Two-step verification lives on the user's own security settings.
+ * Two-step verification lives on the user's own security settings, the
+ * entry address on the panel's general settings.
  */
 export function findingLocation(check: OverviewCheck, navRoutes: ReadonlySet<string>): RouteLocationRaw | null {
   if (check.code.startsWith('auth.')) return { name: 'settings-security' }
+  // The entry address is set where the panel's own settings are.
+  if (check.code === 'panel.entry_off') return { name: 'settings-panel' }
   if (!check.route) return null
   if (check.route === 'settings') return { name: 'settings' }
   return navRoutes.has(check.route) ? { name: check.route } : null

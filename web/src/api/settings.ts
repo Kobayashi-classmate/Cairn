@@ -121,3 +121,17 @@ export function movePanel(port: number): Promise<PanelMove> {
 export function confirmPanelMove(id: string, token: string): Promise<void> {
   return api.post<void>('/settings/panel-port/confirm', { id, token })
 }
+
+/** The panel's secret entry path; "" when it has none (`settings.manage`, browser sessions). */
+export async function fetchEntry(): Promise<string> {
+  return (await api.get<{ entry: string }>('/settings/entry')).entry
+}
+
+/**
+ * Sets the entry path ("" removes it; `settings.manage`, step-up). The old
+ * path and every browser's entry cookie stop working at once; this browser
+ * gets a cookie for the new path with the answer.
+ */
+export async function saveEntry(entry: string): Promise<string> {
+  return (await api.put<{ entry: string }>('/settings/entry', { entry })).entry
+}

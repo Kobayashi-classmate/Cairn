@@ -118,7 +118,9 @@
       "trash_id": "{field} is not an entry in the trash.",
       "upload_id": "{field} is not an upload.",
       "tus": "The upload request is not in the expected format.",
-      "tus_metadata": "The upload request does not name the file and its directory correctly."
+      "tus_metadata": "The upload request does not name the file and its directory correctly.",
+      "entry": "{field} must be 6 to 64 characters: letters, digits, “-” and “_”.",
+      "entry_reserved": "{field} is the name of a panel page; choose another."
     }
   },
   "locale": {

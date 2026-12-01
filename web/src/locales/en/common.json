@@ -87,6 +87,7 @@
     "expiresInDays": "Expires",
     "baseUrl": "Service address",
     "channel": "Release channel",
+    "entry": "Entry path",
     "source": "Download source",
     "downloadPolicy": "Download sources",
     "items": "Software to check",

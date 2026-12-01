@@ -53,7 +53,12 @@ const confirmLabel = computed(() => {
   return typeof label === 'function' ? label(checked.value) : (label ?? '')
 })
 
-const typedOk = computed(() => !options.value?.typeToConfirm || typed.value.trim() === options.value.typeToConfirm)
+/** Typed what it asks for, and ticked the box it requires. */
+const ready = computed(
+  () =>
+    (!options.value?.typeToConfirm || typed.value.trim() === options.value.typeToConfirm) &&
+    (!options.value?.option?.required || checked.value),
+)
 
 function finish(confirmed: boolean) {
   const request = confirmRequest.value
@@ -73,7 +78,7 @@ function onOpenChange(value: boolean) {
 
 async function confirm() {
   const current = options.value
-  if (!current || !typedOk.value || running.value) return
+  if (!current || !ready.value || running.value) return
   if (!current.run) {
     finish(true)
     return
@@ -151,7 +156,7 @@ async function confirm() {
             type="submit"
             :variant="options.destructive ? 'destructive' : 'default'"
             class="max-md:h-11"
-            :disabled="!typedOk || running"
+            :disabled="!ready || running"
           >
             <LoaderCircle v-if="running" class="animate-spin" aria-hidden="true" />
             {{ confirmLabel }}
