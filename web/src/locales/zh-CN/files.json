@@ -15,6 +15,14 @@
     "entries": "{count} 个条目"
   },
   "breadcrumb": "文件夹路径",
+  "pathEdit": {
+    "label": "要打开的路径",
+    "edit": "输入路径",
+    "notAbsolute": "请输入以 / 开头的完整路径。",
+    "invalid": "这不是有效的路径。",
+    "outside": "{path} 不在你可以打开的位置内。",
+    "outsideFullDisk": "{path} 不在当前可打开的位置内。开启全盘访问后才能打开。"
+  },
   "folderLabel": "{path} 的内容",
   "tableLabel": "文件和文件夹",
   "filter": "在当前目录中筛选",

@@ -58,6 +58,8 @@ const emit = defineEmits<{
   open: [entry: FileEntry]
   navigate: [path: string]
   go: [root: string, path: string]
+  /** A typed path: its root, the path in it, and whether it is a file. */
+  locate: [root: string, path: string, file: boolean]
   action: [key: FileActionKey, entries: FileEntry[]]
   upload: [files: File[]]
   choose: []
@@ -230,7 +232,12 @@ const toolButton = 'max-md:size-11'
         >
           <ArrowUp aria-hidden="true" />
         </Button>
-        <FileBreadcrumb :root="root" :path="path" @navigate="(next: string) => emit('navigate', next)" />
+        <FileBreadcrumb
+          :root="root"
+          :path="path"
+          @navigate="(next: string) => emit('navigate', next)"
+          @locate="(target: string, next: string, file: boolean) => emit('locate', target, next, file)"
+        />
       </div>
       <div class="flex min-w-0 flex-[1_1_auto] flex-wrap items-center justify-end gap-1.5">
         <label

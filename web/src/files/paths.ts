@@ -61,6 +61,57 @@ export function isFilePath(path: string): boolean {
   return path.split('/').every(isFileName)
 }
 
+/**
+ * An absolute path as typed, cleaned like Go's path.Clean ("//", "." and
+ * a trailing "/" dropped, ".." taking the name before it away, never above
+ * "/"); null when it does not start with "/".
+ */
+export function cleanAbsolute(typed: string): string | null {
+  const text = typed.trim()
+  if (!text.startsWith('/')) return null
+  const names: string[] = []
+  for (const name of text.split('/')) {
+    if (name === '' || name === '.') continue
+    if (name === '..') names.pop()
+    else names.push(name)
+  }
+  return `/${names.join('/')}`
+}
+
+/** Where a typed path is: a root and the path in it, or why there is none. */
+export type PathLocation =
+  | { kind: 'found'; root: string; path: string }
+  /** Not absolute, or a name no entry can have. */
+  | { kind: 'invalid' }
+  /** In none of the roots given. */
+  | { kind: 'outside' }
+
+/**
+ * The root an absolute path lies in, among `roots` (the ones the account
+ * may open), and the path relative to it. The root with the longest
+ * matching path wins, so "/srv/www/shop" is in the sites root also while
+ * the whole disk is open.
+ */
+export function locatePath(typed: string, roots: readonly { id: string; path: string }[]): PathLocation {
+  const clean = cleanAbsolute(typed)
+  if (clean === null) return { kind: 'invalid' }
+  let best: { root: string; path: string } | null = null
+  let bestLength = -1
+  for (const root of roots) {
+    const base = cleanAbsolute(root.path)
+    if (base === null || base.length <= bestLength) continue
+    let rest: string | null = null
+    if (base === '/') rest = clean.slice(1)
+    else if (clean === base) rest = ''
+    else if (clean.startsWith(`${base}/`)) rest = clean.slice(base.length + 1)
+    if (rest === null) continue
+    best = { root: root.id, path: rest }
+    bestLength = base.length
+  }
+  if (!best) return { kind: 'outside' }
+  return isFilePath(best.path) ? { kind: 'found', ...best } : { kind: 'invalid' }
+}
+
 /** Lower-case extension including archive double extensions ("tar.gz"). */
 export function extensionOf(name: string): string {
   const lower = name.toLowerCase()

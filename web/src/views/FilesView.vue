@@ -241,6 +241,16 @@ async function openEntry(entry: FileEntry) {
   else openFile(entry.path)
 }
 
+/** A path typed into the breadcrumb: a folder opens, a file opens in its folder. */
+async function locate(target: string, where: string, file: boolean) {
+  if (!file) {
+    go(target, where)
+    return
+  }
+  await router.push({ query: folderQuery(target, parentPath(where)) })
+  openFile(where)
+}
+
 async function pickMatch(match: FileMatch) {
   const current = root.value
   if (!current) return
@@ -509,6 +519,7 @@ watch(
           @open="openEntry"
           @navigate="(next: string) => go(root!, next)"
           @go="go"
+          @locate="locate"
           @action="onAction"
           @upload="startUpload"
           @choose="chooseFiles"

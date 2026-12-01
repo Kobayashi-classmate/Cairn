@@ -15,6 +15,14 @@
     "entries": "{count} entry | {count} entries"
   },
   "breadcrumb": "Folder path",
+  "pathEdit": {
+    "label": "Path to open",
+    "edit": "Type a path",
+    "notAbsolute": "Type a full path that starts with /.",
+    "invalid": "This is not a valid path.",
+    "outside": "{path} is outside the locations you can open.",
+    "outsideFullDisk": "{path} is outside the locations open now. Turn on full-disk access to open it."
+  },
   "folderLabel": "Contents of {path}",
   "tableLabel": "Files and folders",
   "filter": "Filter this folder",
