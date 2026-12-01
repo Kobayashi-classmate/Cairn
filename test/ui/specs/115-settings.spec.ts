@@ -11,7 +11,7 @@
 // notifications (a channel's test message, which fails to an unreachable
 // address and says so). Everything changed is put back.
 import { expect, test, type Page } from '@playwright/test'
-import { ADMIN, ApiSession, api, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
+import { ADMIN, ApiSession, api, ENTRY, enterApi, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
 
 const lang: Lang = 'en'
 const CHANNEL = 'ui-acc-webhook'
@@ -147,6 +147,7 @@ test('API tokens: the secret shows once, works for reads, is refused where re-au
   await expect(page.getByText(TOKEN, { exact: true })).toBeVisible()
   expect(await page.content()).not.toContain(secret)
 
+  // A valid token passes the entry gate without its cookie: `request` has none.
   const base = process.env.CAIRN_URL ?? 'https://127.0.0.1:28443'
   const auth = { Authorization: `Bearer ${secret}` }
   expect((await request.get(`${base}/api/v1/system/overview`, { headers: auth, ignoreHTTPSErrors: true })).status()).toBe(200)
@@ -161,7 +162,15 @@ test('API tokens: the secret shows once, works for reads, is refused where re-au
     .click()
   // Exact: the closing confirmation's title names the token too.
   await expect(page.getByText(TOKEN, { exact: true })).toBeHidden()
-  expect((await request.get(`${base}/api/v1/system/overview`, { headers: auth, ignoreHTTPSErrors: true })).status()).toBe(401)
+  // Revoked, the token no longer passes the entry gate (its plain 404);
+  // with the gate's cookie the request reaches the API, which refuses the
+  // token itself (401).
+  const revoked = () => request.get(`${base}/api/v1/system/overview`, { headers: auth, ignoreHTTPSErrors: true })
+  if (ENTRY) {
+    expect((await revoked()).status()).toBe(404)
+    await enterApi(request)
+  }
+  expect((await revoked()).status()).toBe(401)
   expect(errors).toEqual([])
 })
 

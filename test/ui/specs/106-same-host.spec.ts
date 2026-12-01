@@ -16,6 +16,8 @@ const lang: Lang = 'zh-CN'
 accountLocale(lang)
 
 const port = new URL(process.env.CAIRN_URL ?? 'https://127.0.0.1:28443').port || '443'
+// signIn passes the entry gate by this name (its cookie is per host name);
+// ApiSession keeps to CAIRN_URL and passes it there.
 test.use({
   baseURL: `https://${HOST}:${port}`,
   launchOptions: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`] },

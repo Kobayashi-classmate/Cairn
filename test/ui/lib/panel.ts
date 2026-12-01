@@ -2,7 +2,8 @@
 //
 // Shared helpers of the browser tests: the UI's own texts (from
 // web/src/locales, so that a test finds a button by what it says in either
-// language), signing in, and the console errors a page logged.
+// language), passing the entry gate, signing in, and the console errors a
+// page logged.
 import { createHmac } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,6 +11,27 @@ import { expect, request, test, type APIRequestContext, type Page } from '@playw
 
 // The account accept.sh sets up (test/vm/accept.sh).
 export const ADMIN = { username: 'admin', password: 'vm-test-password-1' }
+
+// The panel's secret entry path, read from the VM's configuration by
+// run.sh; empty when the panel has none. Until a visit to /<entry> has set
+// its cookie, the panel answers every request with a plain 404.
+export const ENTRY = process.env.CAIRN_ENTRY ?? ''
+
+// The entry cookie is per host name: a browser context passes the gate by
+// the name it opens the panel with (the page's baseURL).
+export async function enter(page: Page, entry = ENTRY): Promise<void> {
+  if (!entry) return
+  // The path answers 303 to "/", where the panel's page loads.
+  const r = await page.goto('/' + entry)
+  if (!r || r.status() >= 400) throw new Error(`the entry path /${entry} answered ${r?.status()}`)
+}
+
+// The same for a request context of its own (it keeps its cookies).
+export async function enterApi(ctx: APIRequestContext, entry = ENTRY): Promise<void> {
+  if (!entry) return
+  const r = await ctx.get('/' + entry, { maxRedirects: 0 })
+  if (r.status() !== 303) throw new Error(`the entry path /${entry} answered ${r.status()}, not 303`)
+}
 
 export type Lang = 'en' | 'zh-CN'
 
@@ -91,6 +113,7 @@ export async function prefer(page: Page, opts: { lang?: Lang; theme?: 'light' | 
 }
 
 export async function signIn(page: Page, lang: Lang = 'en', who = ADMIN) {
+  await enter(page)
   await page.goto('/login')
   await page.getByLabel(t(lang, 'common.field.username'), { exact: true }).fill(who.username)
   await page.getByLabel(t(lang, 'common.field.password'), { exact: true }).fill(who.password)
@@ -172,28 +195,41 @@ export async function api<T = any>(page: Page, method: string, path: string, bod
 }
 
 // A session of its own, outside any page: for preparing and cleaning up
-// what a test changes, also after the page failed.
+// what a test changes, also after the page failed. It passes the entry
+// gate (`entry`, ENTRY by default) before it signs in.
 export class ApiSession {
   private constructor(
     private readonly ctx: APIRequestContext,
     private readonly key: string,
   ) {}
 
-  static async open(who = ADMIN, totpSecret?: string): Promise<ApiSession> {
+  static async open(who = ADMIN, totpSecret?: string, entry = ENTRY): Promise<ApiSession> {
     const ctx = await request.newContext({
       baseURL: process.env.CAIRN_URL ?? 'https://127.0.0.1:28443',
       ignoreHTTPSErrors: true,
     })
-    const headers = { 'X-Cairn-Request': '1' }
-    let r = await ctx.post('/api/v1/auth/login', { headers, data: { username: who.username, password: who.password } })
-    let body = await r.json()
-    if (body.mfaRequired) {
-      if (!totpSecret) throw new Error(`${who.username} needs a TOTP code`)
-      r = await ctx.post('/api/v1/auth/login/mfa', { headers, data: { mfaToken: body.mfaToken, code: await freshTotp(totpSecret) } })
-      body = await r.json()
+    try {
+      await enterApi(ctx, entry)
+      const headers = { 'X-Cairn-Request': '1' }
+      let r = await ctx.post('/api/v1/auth/login', { headers, data: { username: who.username, password: who.password } })
+      let body = await r.json()
+      if (body.mfaRequired) {
+        if (!totpSecret) throw new Error(`${who.username} needs a TOTP code`)
+        r = await ctx.post('/api/v1/auth/login/mfa', { headers, data: { mfaToken: body.mfaToken, code: await freshTotp(totpSecret) } })
+        body = await r.json()
+      }
+      if (!r.ok() || !body.sessionKey) throw new Error(`sign-in of ${who.username} failed: ${r.status()} ${JSON.stringify(body)}`)
+      return new ApiSession(ctx, body.sessionKey)
+    } catch (e) {
+      await ctx.dispose()
+      throw e
     }
-    if (!r.ok() || !body.sessionKey) throw new Error(`sign-in of ${who.username} failed: ${r.status()} ${JSON.stringify(body)}`)
-    return new ApiSession(ctx, body.sessionKey)
+  }
+
+  // Passes the gate of another entry path with this session's cookies (the
+  // session stays signed in; only the entry cookie is new).
+  async enter(entry: string): Promise<void> {
+    await enterApi(this.ctx, entry)
   }
 
   async call<T = any>(method: string, path: string, data?: unknown): Promise<ApiAnswer<T>> {
