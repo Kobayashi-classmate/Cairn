@@ -47,3 +47,23 @@ jobs:
         run: npm run check:locales
       - run: npm run typecheck
       - run: npm run build
+
+  # The release workflow's build job, as the runner user: the packages are
+  # otherwise built only when a version tag is pushed.
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          make web
+          for arch in amd64 arm64; do
+            make go package ARCH=$arch VERSION=0.0.0-rc.1 GOPROXY=https://proxy.golang.org,direct
+          done
+      - name: Packages
+        run: |
+          printf '%s\n' cairn_0.0.0~rc.1-1_amd64.deb cairn_0.0.0~rc.1-1_arm64.deb \
+            cairn-0.0.0~rc.1-1.x86_64.rpm cairn-0.0.0~rc.1-1.aarch64.rpm | sort >"$RUNNER_TEMP/expected"
+          (cd dist && ls cairn_*.deb cairn-*.rpm | sort) | diff "$RUNNER_TEMP/expected" -
