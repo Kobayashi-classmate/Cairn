@@ -30,6 +30,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/auth"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/config"
+	"github.com/Kobayashi-classmate/Cairn/internal/entry"
 	"github.com/Kobayashi-classmate/Cairn/internal/events"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/i18n"
@@ -181,6 +182,9 @@ type env struct {
 	resolver *testResolver
 	// coreLog holds what the core module (sign-in, setup) logged.
 	coreLog *syncBuffer
+	// gate is the entry gate in front of the API, open (no entry path)
+	// unless a test sets one.
+	gate *entry.Gate
 }
 
 // syncBuffer is a log destination tests read while the server writes.
@@ -250,7 +254,12 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	if err := settings.LoadStepUp(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
-	router := api.NewRouter(core.Authenticator(db), log)
+	authenticate := core.Authenticator(db)
+	gate := entry.New(box.MACKey(entry.MACPurpose), "", func(r *http.Request) bool {
+		p, err := authenticate(r)
+		return err == nil && p.IsToken()
+	})
+	router := api.NewRouter(authenticate, log)
 	router.SetStepUpRequired(settings.StepUpRequired)
 	registry := module.NewRegistry(db)
 	coreLog := &syncBuffer{}
@@ -269,7 +278,8 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	softwareMod := &softwaremod.Module{Catalog: software, Jobs: jobManager, Helper: h, DB: db, Log: log,
 		Release: "debian-13", Chain: []string{"debian-13", "debian"}, Arch: "amd64"}
 	registry.Add(
-		&core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry},
+		&core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry,
+			Entry: gate},
 		&system.Module{Metrics: metrics.NewCollector(time.Second, 10, log)},
 		softwareMod,
 		sitesMod,
@@ -297,13 +307,13 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	registry.Mount(router)
 	router.Handle("GET /api/v1/openapi.json", router.ServeOpenAPI("Cairn API", "test"),
 		api.Require(authz.Self), api.Doc("meta", "This OpenAPI document"))
-	srv := httptest.NewUnstartedServer(api.SecurityHeaders(api.Recover(log, router)))
+	srv := httptest.NewUnstartedServer(api.SecurityHeaders(api.Recover(log, gate.Handler(router))))
 	srv.Config.ConnContext = api.ConnContext
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, sites: sitesMod,
 		files: filesMod, terminal: termMod, cron: cronMod, backups: backupsMod, firewall: firewallMod, ssh: sshMod, dataDir: dataDir, modules: registry, jobs: jobManager,
-		resolver: resolver, coreLog: coreLog}
+		resolver: resolver, coreLog: coreLog, gate: gate}
 }
 
 // client is one browser tab: its own cookie jar and, once signed in, the

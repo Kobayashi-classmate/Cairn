@@ -13,7 +13,9 @@ package secrets
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -35,6 +37,9 @@ var ErrOpen = errors.New("secrets: cannot decrypt value")
 // Box seals and opens values.
 type Box struct {
 	aead cipher.AEAD
+	// mac is the root of the keys MACKey derives, itself derived from the
+	// master key, so that the master key is never used for two things.
+	mac []byte
 }
 
 // New returns a Box for a 32-byte key.
@@ -50,7 +55,20 @@ func New(key []byte) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Box{aead: aead}, nil
+	return &Box{aead: aead, mac: derive(key, "cairn/secrets/mac/v1")}, nil
+}
+
+func derive(key []byte, label string) []byte {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(label))
+	return h.Sum(nil)
+}
+
+// MACKey returns a 32-byte key for message authentication codes (HMAC)
+// that the installation keeps across restarts, one per purpose (for
+// example "entry-cookie"): values signed with it need nothing stored.
+func (b *Box) MACKey(purpose string) []byte {
+	return derive(b.mac, purpose)
 }
 
 // LoadOrCreate returns the Box for the installation. It prefers the systemd

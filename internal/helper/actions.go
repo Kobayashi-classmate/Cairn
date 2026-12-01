@@ -52,4 +52,19 @@ func RegisterCore(r *Registry, d Deps) {
 		d.Log.Info("cloud settings changed", "enabled", req.Enabled, "base_url", req.BaseURL, "channel", req.Channel, "user", c.Username)
 		return helperapi.Empty{}, nil
 	})
+
+	Register(r, helperapi.ActionSetEntry, func(_ context.Context, c helperapi.Caller, req helperapi.SetEntryRequest) (helperapi.Empty, error) {
+		cfg, err := config.Load(d.ConfigPath)
+		if err != nil {
+			return helperapi.Empty{}, err
+		}
+		cfg.Security.Entry = req.Entry
+		if err := config.Save(d.ConfigPath, cfg, 0o640, 0, d.ConfigGID); err != nil {
+			return helperapi.Empty{}, err
+		}
+		// Never the path itself: the journal is readable by more people
+		// than the panel's administrators.
+		d.Log.Info("panel entry address changed", "set", req.Entry != "", "user", c.Username, "source", c.Source)
+		return helperapi.Empty{}, nil
+	})
 }

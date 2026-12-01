@@ -38,6 +38,8 @@ Commands:
   reset-password    reset a user's password and end their sessions (API tokens stay valid)
   reset-2fa         turn off a user's two-step sign-in (lost phone and codes)
   reset-panel-cert  serve the panel's self-signed certificate again (browsers refuse the one set)
+  panel-url         print the panel's address, with its secret entry path
+  reset-entry       give the panel a new random entry path (--off: remove it)
 
 Run "cairn <command> -h" for the flags of a command.
 `
@@ -86,6 +88,19 @@ func main() {
 		app, err = newCLI("reset-panel-cert", args, nil)
 		if err == nil {
 			err = app.resetPanelCert()
+		}
+	case "panel-url":
+		app, err = newCLI("panel-url", args, nil)
+		if err == nil {
+			err = app.panelURL()
+		}
+	case "reset-entry":
+		var off bool
+		app, err = newCLI("reset-entry", args, func(f *flag.FlagSet) {
+			f.BoolVar(&off, "off", false, "remove the entry path: the panel answers at any address again")
+		})
+		if err == nil {
+			err = app.resetEntry(off)
 		}
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -208,9 +223,35 @@ func (c *cli) setupLink() error {
 	if err != nil {
 		return err
 	}
-	host, port, err := net.SplitHostPort(c.cfg.Server.Listen)
+	bases, err := c.panelBases()
 	if err != nil {
 		return err
+	}
+	fmt.Println(c.t("cli.setup_link.intro", map[string]any{"Minutes": int(auth.SetupTokenTTL.Minutes())}))
+	fmt.Println()
+	for _, b := range bases {
+		// Through the entry path, when there is one: it lets the browser
+		// in and keeps the token on the way to the setup page.
+		if e := c.cfg.Security.Entry; e != "" {
+			fmt.Printf("  %s/%s?token=%s\n", b, e, token)
+		} else {
+			fmt.Printf("  %s/setup?token=%s\n", b, token)
+		}
+	}
+	fmt.Println()
+	if c.cfg.Security.Entry != "" {
+		fmt.Println(c.t("cli.setup_link.entry_note", nil))
+	}
+	fmt.Println(c.t("cli.setup_link.cert_note", nil))
+	return nil
+}
+
+// panelBases are the panel's addresses on this machine, "https://host:port":
+// each local address when it listens on all of them.
+func (c *cli) panelBases() ([]string, error) {
+	host, port, err := net.SplitHostPort(c.cfg.Server.Listen)
+	if err != nil {
+		return nil, err
 	}
 	var hosts []string
 	if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
@@ -223,13 +264,71 @@ func (c *cli) setupLink() error {
 	if len(hosts) == 0 {
 		hosts = []string{"127.0.0.1"}
 	}
-	fmt.Println(c.t("cli.setup_link.intro", map[string]any{"Minutes": int(auth.SetupTokenTTL.Minutes())}))
-	fmt.Println()
-	for _, h := range hosts {
-		fmt.Printf("  https://%s/setup?token=%s\n", net.JoinHostPort(h, port), token)
+	bases := make([]string, len(hosts))
+	for i, h := range hosts {
+		bases[i] = "https://" + net.JoinHostPort(h, port)
+	}
+	return bases, nil
+}
+
+// printPanelURLs prints the panel's addresses with the entry path.
+func (c *cli) printPanelURLs() error {
+	bases, err := c.panelBases()
+	if err != nil {
+		return err
 	}
 	fmt.Println()
-	fmt.Println(c.t("cli.setup_link.cert_note", nil))
+	for _, b := range bases {
+		fmt.Printf("  %s/%s\n", b, c.cfg.Security.Entry)
+	}
+	fmt.Println()
+	return nil
+}
+
+// panelURL prints where the panel answers: the way back in for whoever
+// lost the entry path, as root on the server.
+func (c *cli) panelURL() error {
+	fmt.Println(c.t("cli.panel_url.intro", nil))
+	if err := c.printPanelURLs(); err != nil {
+		return err
+	}
+	if c.cfg.Security.Entry == "" {
+		fmt.Println(c.t("cli.panel_url.no_entry", nil))
+	}
+	return nil
+}
+
+// resetEntry gives the panel a new random entry path, or removes it, through
+// the helper as the panel's settings do. cairn-web follows the config file
+// within seconds: the old path and every browser's entry cookie stop
+// working. The audit log records that it changed, never the path.
+func (c *cli) resetEntry(off bool) error {
+	next := ""
+	if !off {
+		var err error
+		if next, err = config.RandomEntry(); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	h := helperapi.NewClient(c.cfg.Paths.HelperSocket)
+	if err := h.Call(ctx, helperapi.ActionSetEntry, helperapi.Caller{Source: "cli"}, helperapi.SetEntryRequest{Entry: next}, nil); err != nil {
+		return err
+	}
+	c.cfg.Security.Entry = next
+	if err := audit.Record(ctx, c.db, audit.Entry{Action: "settings.entry", Params: map[string]any{"enabled": !off}, Result: "ok", Source: "cli"}); err != nil {
+		return err
+	}
+	if off {
+		fmt.Println(c.t("cli.reset_entry.off", nil))
+	} else {
+		fmt.Println(c.t("cli.reset_entry.done", nil))
+	}
+	if err := c.printPanelURLs(); err != nil {
+		return err
+	}
+	fmt.Println(c.t("cli.reset_entry.note", nil))
 	return nil
 }
 

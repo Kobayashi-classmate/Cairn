@@ -32,6 +32,23 @@ random_port() {
 	echo $((n % 40000 + 20000))
 }
 
+# Random secret entry path: 12 characters from lower-case letters and digits
+# without the look-alikes 0, 1, i, l and o (31 of them). Bytes from 248 up
+# are skipped, so that every character is equally likely. The panel then
+# answers only to browsers that opened https://<server>:<port>/<entry> first.
+random_entry() {
+	alphabet=abcdefghjkmnpqrstuvwxyz23456789
+	entry=
+	while [ ${#entry} -lt 12 ]; do
+		for b in $(od -An -N32 -tu1 /dev/urandom); do
+			[ "$b" -lt 248 ] && [ ${#entry} -lt 12 ] || continue
+			i=$((b % 31 + 1))
+			entry="$entry$(printf '%s' "$alphabet" | cut -c "$i")"
+		done
+	done
+	echo "$entry"
+}
+
 if ! getent group cairn >/dev/null 2>&1; then
 	groupadd --system cairn
 fi
@@ -83,9 +100,13 @@ fi
 # Root helper state: update status and the packages kept for rollback.
 install -d -m 0700 -o root -g root /var/lib/cairn-helper
 
+# Only a first install gets an entry path: an upgrade keeps the file as it is
+# (an entry nobody knows of would lock its users out); the panel recommends
+# one to its administrators instead.
 if [ ! -f /etc/cairn/config.toml ]; then
 	locale=$(pick_locale)
 	port=$(random_port)
+	entry=$(random_entry)
 	umask 027
 	cat >/etc/cairn/config.toml <<EOF
 # SPDX-License-Identifier: AGPL-3.0-only
@@ -100,6 +121,11 @@ default_locale = "${locale}"
 [paths]
 data_dir = "/var/lib/cairn"
 helper_socket = "/run/cairn/helper.sock"
+
+[security]
+# The panel's secret entry path, https://<server>:<port>/<entry>: show the
+# address with "sudo cairn panel-url", change it with "sudo cairn reset-entry".
+entry = "${entry}"
 EOF
 	chown root:cairn /etc/cairn/config.toml
 	chmod 0640 /etc/cairn/config.toml

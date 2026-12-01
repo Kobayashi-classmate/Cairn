@@ -75,3 +75,41 @@ func TestCredentialsDirectoryWins(t *testing.T) {
 		t.Fatal("a data-dir key was created although a credential exists")
 	}
 }
+
+// MAC keys survive a restart (the same master key gives the same keys),
+// differ per purpose and per installation, and are not the master key.
+func TestMACKeyStablePerPurpose(t *testing.T) {
+	dir := t.TempDir()
+	a, err := LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := a.MACKey("entry-cookie")
+	if len(k) != 32 {
+		t.Fatalf("key length %d", len(k))
+	}
+	if string(again.MACKey("entry-cookie")) != string(k) {
+		t.Error("the key changed when the master key was loaded again")
+	}
+	if string(a.MACKey("other")) == string(k) {
+		t.Error("two purposes share a key")
+	}
+	if string(other.MACKey("entry-cookie")) == string(k) {
+		t.Error("two installations share a key")
+	}
+	master, err := readKey(filepath.Join(dir, keyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(master) == string(k) {
+		t.Error("the MAC key is the master key")
+	}
+}

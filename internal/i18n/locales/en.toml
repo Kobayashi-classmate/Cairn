@@ -14,6 +14,12 @@
 "cli.reset_password.need_username" = "More than one user exists. Choose one with --username."
 "cli.reset_2fa.done" = "Two-step sign-in has been turned off for {{.Username}}. They can sign in with their password and set it up again."
 "cli.reset_panel_cert.done" = "The panel serves its self-signed certificate again, within a few seconds. Browsers warn about it: check the address before you continue, then set a certificate they accept on the Certificates page."
+"cli.setup_link.entry_note" = "The links contain the panel's secret entry address: the panel answers only to browsers that opened it first. Keep it; sudo cairn panel-url shows it again."
+"cli.panel_url.intro" = "The panel answers at:"
+"cli.panel_url.no_entry" = "The panel has no entry address, so it answers at any address of this server. Set one in the panel (Settings › General) or with: sudo cairn reset-entry"
+"cli.reset_entry.done" = "The panel has a new entry address. It answers only at:"
+"cli.reset_entry.off" = "The panel's entry address is removed. It answers at any address of this server again:"
+"cli.reset_entry.note" = "The old address no longer works, in any browser. The panel takes the change within a few seconds, without a restart."
 
 # Notifications. Template data: the event parameters plus "host".
 "notify.security.lockout.title" = "[Cairn] Sign-in locked on {{.host}}"
@@ -26,6 +32,8 @@
 "notify.security.login_new_network.body" = "{{.username}} signed in from {{.ip}}: this account has not signed in from that network ({{.network}}) in the last 90 days. If this was not you, change the password and sign out the other sessions in the panel."
 "notify.security.totp_disabled.title" = "[Cairn] Two-step sign-in turned off on {{.host}}"
 "notify.security.totp_disabled.body" = "Two-step sign-in was turned off for {{.username}} by {{.actor}}."
+"notify.security.entry_changed.title" = "[Cairn] Panel entry address changed on {{.host}}"
+"notify.security.entry_changed.body" = "{{if .enabled}}{{.user}} set a new entry address for the panel{{if .ip}} from {{.ip}}{{end}}. The old address no longer opens the panel. Administrators find the new one in the panel under Settings › General; root on the server gets it with: cairn panel-url{{else}}{{.user}} removed the panel's entry address{{if .ip}} from {{.ip}}{{end}}: the panel answers at any address of the server again.{{end}}"
 "notify.users.change.title" = "[Cairn] Account changed on {{.host}}"
 "notify.users.change.body" = "{{.actor}}: {{.actionText}} ({{.username}})."
 "notify.system.test.title" = "[Cairn] Test message from {{.host}}"

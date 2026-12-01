@@ -25,6 +25,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/auth"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/buildinfo"
+	"github.com/Kobayashi-classmate/Cairn/internal/entry"
 	"github.com/Kobayashi-classmate/Cairn/internal/events"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/i18n"
@@ -79,6 +80,9 @@ type Module struct {
 	Log      *slog.Logger
 	// Modules is the registry of the running panel (menu, module switches).
 	Modules *module.Registry
+	// Entry is cairn-web's entry gate (the panel's secret entry path); nil
+	// leaves the entry settings out.
+	Entry *entry.Gate
 
 	// router knows which routes take tickets (set by Routes).
 	router *api.Router
@@ -154,6 +158,12 @@ func (m *Module) Routes(r *api.Router) {
 	r.Handle("PUT /api/v1/settings/step-up", m.setStepUp, api.Require(authz.SettingsManage), api.StepUp(),
 		settingsDoc("Turn re-authentication for sensitive operations on or off (API tokens stay refused on step-up routes)"),
 		api.Body(stepUpBody{}), api.Returns(200, stepUpResponse{}))
+
+	r.Handle("GET /api/v1/settings/entry", m.getEntry, api.Require(authz.SettingsManage), account,
+		settingsDoc("The panel's secret entry path (empty: none)"), api.Returns(200, entryBody{}))
+	r.Handle("PUT /api/v1/settings/entry", m.setEntry, api.Require(authz.SettingsManage), account, api.StepUp(),
+		settingsDoc("Set the panel's secret entry path, or remove it with an empty one; the old path and every browser's entry cookie stop working at once"),
+		api.Body(entryBody{}), api.Returns(200, entryBody{}))
 
 	r.Handle("GET /api/v1/overview", m.overview, self, api.Doc("meta", "The overview page: services, checks and notices of the modules the caller may read"),
 		api.Returns(200, module.Overview{}))

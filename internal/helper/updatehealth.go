@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -103,12 +105,17 @@ type panelProbe struct {
 	helper *helperapi.Client
 	web    *http.Client
 	meta   string // URL of cairn-web's /api/v1/meta
+	// entry is the URL of the panel's secret entry path, "" when it has
+	// none: cairn-web answers the metadata only to a client that has been
+	// there first (see internal/entry).
+	entry string
 }
 
 func newPanelProbe(cfg config.Config) *panelProbe {
 	return &panelProbe{
 		helper: helperapi.NewClient(cfg.Paths.HelperSocket),
 		meta:   metaURL(cfg.Server.Listen),
+		entry:  entryURL(cfg.Server.Listen, cfg.Security.Entry),
 		web: &http.Client{Timeout: probeTimeout, Transport: &http.Transport{
 			// The panel itself, never through a proxy.
 			Proxy:             nil,
@@ -137,6 +144,15 @@ func metaURL(listen string) string {
 	return "https://" + net.JoinHostPort(host, port) + "/api/v1/meta"
 }
 
+// entryURL is the panel's entry path on this machine, "" without one.
+func entryURL(listen, entry string) string {
+	meta := metaURL(listen)
+	if entry == "" || meta == "" {
+		return ""
+	}
+	return strings.TrimSuffix(meta, "/api/v1/meta") + "/" + entry
+}
+
 func (p *panelProbe) check(ctx context.Context, version string) error {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -161,11 +177,41 @@ func (p *panelProbe) webVersion(ctx context.Context) (string, error) {
 	if p.meta == "" {
 		return "", errors.New("no listening address in the configuration")
 	}
+	web := p.web
+	if p.entry != "" {
+		// A new jar each time: the cookie of an entry changed since does
+		// not linger. The entry's redirect to the web UI is not followed.
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			return "", err
+		}
+		web = &http.Client{Timeout: p.web.Timeout, Transport: p.web.Transport, Jar: jar,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.entry, nil)
+		if err != nil {
+			return "", err
+		}
+		res, err := web.Do(req)
+		if err != nil {
+			// The error names the address: keep only why it failed.
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				err = ue.Err
+			}
+			return "", fmt.Errorf("the entry address: %w", err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusSeeOther {
+			// Never the address itself in the error: it ends up in the
+			// update's status and log.
+			return "", fmt.Errorf("the entry address answered HTTP %d", res.StatusCode)
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.meta, nil)
 	if err != nil {
 		return "", err
 	}
-	res, err := p.web.Do(req)
+	res, err := web.Do(req)
 	if err != nil {
 		return "", err
 	}

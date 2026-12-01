@@ -28,6 +28,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/buildinfo"
 	"github.com/Kobayashi-classmate/Cairn/internal/config"
+	"github.com/Kobayashi-classmate/Cairn/internal/entry"
 	"github.com/Kobayashi-classmate/Cairn/internal/events"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/i18n"
@@ -168,11 +169,20 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err := settings.LoadStepUp(ctx, db); err != nil {
 		return err
 	}
-	router := api.NewRouter(core.Authenticator(db), log)
+	authenticate := core.Authenticator(db)
+	// The secret entry path: without it, only API tokens get past the
+	// gate. The gate follows the config file, so that cairn reset-entry
+	// takes effect without a restart.
+	gate := entry.New(box.MACKey(entry.MACPurpose), cfg.Security.Entry, func(r *http.Request) bool {
+		p, err := authenticate(r)
+		return err == nil && p.IsToken()
+	})
+	go gate.Watch(ctx, cfgPath, 2*time.Second, log)
+	router := api.NewRouter(authenticate, log)
 	// Administrators can turn re-authentication for sensitive operations
 	// off; the router asks the cached switch on every step-up route.
 	router.SetStepUpRequired(settings.StepUpRequired)
-	coreMod := &core.Module{DB: db, Settings: settings, Helper: helper, Box: box, Events: bus, Log: log, Modules: registry}
+	coreMod := &core.Module{DB: db, Settings: settings, Helper: helper, Box: box, Events: bus, Log: log, Modules: registry, Entry: gate}
 	// A move of the panel's port that was not confirmed in time restarts
 	// this process on the old port: it is reported from here.
 	go coreMod.RunPanelPort(ctx)
@@ -211,7 +221,7 @@ func run(cfgPath string, log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           api.SecurityHeaders(api.Recover(log, mux)),
+		Handler:           api.SecurityHeaders(api.Recover(log, gate.Handler(mux))),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ConnContext:       api.ConnContext,

@@ -56,9 +56,12 @@ const (
 	SecurityLoginNewDevice  = "security.login_new_device"
 	SecurityLoginNewNetwork = "security.login_new_network"
 	SecurityTOTPDisabled    = "security.totp_disabled"
-	UsersChange             = "users.change"
-	SystemTest              = "system.test"
-	CloudAnnouncement       = "cloud.announcement"
+	// SecurityEntryChanged: an administrator set, changed or removed the
+	// panel's entry address (never the address itself).
+	SecurityEntryChanged = "security.entry_changed"
+	UsersChange          = "users.change"
+	SystemTest           = "system.test"
+	CloudAnnouncement    = "cloud.announcement"
 	// CertRenewFailed: an automatic renewal failed; CertExpiring: a
 	// certificate in use expires within a week.
 	CertRenewFailed = "cert.renew_failed"
@@ -97,7 +100,7 @@ const (
 )
 
 // Types lists every event type; each has a notification text.
-var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityLoginNewNetwork, SecurityTOTPDisabled, UsersChange, SystemTest, CloudAnnouncement,
+var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityLoginNewNetwork, SecurityTOTPDisabled, SecurityEntryChanged, UsersChange, SystemTest, CloudAnnouncement,
 	CertRenewFailed, CertExpiring, AppUnhealthy, CronFailed, BackupFailed, JobFailed, SSHLogin, FirewallRolledBack,
 	FirewallRollbackFailed, FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened, FirewallPanelClosed, FirewallPanelLimited,
 	FirewallPanelOpened, SystemPanelPort, SystemPanelPortRolledBack}

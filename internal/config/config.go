@@ -5,6 +5,7 @@
 package config
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -37,6 +39,109 @@ type Security struct {
 	// file access and root terminals in the panel ("panel", the default)
 	// or not at all ("never").
 	RootAccess string `toml:"root_access"`
+	// Entry is the panel's secret entry path: when set, cairn-web answers
+	// only browsers that opened /<entry> first, and a plain 404 to
+	// everything else (see internal/entry). Empty means no entry. A first
+	// install gets a random one; upgrades keep what they had.
+	Entry string `toml:"entry"`
+}
+
+// Entry path rules: 6 to 64 characters from A-Za-z0-9_- (unreserved in a
+// URL, so the path needs no escaping anywhere).
+const (
+	EntryMinLen = 6
+	EntryMaxLen = 64
+)
+
+// entryAlphabet is what RandomEntry draws from: lower-case letters and
+// digits without the look-alikes 0, 1, i, l and o.
+const entryAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+
+// entryReserved are the first path segments the panel itself uses: the API,
+// the web UI's static files and the UI's routes (web/src/router; keep
+// web/src/settings/entry.ts in step). An entry equal to one of them would
+// take that address over. "port-moved" is the page a browser lands on
+// after the panel's port changed.
+var entryReserved = []string{
+	"api", "assets", "setup", "login", "welcome", "sites", "certs", "databases", "files", "terminal",
+	"cron", "backups", "logs", "firewall", "ssh", "host", "software", "jobs", "users", "messages", "audit", "settings",
+	"port-moved",
+}
+
+// Why an entry is refused (EntryError.Rule): the rule names of the API's
+// validation errors.
+const (
+	EntryRuleFormat   = "entry"
+	EntryRuleReserved = "entry_reserved"
+)
+
+// EntryError is a refused entry path.
+type EntryError struct{ Rule string }
+
+func (e *EntryError) Error() string {
+	if e.Rule == EntryRuleReserved {
+		return "the entry path is an address the panel uses itself"
+	}
+	return fmt.Sprintf("the entry path must be %d to %d characters from A-Z, a-z, 0-9, - and _", EntryMinLen, EntryMaxLen)
+}
+
+// ValidEntryFormat reports whether s is empty or has the entry's format.
+func ValidEntryFormat(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) < EntryMinLen || len(s) > EntryMaxLen {
+		return false
+	}
+	for _, c := range s {
+		if !entryChar(c) {
+			return false
+		}
+	}
+	return true
+}
+
+func entryChar(c rune) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+}
+
+// CheckNewEntry checks an entry path about to be set: its format, and that
+// it is no address of the panel's own (case-insensitive: the UI's router
+// ignores case). The configuration file itself is only checked for the
+// format, so that a route added by a later version never keeps the panel
+// from starting.
+func CheckNewEntry(s string) error {
+	if !ValidEntryFormat(s) {
+		return &EntryError{Rule: EntryRuleFormat}
+	}
+	for _, r := range entryReserved {
+		if strings.EqualFold(s, r) {
+			return &EntryError{Rule: EntryRuleReserved}
+		}
+	}
+	return nil
+}
+
+// RandomEntry returns a new random entry path: 12 characters from
+// entryAlphabet (about 59 bits).
+func RandomEntry() (string, error) {
+	const n = 12
+	// Bytes at or above the largest multiple of the alphabet's size are
+	// skipped, so that every character is equally likely.
+	limit := byte(256 - 256%len(entryAlphabet))
+	out := make([]byte, 0, n)
+	buf := make([]byte, 2*n)
+	for len(out) < n {
+		if _, err := rand.Read(buf); err != nil {
+			return "", err
+		}
+		for _, b := range buf {
+			if b < limit && len(out) < n {
+				out = append(out, entryAlphabet[int(b)%len(entryAlphabet)])
+			}
+		}
+	}
+	return string(out), nil
 }
 
 // Cloud configures access to the project's signed public data (official
@@ -129,6 +234,10 @@ func (c Config) Validate() error {
 	}
 	if c.Security.RootAccess != "panel" && c.Security.RootAccess != "never" {
 		return fmt.Errorf("config: security.root_access %q must be panel or never", c.Security.RootAccess)
+	}
+	if !ValidEntryFormat(c.Security.Entry) {
+		// The value is a secret: the error does not repeat it.
+		return fmt.Errorf("config: security.entry: %w", &EntryError{Rule: EntryRuleFormat})
 	}
 	if c.Cloud.Channel != "stable" && c.Cloud.Channel != "beta" {
 		return fmt.Errorf("config: cloud.channel %q must be stable or beta", c.Cloud.Channel)

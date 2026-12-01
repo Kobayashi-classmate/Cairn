@@ -12,9 +12,11 @@ package helperapi
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 
+	"github.com/Kobayashi-classmate/Cairn/internal/config"
 	"github.com/Kobayashi-classmate/Cairn/internal/i18n"
 )
 
@@ -127,6 +129,32 @@ func (r SetCloudRequest) Validate() error {
 	u, err := url.Parse(r.BaseURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return &Error{Code: "validation.invalid", Params: map[string]any{"field": "baseUrl", "rule": "url"}}
+	}
+	return nil
+}
+
+// ActionSetEntry changes security.entry, the panel's secret entry path, in
+// the root-owned config ("" removes it). cairn-web follows the file.
+const ActionSetEntry = "config.set_entry"
+
+// SetEntryRequest is the body of ActionSetEntry.
+type SetEntryRequest struct {
+	Entry string `json:"entry"`
+}
+
+// Validate implements the helper's request validation hook. The value is
+// a secret: errors never repeat it.
+func (r SetEntryRequest) Validate() error {
+	if r.Entry == "" {
+		return nil
+	}
+	if err := config.CheckNewEntry(r.Entry); err != nil {
+		rule := config.EntryRuleFormat
+		var ee *config.EntryError
+		if errors.As(err, &ee) {
+			rule = ee.Rule
+		}
+		return &Error{Code: "validation.invalid", Params: map[string]any{"field": "entry", "rule": rule}}
 	}
 	return nil
 }

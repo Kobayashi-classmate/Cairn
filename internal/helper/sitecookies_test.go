@@ -10,6 +10,7 @@ import (
 
 	"github.com/Kobayashi-classmate/Cairn/catalog"
 	"github.com/Kobayashi-classmate/Cairn/internal/auth"
+	entrygate "github.com/Kobayashi-classmate/Cairn/internal/entry"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 )
 
@@ -102,7 +103,7 @@ func siteCookie(t *testing.T, maps []nginxMap, header string) string {
 // own cookies arrive untouched.
 func TestSiteCookieMapsTakeOutThePanelCookies(t *testing.T) {
 	// The maps go by the prefix of the names the panel uses.
-	for _, name := range []string{auth.CookieName, auth.DeviceCookieName} {
+	for _, name := range []string{auth.CookieName, auth.DeviceCookieName, entrygate.CookieName} {
 		if !strings.HasPrefix(name, panelCookiePrefix) {
 			t.Fatalf("panel cookie %s does not start with %s", name, panelCookiePrefix)
 		}
@@ -112,6 +113,7 @@ func TestSiteCookieMapsTakeOutThePanelCookies(t *testing.T) {
 		t.Fatalf("%d maps", len(maps))
 	}
 	session, device := auth.CookieName+"=c2Vzc2lvbg", auth.DeviceCookieName+"=ZGV2aWNl"
+	gate := entrygate.CookieName + "=1800000000.bWFj"
 	for header, want := range map[string]string{
 		"":                             "",
 		"site=1":                       "site=1",
@@ -124,12 +126,15 @@ func TestSiteCookieMapsTakeOutThePanelCookies(t *testing.T) {
 		device + "; a=1; " + session + "; b=2; c=3": "a=1; b=2; c=3",
 		"a=1; " + device + "; " + session + "; b=2": "a=1; b=2",
 		"a=1; " + session + "; b=2; " + device:      "a=1; b=2",
-		"a=1;" + session + ";b=2":                   "a=1;b=2",
-		session + ";site=1":                         "site=1",
-		" " + session + "; site=1":                  "site=1",
-		panelCookiePrefix + "future=1; site=1":      "site=1",
-		"site=1; " + panelCookiePrefix + "=":        "site=1",
-		"site=1; " + panelCookiePrefix:              "site=1",
+		// The entry cookie too, with the other two.
+		gate + "; a=1; " + device + "; " + session + "; b=2": "a=1; b=2",
+		"a=1; " + session + "; " + gate + "; " + device:      "a=1",
+		"a=1;" + session + ";b=2":                            "a=1;b=2",
+		session + ";site=1":                                  "site=1",
+		" " + session + "; site=1":                           "site=1",
+		panelCookiePrefix + "future=1; site=1":               "site=1",
+		"site=1; " + panelCookiePrefix + "=":                 "site=1",
+		"site=1; " + panelCookiePrefix:                       "site=1",
 		// Names and values that only contain the prefix are the site's own.
 		"x" + session + "; site=1":                          "x" + session + "; site=1",
 		"site=" + session:                                   "site=" + session,
@@ -137,15 +142,15 @@ func TestSiteCookieMapsTakeOutThePanelCookies(t *testing.T) {
 		"a=1; __host-cairn_session=x":                       "a=1; __host-cairn_session=x",
 		"a=1; Host-cairn_session=x":                         "a=1; Host-cairn_session=x",
 		// More panel cookies than a browser can hold: nothing is passed on.
-		session + "; a=1; " + device + "; " + session + "; " + device + "; b=2": "",
-		"a=1; " + strings.Repeat(session+"; ", panelCookiePasses+1) + "b=2":     "",
+		session + "; a=1; " + device + "; " + gate + "; " + session + "; " + device + "; b=2": "",
+		"a=1; " + strings.Repeat(session+"; ", panelCookiePasses+1) + "b=2":                   "",
 	} {
 		got := siteCookie(t, maps, header)
 		if got != want {
 			t.Errorf("Cookie: %q\n  the site gets %q\n  want          %q", header, got, want)
 		}
 		if strings.Contains(header, "; "+panelCookiePrefix) || strings.HasPrefix(strings.TrimSpace(header), panelCookiePrefix) {
-			if strings.Contains(got, session) || strings.Contains(got, device) {
+			if strings.Contains(got, session) || strings.Contains(got, device) || strings.Contains(got, gate) {
 				t.Errorf("Cookie: %q: a panel cookie reached the site: %q", header, got)
 			}
 		}

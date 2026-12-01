@@ -26,8 +26,9 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request) error {
 }
 
 // Summarize implements module.Summarizer: whether the caller's own account
-// has two-step sign-in and, for those who may read the system's state,
-// whether the port guard keeps other code off the panel's port.
+// has two-step sign-in; for those who may read the system's state, whether
+// the port guard keeps other code off the panel's port; and for those who
+// may change the settings, a notice while the panel has no entry path.
 func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (module.Summary, error) {
 	p, _ := api.PrincipalFrom(r.Context())
 	c := module.Check{Code: "auth.totp_on", Status: module.StatusOK}
@@ -38,6 +39,11 @@ func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (mo
 	if can(authz.SystemRead) {
 		if g, ok := m.panelGuardCheck(r); ok {
 			sum.Checks = append(sum.Checks, g)
+		}
+	}
+	if can(authz.SettingsManage) {
+		if n, ok := m.entryNotice(); ok {
+			sum.Notices = append(sum.Notices, n)
 		}
 	}
 	return sum, nil

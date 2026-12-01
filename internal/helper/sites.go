@@ -918,12 +918,13 @@ map $http_upgrade $cairn_connection_upgrade {
 `
 
 // panelCookiePrefix starts the name of every cookie the panel sets (see
-// internal/auth: the session and the known-device cookie).
+// internal/auth: the session and the known-device cookie; internal/entry:
+// the entry cookie).
 const panelCookiePrefix = "__Host-cairn_"
 
 // panelCookiePasses is how many panel cookies are taken out of a Cookie
 // header one by one: those the panel sets, and one to spare.
-const panelCookiePasses = 3
+const panelCookiePasses = 4
 
 // siteCookieMaps defines $cairn_site_cookie, the Cookie header a site's
 // code gets: the request's, without the panel's own cookies. A browser
