@@ -44,7 +44,10 @@ web:
 	rm -rf internal/ui/dist && cp -r web/dist internal/ui/dist
 
 ## go: build all binaries (embeds the UI; run `make web` first)
+# The container runs as root: dist/ is made here first so that it belongs to
+# whoever runs make, and `make package` can write its nfpm config there.
 go:
+	mkdir -p $(DIST)/$(ARCH)
 	$(GO_RUN) sh -c 'set -e; for b in $(BINARIES); do \
 		GOOS=linux GOARCH=$(ARCH) go build -trimpath -tags "$(GO_TAGS)" \
 		-ldflags "$(LDFLAGS)" -o $(DIST)/$(ARCH)/$$b ./cmd/$$b; done'
