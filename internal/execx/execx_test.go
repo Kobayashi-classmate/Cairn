@@ -114,13 +114,15 @@ func TestStartTerminal(t *testing.T) {
 	if _, _, err := StartTerminal(Terminal{Shell: "/usr/bin/env", Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()), Home: "/"}); err == nil {
 		t.Fatal("a program not in /etc/shells must be refused")
 	}
-	master, cmd, err := StartTerminal(Terminal{Shell: sh, Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()), Home: os.TempDir(),
+	// The shell starts in Dir, not in its home.
+	dir := t.TempDir()
+	master, cmd, err := StartTerminal(Terminal{Shell: sh, Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()), Home: os.TempDir(), Dir: dir,
 		Env: []string{"TERM=dumb"}, Cols: 100, Rows: 30, TTYGroup: -1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer master.Close()
-	if _, err := master.WriteString("stty size; echo \"marker $((40+2))\"; exit\n"); err != nil {
+	if _, err := master.WriteString("stty size; echo \"in $(pwd)\"; echo \"marker $((40+2))\"; exit\n"); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
@@ -133,7 +135,7 @@ func TestStartTerminal(t *testing.T) {
 		}
 	}
 	_ = cmd.Wait()
-	if !strings.Contains(out.String(), "30 100") || !strings.Contains(out.String(), "marker 42") {
+	if !strings.Contains(out.String(), "30 100") || !strings.Contains(out.String(), "marker 42") || !strings.Contains(out.String(), "in "+dir) {
 		t.Fatalf("terminal output %q", out.String())
 	}
 }
@@ -152,5 +154,13 @@ func TestTerminalUnitArgs(t *testing.T) {
 		if !strings.Contains(args, want) {
 			t.Errorf("args lack %q: %s", want, args)
 		}
+	}
+	// The shell starts in its home, or in the directory asked for.
+	if !strings.Contains(args, "--working-directory=/home/a ") {
+		t.Errorf("working directory: %s", args)
+	}
+	args = strings.Join(TerminalUnitArgs(Terminal{Shell: "/bin/bash", Uid: 1000, Gid: 1001, Home: "/home/a", Dir: "/srv/www/shop/app"}, "cairn-term-x", "/dev/pts/7"), " ")
+	if !strings.Contains(args, "--working-directory=/srv/www/shop/app ") || strings.Contains(args, "/home/a") {
+		t.Errorf("working directory: %s", args)
 	}
 }

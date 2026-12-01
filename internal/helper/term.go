@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path"
@@ -13,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/execx"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
@@ -184,6 +187,10 @@ func (f *Files) termOpen(ctx context.Context, c helperapi.Caller, req helperapi.
 			}
 		}
 	}
+	dir, err := f.termDir(ctx, req.Dir, *allowed, e, groups)
+	if err != nil {
+		return helperapi.TermSession{}, nil, err
+	}
 	tty := -1
 	if g, err := lookupGroup("tty"); err == nil {
 		tty = g
@@ -205,7 +212,7 @@ func (f *Files) termOpen(ctx context.Context, c helperapi.Caller, req helperapi.
 		home = "/"
 	}
 	term := execx.Terminal{
-		Shell: shell, Uid: uint32(e.uid), Gid: uint32(e.gid), Groups: groups, Home: home, //nolint:gosec // G115: 31-bit ids (parseID).
+		Shell: shell, Uid: uint32(e.uid), Gid: uint32(e.gid), Groups: groups, Home: home, Dir: dir, //nolint:gosec // G115: 31-bit ids (parseID).
 		Env:  terminalEnv(home, e.name, shell),
 		Cols: uint16(req.Cols), Rows: uint16(req.Rows), TTYGroup: tty, //nolint:gosec // G115: validated sizes.
 	}
@@ -227,8 +234,8 @@ func (f *Files) termOpen(ctx context.Context, c helperapi.Caller, req helperapi.
 		if err != nil {
 			return helperapi.TermSession{}, nil, err
 		}
-		f.Log.Info("terminal opened", "user", e.name, "unit", unit, "by", c.Username, "remote", c.Remote)
-		return helperapi.TermSession{User: e.name, Home: home, Shell: shell, Unit: unit}, master, nil
+		f.Log.Info("terminal opened", "user", e.name, "unit", unit, "dir", dir, "by", c.Username, "remote", c.Remote)
+		return helperapi.TermSession{User: e.name, Home: home, Shell: shell, Unit: unit, Dir: dir}, master, nil
 	}
 	master, cmd, err := startTerminal(term)
 	if err != nil {
@@ -242,7 +249,7 @@ func (f *Files) termOpen(ctx context.Context, c helperapi.Caller, req helperapi.
 	}
 	f.shells[pid] = cmd.Process
 	f.mu.Unlock()
-	f.Log.Info("terminal opened", "user", e.name, "pid", pid, "by", c.Username, "remote", c.Remote)
+	f.Log.Info("terminal opened", "user", e.name, "pid", pid, "dir", dir, "by", c.Username, "remote", c.Remote)
 	go func() {
 		_ = cmd.Wait()
 		f.mu.Lock()
@@ -251,7 +258,104 @@ func (f *Files) termOpen(ctx context.Context, c helperapi.Caller, req helperapi.
 		release()
 		f.Log.Info("terminal closed", "user", e.name, "pid", pid)
 	}()
-	return helperapi.TermSession{PID: pid, User: e.name, Home: home, Shell: shell}, master, nil
+	return helperapi.TermSession{PID: pid, User: e.name, Home: home, Shell: shell, Dir: dir}, master, nil
+}
+
+// termDir is where a terminal asked to start in dir starts: "" (its
+// home) when no directory was asked for, else dir once the user may start
+// there. A site's owner starts in its site only, resolved the way the file
+// manager resolves a path in a site: links are followed where they stay in
+// it. Everyone but root must be able to enter the directory. The shell
+// changes into it as the user when it starts (see execx.Terminal), so the
+// kernel keeps users out of what they may not enter whatever happens
+// here: these checks are for a clear answer.
+func (f *Files) termDir(ctx context.Context, dir string, u helperapi.TermUser, e passwdEntry, groups []uint32) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
+	params := map[string]any{"dir": dir, "user": u.Name}
+	if u.Kind == helperapi.TermUserSite {
+		if err := f.siteTermDir(dir, u, params); err != nil {
+			return "", err
+		}
+	} else {
+		fi, err := os.Stat(f.path(dir))
+		switch {
+		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+			return "", fileErr(helperapi.CodeTermDirNotFound, params)
+		case err != nil:
+			return "", err
+		case !fi.IsDir():
+			return "", fileErr(helperapi.CodeTermDirNotDir, params)
+		}
+	}
+	if e.uid == 0 {
+		return dir, nil
+	}
+	as := execx.RunAs{Uid: uint32(e.uid), Gid: uint32(e.gid), Groups: groups} //nolint:gosec // G115: 31-bit ids (parseID).
+	switch err := enterAs(ctx, f.path(dir), as); {
+	case err == nil:
+		return dir, nil
+	case errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM):
+		return "", fileErr(helperapi.CodeTermDirDenied, params)
+	case errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR):
+		return "", fileErr(helperapi.CodeTermDirNotFound, params) // gone meanwhile
+	default:
+		return "", fmt.Errorf("checking %s may enter %s: %w", u.Name, dir, err)
+	}
+}
+
+// siteTermDir checks that dir is a directory of the site u owns, reached
+// without leaving it: the site's directory itself is never a link, and a
+// link below it is followed only where it stays in the site (see
+// fileRoot).
+func (f *Files) siteTermDir(dir string, u helperapi.TermUser, params map[string]any) error {
+	home := siteDirOf(u.Site)
+	outside := func() error {
+		return fileErr(helperapi.CodeTermDirOutside, map[string]any{"dir": dir, "user": u.Name, "home": home})
+	}
+	rest, inside := "", dir == home
+	if !inside {
+		rest, inside = strings.CutPrefix(dir, home+"/")
+	}
+	if !inside || !helperapi.ValidSiteCode(u.Site) {
+		return outside()
+	}
+	p := u.Site
+	if rest != "" {
+		p += "/" + rest
+	}
+	r, err := f.openRoot(helperapi.RootSites)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	d, err := r.dir(p, true)
+	if err == nil {
+		_ = d.Close()
+		return nil
+	}
+	he, ok := helperapi.AsError(err)
+	switch {
+	case ok && he.Code == helperapi.CodeFileNotDir:
+		return fileErr(helperapi.CodeTermDirNotDir, params)
+	case ok && he.Code == helperapi.CodeFileNotFound:
+		// There, but only through a link that leads out of the site.
+		if fi, err := os.Stat(f.path(dir)); err == nil && fi.IsDir() {
+			return outside()
+		}
+		return fileErr(helperapi.CodeTermDirNotFound, params)
+	}
+	return err
+}
+
+// enterAs starts true in the directory dir (a path on this system) as the
+// user as, and fails with the reason (EACCES, say) where the user may not
+// enter it: the kernel decides, as it does when the shell starts there
+// (modes, ACLs, security modules). Tests replace it.
+var enterAs = func(ctx context.Context, dir string, as execx.RunAs) error {
+	_, err := execx.Run(ctx, execx.Cmd{Name: "true", Dir: dir, RunAs: &as, Timeout: 10 * time.Second})
+	return err
 }
 
 // termClose ends a terminal term.open started: its unit, with everything

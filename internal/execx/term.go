@@ -28,8 +28,12 @@ type Terminal struct {
 	Gid   uint32
 	// Groups are the user's supplementary groups.
 	Groups []uint32
-	// Home is the working directory and $HOME.
+	// Home is $HOME, and the working directory when Dir is "".
 	Home string
+	// Dir is the working directory, "" for Home. The shell changes into it
+	// as its user (Go and systemd both change the directory after
+	// switching to the user), so it cannot start where the user may not go.
+	Dir string
 	// Env holds extra KEY=VALUE entries (USER, LOGNAME, TERM...).
 	Env        []string
 	Cols, Rows uint16
@@ -38,6 +42,14 @@ type Terminal struct {
 	// Properties are more properties of the shell's unit
 	// (StartTerminalUnit only).
 	Properties []string
+}
+
+// workDir is where the shell starts.
+func (t Terminal) workDir() string {
+	if t.Dir != "" {
+		return t.Dir
+	}
+	return t.Home
 }
 
 // StartTerminal opens a pseudo-terminal and starts the shell on it as a
@@ -58,7 +70,7 @@ func StartTerminal(t Terminal) (*os.File, *exec.Cmd, error) {
 		Path:   t.Shell,
 		Args:   []string{"-" + filepath.Base(t.Shell)}, // a login shell
 		Env:    env,
-		Dir:    t.Home,
+		Dir:    t.workDir(),
 		Stdin:  slave,
 		Stdout: slave,
 		Stderr: slave,
@@ -162,7 +174,7 @@ const TerminalMaxRuntime = 13 * time.Hour
 func TerminalUnitArgs(t Terminal, unit, tty string) []string {
 	args := []string{"--unit=" + unit, "--description=Cairn terminal", "--collect", "--quiet",
 		"--uid=" + strconv.FormatUint(uint64(t.Uid), 10), "--gid=" + strconv.FormatUint(uint64(t.Gid), 10),
-		"--working-directory=" + t.Home,
+		"--working-directory=" + t.workDir(),
 		"--service-type=exec", "--property=TTYPath=" + tty, "--property=StandardInput=tty", "--property=StandardOutput=tty", "--property=StandardError=tty",
 		"--property=SendSIGHUP=yes", "--property=RuntimeMaxSec=" + strconv.FormatInt(int64(TerminalMaxRuntime/time.Second), 10)}
 	for _, p := range t.Properties {

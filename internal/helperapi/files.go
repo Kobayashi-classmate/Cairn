@@ -3,6 +3,7 @@
 package helperapi
 
 import (
+	"path"
 	"regexp"
 	"strings"
 )
@@ -67,6 +68,14 @@ const (
 	CodeTermUserNotAllowed = "term.user_not_allowed"
 	CodeTermRootDisabled   = "term.root_disabled"
 	CodeTermTooMany        = "term.too_many"
+	// The directory a terminal was asked to start in (params: dir, user;
+	// home with CodeTermDirOutside): missing, not a directory, outside the
+	// site of a site's owner (also through a link), or one the user may
+	// not enter.
+	CodeTermDirNotFound = "term.dir_not_found"
+	CodeTermDirNotDir   = "term.dir_not_dir"
+	CodeTermDirOutside  = "term.dir_outside"
+	CodeTermDirDenied   = "term.dir_denied"
 	// CodeFileMoveIncomplete: a move to another file system copied the
 	// entry, but not all of it could be removed from where it was: entries
 	// that were skipped, or appeared or changed during the copy, stay there.
@@ -597,6 +606,10 @@ type TermOpenRequest struct {
 	User string `json:"user"`
 	Cols int    `json:"cols"`
 	Rows int    `json:"rows"`
+	// Dir is where the shell starts: an absolute, clean path to a
+	// directory ("" for the user's home). The helper checks the user may
+	// start there (see term.open).
+	Dir string `json:"dir,omitempty"`
 }
 
 // Validate implements the helper's request validation hook.
@@ -607,7 +620,16 @@ func (r TermOpenRequest) Validate() error {
 	if r.Cols < 10 || r.Cols > 1000 || r.Rows < 2 || r.Rows > 500 {
 		return invalid("size", "range")
 	}
+	if r.Dir != "" && !ValidAbsPath(r.Dir) {
+		return invalid("dir", "abs_dir")
+	}
 	return nil
+}
+
+// ValidAbsPath reports whether p is an absolute, clean path: no "." or ".."
+// parts, no doubled or trailing "/" (but "/" itself), no NUL byte.
+func ValidAbsPath(p string) bool {
+	return len(p) <= 4096 && strings.HasPrefix(p, "/") && path.Clean(p) == p && !strings.ContainsRune(p, 0)
 }
 
 // termUnit is the name of a terminal's unit (see term.open).
@@ -644,4 +666,6 @@ type TermSession struct {
 	User  string `json:"user"`
 	Home  string `json:"home"`
 	Shell string `json:"shell"`
+	// Dir is where the shell started, when it was not its home.
+	Dir string `json:"dir,omitempty"`
 }

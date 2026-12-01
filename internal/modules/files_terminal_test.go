@@ -628,3 +628,101 @@ func TestClosingATerminalEndsItsShell(t *testing.T) {
 	_ = shells[len(shells)-1].Close()
 	ended(`{"pid":4242}`)
 }
+
+// "Open terminal here": a terminal may be asked to start in a directory.
+// It still takes a second verification, operators still open terminals as
+// site owners only, and the helper's answer on the directory (outside the
+// site, missing, not enterable) reaches the caller as its code. The
+// directory shows in the session and in the audit log.
+func TestTerminalOpensInAFolder(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	e.helper.respond(helperapi.ActionTermUsers, helperapi.TermUsers{RootTerminal: true, Users: []helperapi.TermUser{
+		{Name: "cw-shop", Kind: "site", Home: "/srv/www/shop", Site: "shop"}, {Name: "debian", Kind: "user", Home: "/home/debian"},
+		{Name: "root", Kind: "root", Home: "/root"}}})
+	e.helper.respond(helperapi.ActionTermOpen, helperapi.TermSession{PID: 42, User: "cw-shop", Shell: "/bin/bash", Home: "/srv/www/shop", Dir: "/srv/www/shop/app"})
+	var shells []*os.File
+	defer func() {
+		for _, f := range shells {
+			_ = f.Close()
+		}
+	}()
+	e.helper.giveFile(helperapi.ActionTermOpen, func() (*os.File, error) {
+		fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+		if err != nil {
+			return nil, err
+		}
+		_ = syscall.SetNonblock(fds[0], true)
+		shells = append(shells, os.NewFile(uintptr(fds[1]), "shell"))
+		return os.NewFile(uintptr(fds[0]), "master"), nil
+	})
+	opens := func() int {
+		n := 0
+		for _, c := range e.helper.callsOf() {
+			if c == helperapi.ActionTermOpen {
+				n++
+			}
+		}
+		return n
+	}
+	open := func(user, dir string) map[string]any {
+		return map[string]any{"user": user, "cols": 80, "rows": 24, "dir": dir}
+	}
+
+	admin.expect(admin.do("POST", "/api/v1/terminal/sessions", open("cw-shop", "/srv/www/shop/app")), 403, "auth.step_up_required")
+	admin.elevate("")
+	sess := admin.expect(admin.do("POST", "/api/v1/terminal/sessions", open("cw-shop", "/srv/www/shop/app")), 201, "")
+	if sess.body["dir"] != "/srv/www/shop/app" || sess.body["home"] != "/srv/www/shop" {
+		t.Fatalf("session %v", sess.body)
+	}
+	if got := e.helper.sent(helperapi.ActionTermOpen); got != `{"user":"cw-shop","cols":80,"rows":24,"dir":"/srv/www/shop/app"}` {
+		t.Fatalf("term.open got %s", got)
+	}
+	if l := admin.expect(admin.do("GET", "/api/v1/terminal/sessions", nil), 200, "").body["sessions"].([]any); len(l) != 1 || l[0].(map[string]any)["dir"] != "/srv/www/shop/app" {
+		t.Fatalf("sessions %v", l)
+	}
+	var params string
+	_ = e.db.QueryRow(`SELECT params FROM audit_log WHERE action = 'terminal.open'`).Scan(&params)
+	if !strings.Contains(params, `"dir":"/srv/www/shop/app"`) || !strings.Contains(params, `"user":"cw-shop"`) {
+		t.Fatalf("audit %s", params)
+	}
+
+	// Only absolute, clean paths; the helper is not asked.
+	before := opens()
+	for _, dir := range []string{"srv/www/shop", "/srv/www/shop/", "/srv/www/shop/../blog", "/srv/./www", "//srv"} {
+		admin.expect(admin.do("POST", "/api/v1/terminal/sessions", open("cw-shop", dir)), 400, "validation.invalid")
+	}
+	// The helper's verdict on the directory.
+	for _, code := range []string{helperapi.CodeTermDirOutside, helperapi.CodeTermDirNotFound, helperapi.CodeTermDirNotDir, helperapi.CodeTermDirDenied} {
+		e.helper.fail(helperapi.ActionTermOpen, &helperapi.Error{Code: code, Params: map[string]any{"dir": "/etc", "user": "cw-shop"}})
+		r := admin.expect(admin.do("POST", "/api/v1/terminal/sessions", open("cw-shop", "/etc")), 409, code)
+		if r.body["error"].(map[string]any)["params"].(map[string]any)["dir"] != "/etc" {
+			t.Fatalf("%s: %v", code, r.body)
+		}
+	}
+	if n := opens() - before; n != 4 {
+		t.Fatalf("the helper was asked %d times", n)
+	}
+	e.helper.fail(helperapi.ActionTermOpen, nil)
+
+	// A directory widens nothing: operators open site owners' terminals,
+	// in a folder too, and no one else's.
+	admin.expect(admin.do("POST", "/api/v1/users", map[string]any{"username": "oper", "password": pw, "role": "operator"}), 201, "")
+	op := e.client()
+	op.expect(op.login("oper", pw), 200, "")
+	op.expect(op.do("POST", "/api/v1/terminal/sessions", open("cw-shop", "/srv/www/shop/app")), 403, "auth.step_up_required")
+	op.elevate("")
+	before = opens()
+	for _, user := range []string{"debian", "root", "nobody"} {
+		op.expect(op.do("POST", "/api/v1/terminal/sessions", open(user, "/srv/www/shop/app")), 403, "auth.forbidden")
+	}
+	if opens() != before {
+		t.Fatal("the helper was asked to open a terminal an operator may not open")
+	}
+	op.expect(op.do("POST", "/api/v1/terminal/sessions", open("cw-shop", "/srv/www/shop/app")), 201, "")
+	// Administrators open the others' in a folder too.
+	admin.expect(admin.do("POST", "/api/v1/terminal/sessions", open("debian", "/var/log")), 201, "")
+	if got := e.helper.sent(helperapi.ActionTermOpen); !strings.Contains(got, `"dir":"/var/log"`) {
+		t.Fatalf("term.open got %s", got)
+	}
+}

@@ -115,10 +115,12 @@ type settingsRequest struct {
 }
 
 type sessionView struct {
-	ID        string `json:"id"`
-	User      string `json:"user"`
-	Shell     string `json:"shell"`
-	Home      string `json:"home"`
+	ID    string `json:"id"`
+	User  string `json:"user"`
+	Shell string `json:"shell"`
+	Home  string `json:"home"`
+	// Dir is where the shell started, when it was not its home.
+	Dir       string `json:"dir,omitempty"`
 	CreatedAt int64  `json:"createdAt"`
 	Attached  bool   `json:"attached"`
 }
@@ -201,6 +203,8 @@ func (m *Module) settings(w http.ResponseWriter, r *http.Request) error {
 // session is an open terminal.
 type session struct {
 	id, user, shell, home string
+	// dir is where the shell started, "" for its home.
+	dir string
 	// kind is who the shell runs as (helperapi.TermUser*).
 	kind string
 	// authSession is the browser session that opened it; the terminal ends
@@ -224,7 +228,7 @@ type session struct {
 func (s *session) view() sessionView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return sessionView{ID: s.id, User: s.user, Shell: s.shell, Home: s.home, CreatedAt: s.created.Unix(), Attached: len(s.clients) > 0}
+	return sessionView{ID: s.id, User: s.user, Shell: s.shell, Home: s.home, Dir: s.dir, CreatedAt: s.created.Unix(), Attached: len(s.clients) > 0}
 }
 
 // pump reads the terminal until the shell ends.
@@ -450,7 +454,10 @@ func (m *Module) open(w http.ResponseWriter, r *http.Request) error {
 		return api.ErrForbidden
 	}
 	// Who the user is, as the helper lists it: only site owners are open to
-	// operators. The helper checks the name against the same list again.
+	// operators. The helper checks the name against the same list again,
+	// and a directory to start in against what that user may enter (a
+	// site's owner: its own site only), so a directory widens no one's
+	// access.
 	kind := helperapi.TermUserRoot
 	if req.User != helperapi.TermUserRoot {
 		users, err := m.termUsers(r)
@@ -508,7 +515,7 @@ func (m *Module) open(w http.ResponseWriter, r *http.Request) error {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	caller := callerOf(r)
-	s := &session{id: hex.EncodeToString(b), user: info.User, kind: kind, authSession: p.SessionID, shell: info.Shell, home: info.Home, owner: me, created: time.Now(),
+	s := &session{id: hex.EncodeToString(b), user: info.User, kind: kind, authSession: p.SessionID, shell: info.Shell, home: info.Home, dir: info.Dir, owner: me, created: time.Now(),
 		master: master, clients: map[chan []byte]struct{}{}, detached: time.Now(), done: make(chan struct{}),
 		stop: func() { m.stopShell(info, caller) }}
 	m.mu.Lock()
@@ -522,7 +529,11 @@ func (m *Module) open(w http.ResponseWriter, r *http.Request) error {
 	m.sessions[s.id] = s
 	m.mu.Unlock()
 	go s.pump()
-	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "terminal.open", "ok", map[string]any{"user": info.User, "session": s.id})
+	details := map[string]any{"user": info.User, "session": s.id}
+	if info.Dir != "" {
+		details["dir"] = info.Dir
+	}
+	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "terminal.open", "ok", details)
 	return api.WriteJSON(w, http.StatusCreated, s.view())
 }
 
