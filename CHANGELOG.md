@@ -10,6 +10,56 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ### Added
 
+- A new installation hides the panel behind a secret entry address
+  (https://<server>:<port>/<entry>, random at install): every other address
+  answers a plain 404 that does not reveal the panel, its API metadata and
+  web files included. API tokens keep working without it. The setup link
+  printed by the installer and by `cairn setup-link` leads through it.
+- Administrators can show the entry address, generate a new one or set their
+  own under Settings › General, with re-authentication and a confirmation
+  that shows the new address; the old address and every browser's entry
+  cookie stop working at once. Changes are audited and notified without the
+  address itself. `cairn panel-url` prints the panel's address with its
+  entry; `cairn reset-entry` sets a new random one (`--off` removes it)
+  without a restart.
+- Settings › General can limit who may reach the panel: every host, only
+  some addresses, or no other host (then through an SSH tunnel). The
+  firewall enforces it on nftables, ufw and firewalld like SSH access: a
+  setting that would lock out your own address is refused, the change rolls
+  back after 60 seconds unless confirmed, administrators are notified, and
+  `cairn-helper firewall panel-open` opens the panel again from the server's
+  console.
+- Settings › General can move the panel to another port, typed or random.
+  The panel restarts on the new port only; unless the new address is
+  confirmed within 2 minutes, it goes back to the old port by itself. Open
+  the new port in your cloud provider's security group first.
+- The first-run wizard has a firewall step, on by default: it lists the
+  ports that stay open (SSH, the panel, and 80 and 443 when a web server is
+  chosen or sites exist) and the listening ports that will be closed.
+  Finishing the wizard turns the firewall on before the installation starts,
+  confirmed over a new connection like on the Firewall page; if that fails
+  or is rolled back, the wizard says so and goes on.
+- A sign-in from a known browser but from a network the account has not
+  signed in from in the last 90 days (the /24 of an IPv4 address, the /64 of
+  an IPv6 one) is announced as a warning (security.login_new_network) with
+  the address and the network.
+- When the server has no time sync service, the host page offers to install
+  one: systemd-timesyncd on Debian and Ubuntu, chrony on Rocky, Alma and
+  RHEL, from the system's own packages. It starts once installed, and the
+  time sync switch can then be used. Installing systemd-timesyncd is refused
+  when it would remove another time sync service that is installed (chrony,
+  ntpsec, openntpd).
+- The SSH page has a Sessions tab with who is signed in over SSH now: the
+  user, the address and port they connect from, the terminal (or none, for
+  sftp, commands and port forwarding) and since when. Administrators can end
+  a session after confirming their identity; the audit log records it. A
+  session from your own address, or one your connection to the panel goes
+  through (an SSH tunnel), is marked, and ending it warns you first.
+- "Open terminal here" in the file manager, in the folder toolbar and in a
+  folder's menu, opens a terminal that starts in that folder: as the site's
+  owner in a site's folder, and as a user an administrator chooses
+  elsewhere. A site owner's terminal starts only inside its site, and no
+  terminal starts in a folder its user may not enter.
 - SSH sign-ins can be filtered by result, sign-in method and user or source
   address; the filters apply to the whole log, and the list loads 50
   sign-ins at a time.
@@ -35,6 +85,14 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ### Changed
 
+- Re-authentication for sensitive operations asks for the authenticator code
+  alone when the account has two-step sign-in, and for the password
+  otherwise; before, such accounts had to enter both. Recovery codes are
+  still not accepted.
+- Installations upgraded from an earlier version keep answering at any
+  address; the overview recommends an entry address to administrators.
+- The firewall page shows when access to the panel is limited, and "Always
+  open" and the switch-on dialog say how SSH and the panel are limited.
 - The software list shows the installed release of each version, such as
   nginx 1.30.8 rather than 1.30; the full package version is shown on hover.
 - SSH access from other hosts has its own tab, Access, on the SSH page.
