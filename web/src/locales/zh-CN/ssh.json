@@ -5,7 +5,8 @@
     "port": "端口",
     "access": "对外访问",
     "keys": "密钥",
-    "logins": "登录记录"
+    "logins": "登录记录",
+    "sessions": "会话"
   },
   "header": {
     "ports": "端口 {ports}",
@@ -171,6 +172,25 @@
     "emptyFiltered": "没有符合筛选条件的登录记录",
     "emptyLoadMore": "已查找过的日志中没有符合条件的记录，可以加载更早的记录继续查找。",
     "older": "加载更早的记录"
+  },
+  "sessions": {
+    "label": "SSH 会话",
+    "search": "按用户、来源或终端搜索",
+    "from": "来源",
+    "tty": "终端",
+    "noTty": "无终端",
+    "started": "登录时间",
+    "yourAddress": "你的地址",
+    "yourTunnel": "你的面板连接",
+    "unknownAddress": "未知地址",
+    "empty": "当前没有用户通过 SSH 登录",
+    "end": "结束会话",
+    "endOne": "结束 {user} 来自 {address} 的会话",
+    "endTitle": "结束 {user} 的 SSH 会话？",
+    "endText": "来自 {address} 的连接会断开，会话里运行的程序都会结束，未保存的内容会丢失。{user} 之后仍可重新登录；要阻止登录，还需修改密码、删除密钥或限制对外访问。",
+    "ownAddress": "这个会话来自你自己的地址（{address}），可能就是你自己的连接。",
+    "ownTunnel": "你访问面板的连接经过这个会话（SSH 隧道），结束它也会断开你与面板的连接。",
+    "ended": "已结束 {user} 的会话"
   },
   "method": {
     "publickey": "密钥",

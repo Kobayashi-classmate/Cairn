@@ -142,6 +142,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	// Who the peer is comes from the kernel, not from what it says.
 	caller.PeerRoot = cred != nil && cred.Uid == 0
+	if cred != nil {
+		caller.PeerPID = int(cred.Pid)
+	}
 
 	h, ok := s.Registry.handlers[action]
 	if !ok {

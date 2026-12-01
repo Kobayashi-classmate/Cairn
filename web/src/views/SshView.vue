@@ -23,13 +23,15 @@ import PortPanel from './ssh/PortPanel.vue'
 import SettingsPanel from './ssh/SettingsPanel.vue'
 import SshKeys from './ssh/SshKeys.vue'
 import SshLogins from './ssh/SshLogins.vue'
+import SshSessions from './ssh/SshSessions.vue'
 
 // SSH server ("list" skeleton with tabs, ?tab=): how people sign in
 // (passwords, root), the port (moved safely: both ports listen until the
 // old one closes, shown in the banner on top), which hosts the firewall
-// lets reach it, authorized keys per user and the sign-ins.
-type Tab = 'settings' | 'port' | 'access' | 'keys' | 'logins'
-const TABS: readonly Tab[] = ['settings', 'port', 'access', 'keys', 'logins']
+// lets reach it, authorized keys per user, the sign-ins and who is signed
+// in now.
+type Tab = 'settings' | 'port' | 'access' | 'keys' | 'logins' | 'sessions'
+const TABS: readonly Tab[] = ['settings', 'port', 'access', 'keys', 'logins', 'sessions']
 
 /** After the old port's time is up, give the server's timer a moment before looking again. */
 const CLOSE_SETTLE_MS = 5000
@@ -73,6 +75,7 @@ const tabs = computed<PageTab<Tab>[]>(() => [
   { value: 'access', label: t('ssh.tabs.access') },
   { value: 'keys', label: t('ssh.tabs.keys'), count: keyCount.value },
   { value: 'logins', label: t('ssh.tabs.logins') },
+  { value: 'sessions', label: t('ssh.tabs.sessions') },
 ])
 
 /** How password sign-in stands: on, off, or off but let in again by Match blocks. */
@@ -247,11 +250,13 @@ const steps = computed(() => {
           :root-keys="view.rootKeys"
           @changed="load"
         />
-        <SshLogins v-else />
+        <SshLogins v-else-if="tab === 'logins'" />
+        <SshSessions v-else :can-manage="canManage" />
       </template>
 
       <template v-else>
         <SshLogins v-if="tab === 'logins'" />
+        <SshSessions v-else-if="tab === 'sessions'" :can-manage="canManage" />
         <div v-else class="grid gap-4 lg:grid-cols-2" aria-hidden="true">
           <Skeleton class="h-56 w-full rounded-lg" />
           <Skeleton class="h-56 w-full rounded-lg" />

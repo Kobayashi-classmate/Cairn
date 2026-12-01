@@ -11,6 +11,8 @@ export interface ConfirmOptions {
   description: string | ((optionChecked: boolean) => string)
   /** Text shown as is under the description, in monospace (an address, a path). */
   detail?: string
+  /** A consequence the user may not see coming ("this may be your own connection"), shown as a warning. */
+  warning?: string
   /** The verb on the confirming button ("Delete site"); may depend on `option`. */
   confirmLabel: string | ((optionChecked: boolean) => string)
   destructive?: boolean

@@ -251,7 +251,8 @@
       "settings": "修改了 SSH 登录设置",
       "port": "把 SSH 改到了端口 {port}",
       "port_finish": "关闭了旧的 SSH 端口",
-      "port_cancel": "保留了旧的 SSH 端口"
+      "port_cancel": "保留了旧的 SSH 端口",
+      "session_end": "结束了 {user} 来自 {address} 的 SSH 会话"
     },
     "host": {
       "hostname": "把主机名改为 {hostname}",
@@ -357,6 +358,11 @@
         "open": "允许所有主机连接 SSH",
         "sources": "把 SSH 限制为只允许 {sources}",
         "closed": "关闭了 SSH 对外访问"
+      }
+    },
+    "ssh": {
+      "session_end": {
+        "id": "结束了 SSH 会话 {session}"
       }
     },
     "host": {

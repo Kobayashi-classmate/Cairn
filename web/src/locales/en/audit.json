@@ -251,7 +251,8 @@
       "settings": "Changed the SSH login settings",
       "port": "Moved SSH to port {port}",
       "port_finish": "Closed the old SSH port",
-      "port_cancel": "Kept the old SSH port"
+      "port_cancel": "Kept the old SSH port",
+      "session_end": "Ended the SSH session of {user} from {address}"
     },
     "host": {
       "hostname": "Changed the host name to {hostname}",
@@ -357,6 +358,11 @@
         "open": "Let every host connect to SSH",
         "sources": "Limited SSH to {sources}",
         "closed": "Closed SSH to other hosts"
+      }
+    },
+    "ssh": {
+      "session_end": {
+        "id": "Ended SSH session {session}"
       }
     },
     "host": {

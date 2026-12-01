@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package sshmod serves the SSH page: login settings, the port (moved in
-// two steps), authorized keys and the login log. Successful logins become
-// notifications.
+// two steps), authorized keys, the login log and who is signed in now
+// (any of them can be ended). Successful logins become notifications.
 package sshmod
 
 import (
@@ -95,6 +95,28 @@ func (m *Module) Routes(r *api.Router) {
 	r.Handle("GET /api/v1/ssh/logins", m.logins, api.Require(Read),
 		doc("Login attempts, newest first: ?limit=&before=, filtered by ?result= (accepted, failed, invalid_user), ?method= (publickey, password, ...) and ?query= (in the user or the address)"),
 		api.Returns(200, helperapi.SSHLogins{}))
+	r.Handle("GET /api/v1/ssh/sessions", m.sessions, api.Require(Read),
+		doc("Who is signed in over SSH now, oldest first; sameAddress marks a session from the address of this request, tunnel one that forwards this request's connection"),
+		api.Returns(200, sessionsResponse{}))
+	r.Handle("DELETE /api/v1/ssh/sessions/{id}", m.endSession, api.Require(Manage), api.StepUp(),
+		doc("End an SSH session by its ID in the list: its connection closes and what runs in it ends"),
+		api.Returns(200, sessionEndResponse{}))
+}
+
+// sessionView is an SSH session as the page shows it.
+type sessionView struct {
+	helperapi.SSHSession
+	// SameAddress: the session comes from the address the request comes
+	// from, so it may be the requester's own.
+	SameAddress bool `json:"sameAddress"`
+}
+
+type sessionsResponse struct {
+	Sessions []sessionView `json:"sessions"`
+}
+
+type sessionEndResponse struct {
+	Session helperapi.SSHSession `json:"session"`
 }
 
 func callerOf(r *http.Request) helperapi.Caller {
@@ -108,7 +130,7 @@ func helperError(err error) error {
 		return err
 	}
 	switch he.Code {
-	case helperapi.CodeSSHUserNotFound:
+	case helperapi.CodeSSHUserNotFound, helperapi.CodeSSHSessionNotFound:
 		return api.NewError(http.StatusNotFound, he.Code, he.Params)
 	case "validation.invalid", helperapi.CodeSSHKeyInvalid, helperapi.CodeSSHPortInvalid:
 		return api.NewError(http.StatusBadRequest, he.Code, he.Params)
@@ -257,6 +279,49 @@ func (m *Module) logins(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return api.WriteJSON(w, http.StatusOK, out)
+}
+
+// unmapped reads an address, an IPv4 address mapped into IPv6 as IPv4.
+func unmapped(s string) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(s)
+	return a.Unmap(), err == nil
+}
+
+func (m *Module) sessions(w http.ResponseWriter, r *http.Request) error {
+	// The helper tells which session forwards this request's connection
+	// (the panel reached through an SSH tunnel): the one holding a
+	// connection from where the request comes from.
+	var q helperapi.SSHSessionsRequest
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		q.Client = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()).String()
+	}
+	var out helperapi.SSHSessions
+	if err := m.call(r, helperapi.ActionSSHSessions, q, &out); err != nil {
+		return err
+	}
+	client, known := unmapped(api.ClientIP(r))
+	views := make([]sessionView, 0, len(out.Sessions))
+	for _, s := range out.Sessions {
+		a, ok := unmapped(s.Address)
+		views = append(views, sessionView{SSHSession: s, SameAddress: known && ok && a == client})
+	}
+	return api.WriteJSON(w, http.StatusOK, sessionsResponse{Sessions: views})
+}
+
+func (m *Module) endSession(w http.ResponseWriter, r *http.Request) error {
+	q := helperapi.SSHSessionEndRequest{ID: r.PathValue("id")}
+	if err := q.Validate(); err != nil {
+		return validation(err)
+	}
+	who := modutil.ActorOf(r)
+	var s helperapi.SSHSession
+	if err := m.call(r, helperapi.ActionSSHSessionEnd, q, &s); err != nil {
+		modutil.Audit(r, m.DB, m.Log, who, "ssh.session_end", modutil.ErrorCode(err), map[string]any{"session": q.ID})
+		return err
+	}
+	modutil.Audit(r, m.DB, m.Log, who, "ssh.session_end", "ok",
+		map[string]any{"session": q.ID, "user": s.User, "address": s.Address, "port": s.Port, "tty": s.TTY})
+	return api.WriteJSON(w, http.StatusOK, sessionEndResponse{Session: s})
 }
 
 // Run reports successful logins until ctx ends.

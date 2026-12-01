@@ -44,12 +44,17 @@ func (s fakeSocket) line() string {
 }
 
 // fakeProcess is a process of the fake /proc with the sockets it holds; it
-// runs as root unless uid says otherwise.
+// runs as root unless uid says otherwise, started 100 clock ticks after
+// boot unless start says otherwise, with title as its command line and
+// cgroup as its control groups (none when empty).
 type fakeProcess struct {
 	pid, parent int
 	name        string
 	sockets     []uint64
 	uid         int
+	start       uint64
+	title       string
+	cgroup      string
 }
 
 func writeProcNet(t *testing.T, root, name string, sockets ...fakeSocket) {
@@ -81,9 +86,23 @@ func writeProcesses(t *testing.T, root string, procs ...fakeProcess) {
 		if err := os.MkdirAll(filepath.Join(dir, "fd"), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		stat := fmt.Sprintf("%d (%s) S %d %d %d 0 -1 4194560 100 0 0 0 0 0 0 0 20 0 1 0 100 1000 100\n", p.pid, p.name, p.parent, p.pid, p.pid)
+		start := p.start
+		if start == 0 {
+			start = 100
+		}
+		stat := fmt.Sprintf("%d (%s) S %d %d %d 0 -1 4194560 100 0 0 0 0 0 0 0 20 0 1 0 %d 1000 100\n", p.pid, p.name, p.parent, p.pid, p.pid, start)
 		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o600); err != nil {
 			t.Fatal(err)
+		}
+		// sshd pads its title with NULs.
+		files := map[string]string{"cmdline": p.title + "\x00\x00\x00", "cgroup": p.cgroup}
+		for name, data := range files {
+			if data == "" || data == "\x00\x00\x00" {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		status := fmt.Sprintf("Name:\t%s\nUid:\t%d\t%d\t%d\t%d\n", p.name, p.uid, p.uid, p.uid, p.uid)
 		if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o600); err != nil {

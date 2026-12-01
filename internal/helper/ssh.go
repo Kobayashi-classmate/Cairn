@@ -95,6 +95,8 @@ func RegisterSSH(r *Registry, o *Ops, s *SSH) {
 	Register(r, helperapi.ActionSSHKeyAdd, s.addKey)
 	Register(r, helperapi.ActionSSHKeyDelete, s.deleteKey)
 	Register(r, helperapi.ActionSSHLogins, s.logins)
+	Register(r, helperapi.ActionSSHSessions, s.sessions)
+	Register(r, helperapi.ActionSSHSessionEnd, s.endSession)
 }
 
 func sshErr(code string, params map[string]any) error {

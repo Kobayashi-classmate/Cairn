@@ -618,7 +618,9 @@
       "rsa_short": "This RSA key is shorter than 2048 bits; use a longer RSA key or an Ed25519 key.",
       "not_found": "This key is not authorized (any more)."
     },
-    "no_free_port": "No free port is left to pick; type one yourself."
+    "no_free_port": "No free port is left to pick; type one yourself.",
+    "session_not_found": "This SSH session has ended already.",
+    "session_protected": "The panel or the SSH server itself runs in this session (started from its shell), so it cannot be ended here."
   },
   "host": {
     "hostname_invalid": "Use letters, digits, hyphens and dots, at most 253 characters.",

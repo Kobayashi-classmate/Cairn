@@ -112,6 +112,8 @@ async function confirm() {
           >{{ options.detail }}</code>
         </div>
 
+        <Notice v-if="options.warning" tone="warning">{{ options.warning }}</Notice>
+
         <label v-if="options.option" class="flex cursor-pointer items-start gap-2.5 text-detail">
           <Checkbox
             :model-value="checked"

@@ -75,6 +75,9 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
     case 'terminal.open':
       // Opened in a folder ("Open terminal here") rather than in the home.
       return typeof params.dir === 'string' && params.dir !== '' ? 'dir' : null
+    case 'ssh.session_end':
+      // A session that could not be ended is named by its ID alone.
+      return typeof params.user === 'string' && params.user !== '' && typeof params.address === 'string' && params.address !== '' ? null : 'id'
     default:
       return null
   }

@@ -3,6 +3,7 @@
 package helperapi
 
 import (
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -25,6 +26,8 @@ const (
 	ActionSSHKeyAdd     = "ssh.key.add"     // synchronous
 	ActionSSHKeyDelete  = "ssh.key.delete"  // synchronous
 	ActionSSHLogins     = "ssh.logins"      // synchronous
+	ActionSSHSessions   = "ssh.sessions"    // synchronous: who is connected now
+	ActionSSHSessionEnd = "ssh.session.end" // synchronous: end one of them
 )
 
 // SSH error codes.
@@ -54,6 +57,11 @@ const (
 	// CodeSSHNoInclude: sshd_config does not read sshd_config.d before
 	// its first Match block, so the panel's drop-in would not count.
 	CodeSSHNoInclude = "ssh.no_include"
+	// CodeSSHSessionNotFound: no SSH session has this ID (any more).
+	CodeSSHSessionNotFound = "ssh.session_not_found"
+	// CodeSSHSessionProtected: the session holds the panel itself or the
+	// SSH server's listener, which ending it would stop too.
+	CodeSSHSessionProtected = "ssh.session_protected"
 )
 
 // PermitRootLogin values the panel sets.
@@ -316,4 +324,67 @@ type SSHLogins struct {
 	Entries []SSHLogin `json:"entries"`
 	Next    string     `json:"next"`
 	Latest  string     `json:"latest"`
+}
+
+// SSHSessionsRequest lists the SSH sessions. Client is where the panel's
+// client connects from, as the panel sees it ("127.0.0.1:52144"; "" for
+// none): a session holding a connection from there forwards the client's
+// connection to the panel (an SSH tunnel).
+type SSHSessionsRequest struct {
+	Client string `json:"client,omitempty"`
+}
+
+// Validate implements the helper's request validation hook.
+func (r SSHSessionsRequest) Validate() error {
+	if r.Client != "" {
+		if _, err := netip.ParseAddrPort(r.Client); err != nil {
+			return invalid("client", "address")
+		}
+	}
+	return nil
+}
+
+// SSHSession is an SSH connection a user signed in on.
+type SSHSession struct {
+	// ID names the session to end it: "logind-<id>" for a session of
+	// systemd-logind, "proc-<pid>-<start>" for a connection only found
+	// among the processes (pid and start time of its sshd process).
+	ID   string `json:"id"`
+	User string `json:"user"`
+	// Address and Port are where the client connects from (Port 0: not
+	// known; Address can be a host name when only logind knows the
+	// session and sshd looks names up).
+	Address string `json:"address"`
+	Port    int    `json:"port"`
+	// TTY is the session's terminal ("pts/0"; "" for none: sftp, a
+	// command, port forwarding only).
+	TTY string `json:"tty"`
+	// Started is when the session began, in Unix seconds (0: not known).
+	Started int64 `json:"started"`
+	// PID is the connection's own sshd process (logind's session leader).
+	PID int `json:"pid"`
+	// Tunnel: the session forwards the connection of the panel's client
+	// (the Client of the request) to the panel.
+	Tunnel bool `json:"tunnel"`
+}
+
+// SSHSessions lists the SSH sessions, oldest first.
+type SSHSessions struct {
+	Sessions []SSHSession `json:"sessions"`
+}
+
+var sshSessionID = regexp.MustCompile(`^(logind-[A-Za-z0-9]{1,32}|proc-[1-9][0-9]{0,9}-[0-9]{1,20})$`)
+
+// SSHSessionEndRequest ends a session by the ID the list gave it. The
+// helper lists the sessions again and ends only one that has this ID now.
+type SSHSessionEndRequest struct {
+	ID string `json:"id"`
+}
+
+// Validate implements the helper's request validation hook.
+func (r SSHSessionEndRequest) Validate() error {
+	if !sshSessionID.MatchString(r.ID) {
+		return invalid("id", "pattern")
+	}
+	return nil
 }

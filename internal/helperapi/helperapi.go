@@ -36,6 +36,9 @@ type Caller struct {
 	// from the request: the action comes from a root process (the command
 	// line, the install), not from the web process.
 	PeerRoot bool `json:"-"`
+	// PeerPID is the peer's process, from its credentials too (0: not
+	// known).
+	PeerPID int `json:"-"`
 }
 
 // Encode serializes the caller for CallerHeader.

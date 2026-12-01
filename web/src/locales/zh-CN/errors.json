@@ -618,7 +618,9 @@
       "rsa_short": "此 RSA 密钥短于 2048 位，请使用更长的 RSA 密钥或 Ed25519 密钥。",
       "not_found": "此密钥未被授权（或已被删除）。"
     },
-    "no_free_port": "没有可挑选的空闲端口，请自己填写一个。"
+    "no_free_port": "没有可挑选的空闲端口，请自己填写一个。",
+    "session_not_found": "这个 SSH 会话已经结束。",
+    "session_protected": "面板或 SSH 服务本身运行在这个会话里（从它的 shell 启动），不能在这里结束。"
   },
   "host": {
     "hostname_invalid": "只能使用字母、数字、连字符和点，最多 253 个字符。",

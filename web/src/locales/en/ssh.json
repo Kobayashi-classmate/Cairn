@@ -5,7 +5,8 @@
     "port": "Port",
     "access": "Access",
     "keys": "Keys",
-    "logins": "Sign-ins"
+    "logins": "Sign-ins",
+    "sessions": "Sessions"
   },
   "header": {
     "ports": "Port {ports} | Ports {ports}",
@@ -171,6 +172,25 @@
     "emptyFiltered": "No sign-ins match the filters",
     "emptyLoadMore": "Nothing matches in the part of the log searched so far. Load older sign-ins to look further back.",
     "older": "Load older"
+  },
+  "sessions": {
+    "label": "SSH sessions",
+    "search": "Search by user, source or terminal",
+    "from": "From",
+    "tty": "Terminal",
+    "noTty": "No terminal",
+    "started": "Signed in",
+    "yourAddress": "Your address",
+    "yourTunnel": "Your panel connection",
+    "unknownAddress": "an unknown address",
+    "empty": "Nobody is signed in over SSH",
+    "end": "End session",
+    "endOne": "End the session of {user} from {address}",
+    "endTitle": "End the SSH session of {user}?",
+    "endText": "The connection from {address} closes and every program running in the session ends; unsaved work in it is lost. {user} can still sign in again: to keep them out, also change the password, remove the key or limit who can connect.",
+    "ownAddress": "This session comes from your own address ({address}): it may be your own connection.",
+    "ownTunnel": "Your connection to the panel goes through this session (an SSH tunnel): ending it also cuts you off from the panel.",
+    "ended": "The session of {user} has ended"
   },
   "method": {
     "publickey": "Key",

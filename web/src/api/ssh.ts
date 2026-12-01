@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// SSH server settings, authorized keys and the login log (`ssh.read` to
-// view, `ssh.manage` to change; changes are step-up protected). Settings
-// and port changes run as jobs. Key pairs can also be made on the server:
-// it authorizes the public key and hands the private key out once.
+// SSH server settings, authorized keys, the login log and who is signed in
+// now (`ssh.read` to view, `ssh.manage` to change or end a session;
+// changes are step-up protected). Settings and port changes run as jobs.
+// Key pairs can also be made on the server: it authorizes the public key
+// and hands the private key out once.
 import { api } from './client'
 import type { FirewallBackend, SshAccess } from './firewall'
 import type { Job } from './jobs'
@@ -198,6 +199,43 @@ export interface SshLoginQuery {
   method?: Exclude<LoginMethod, ''>
   /** Text in the user name or the address (any case). */
   query?: string
+}
+
+/** A user signed in over SSH now. */
+export interface SshSession {
+  /** Names the session to end it. */
+  id: string
+  user: string
+  /** Where the client connects from: an address, a host name when only that is known, or "". */
+  address: string
+  /** The client's port; 0 when not known. */
+  port: number
+  /** The terminal ("pts/0"); "" for none (sftp, a command, port forwarding). */
+  tty: string
+  /** Unix seconds the session began; 0 when not known. */
+  started: number
+  /** The connection's sshd process. */
+  pid: number
+  /** This browser's connection to the panel goes through the session (an SSH tunnel). */
+  tunnel: boolean
+  /** The session comes from the address this browser connects from. */
+  sameAddress: boolean
+}
+
+/** Where a session comes from as people write it: "203.0.113.5:50000", "[2001:db8::7]:50001", or the address alone. */
+export function sshSessionFrom(session: Pick<SshSession, 'address' | 'port'>): string {
+  if (!session.address || !session.port) return session.address
+  return session.address.includes(':') ? `[${session.address}]:${session.port}` : `${session.address}:${session.port}`
+}
+
+/** Who is signed in over SSH now, oldest first. */
+export async function fetchSshSessions(signal?: AbortSignal): Promise<SshSession[]> {
+  return (await api.get<{ sessions: SshSession[] }>('/ssh/sessions', { signal })).sessions
+}
+
+/** Ends a session (step-up protected): its connection closes and what runs in it ends. */
+export async function endSshSession(id: string): Promise<SshSession> {
+  return (await api.delete<{ session: SshSession }>(`/ssh/sessions/${encodeURIComponent(id)}`)).session
 }
 
 /** Sign-ins, newest first; the server applies the filters to the whole log. */
