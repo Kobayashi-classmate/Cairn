@@ -24,6 +24,9 @@
     "ntpOff": "Time sync turned off.",
     "synced": "In sync",
     "notSynced": "Not in sync yet",
+    "installTimeSync": "Install {name}",
+    "installingTimeSync": "Installing {name}…",
+    "installTimeSyncHint": "From the system's own packages. It starts once installed; the switch above then turns it on and off.",
     "saved": "Saved."
   },
   "reboot": {

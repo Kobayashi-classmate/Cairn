@@ -91,6 +91,26 @@ export function installableOffers(entry: SoftwareEntry): Offer[] {
   return entry.offers.filter((offer) => isAvailable(offer) && !offer.installed)
 }
 
+/** The capability of the time sync services in the catalog (systemd-timesyncd, chrony). */
+export const TIME_SYNC = 'time-sync'
+
+/**
+ * The time sync service this system can install, for the host page: the
+ * entry providing one and its line (the recommended one, else the first
+ * that can be installed). Null when one is installed already (another
+ * would not help) or none can be installed here.
+ */
+export function timeSyncInstall(entries: readonly SoftwareEntry[]): { entry: SoftwareEntry; line: string } | null {
+  const providers = entries.filter((entry) => entry.provides.includes(TIME_SYNC))
+  if (providers.some((entry) => entry.offers.some((offer) => offer.installed))) return null
+  for (const entry of providers) {
+    const offers = installableOffers(entry)
+    const offer = offers.find((o) => o.recommended) ?? offers[0]
+    if (offer) return { entry, line: offer.line }
+  }
+  return null
+}
+
 /**
  * The exact installed version of a line's main package, which the catalog
  * lists first ("8.4.27-1~deb13u1"; a runtime's own version, "24.11.1").

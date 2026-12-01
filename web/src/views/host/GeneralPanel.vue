@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { LoaderCircle, Power } from '@lucide/vue'
+import { Download, LoaderCircle, Power } from '@lucide/vue'
 import { isStepUpRequired } from '@/api/client'
 import { fetchTimezones, setHostname, setNtp, setTimezone, type HostView } from '@/api/host'
 import Card from '@/components/common/Card.vue'
@@ -15,9 +15,16 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { notifyError, notifySuccess } from '@/lib/notify'
 
-// Host name, time zone and time sync, and restarting the server.
-const props = defineProps<{ view: HostView; canManage: boolean; rebooting: boolean }>()
-const emit = defineEmits<{ changed: []; reboot: [] }>()
+// Host name, time zone and time sync, and restarting the server. Without a
+// time sync service, timeSync names the one the user may install (its
+// install job running: busy).
+const props = defineProps<{
+  view: HostView
+  canManage: boolean
+  rebooting: boolean
+  timeSync?: { name: string; busy: boolean } | null
+}>()
+const emit = defineEmits<{ changed: []; reboot: []; installTimeSync: [] }>()
 
 /** A host name as the server takes it: lower-case labels of letters, digits and hyphens, at most 253 characters. */
 const HOSTNAME = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
@@ -181,6 +188,14 @@ const ntpState = computed(() => {
             <p id="host-ntp-hint" class="m-0 text-xs text-muted-foreground">
               {{ view.ntp.available ? t('host.general.ntpHint') : t('errors.host.ntp_unavailable') }}
             </p>
+            <div v-if="!view.ntp.available && timeSync" class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <Button variant="outline" size="sm" class="max-md:h-11" :disabled="timeSync.busy" @click="emit('installTimeSync')">
+                <LoaderCircle v-if="timeSync.busy" class="animate-spin" aria-hidden="true" />
+                <Download v-else aria-hidden="true" />
+                {{ timeSync.busy ? t('host.general.installingTimeSync', { name: timeSync.name }) : t('host.general.installTimeSync', { name: timeSync.name }) }}
+              </Button>
+              <span class="min-w-0 flex-1 basis-60 text-xs text-muted-foreground">{{ t('host.general.installTimeSyncHint') }}</span>
+            </div>
           </div>
         </div>
       </Card>

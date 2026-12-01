@@ -10,14 +10,18 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import type { PageTab } from '@/components/common/types'
 import { Skeleton } from '@/components/ui/skeleton'
 import { confirmAction } from '@/composables/useConfirmDialog'
+import { useNavRoutes } from '@/composables/useNavRoutes'
 import { usePageTab } from '@/composables/usePageTab'
 import { formatDuration } from '@/i18n/format'
 import { notifySuccess } from '@/lib/notify'
+import { timeSyncInstall } from '@/software/display'
 import { useSessionStore } from '@/stores/session'
+import { useSoftwareStore } from '@/stores/software'
 import GeneralPanel from './host/GeneralPanel.vue'
 import SourcesPanel from './host/SourcesPanel.vue'
 import SwapPanel from './host/SwapPanel.vue'
 import UpdatesPanel from './host/UpdatesPanel.vue'
+import InstallSheet from './software/InstallSheet.vue'
 
 // The host ("list" skeleton with tabs, ?tab=): host name, time and restart;
 // swap; system updates; the distribution's package sources. Long changes
@@ -71,6 +75,42 @@ async function load() {
 }
 
 onMounted(load)
+
+// Without a time sync service, the general tab offers the catalog's
+// (systemd-timesyncd on Debian and Ubuntu, chrony on EL) to those who may
+// install software, in the software install sheet. The catalog reloads
+// when a software job ends, and the host with it: once installed, the
+// service shows and its switch can be used.
+const software = useSoftwareStore()
+const navRoutes = useNavRoutes()
+const canInstall = computed(() => session.can('software.manage') && navRoutes.value.has('software'))
+const needsTimeSync = computed(() => canInstall.value && view.value?.ntp.available === false)
+watch(
+  needsTimeSync,
+  (need) => {
+    if (need) void software.ensure()
+  },
+  { immediate: true },
+)
+const timeSync = computed(() => {
+  const found = needsTimeSync.value ? timeSyncInstall(software.software) : null
+  return found ? { name: found.entry.name, busy: software.runningFor(found.entry.id) !== null } : null
+})
+watch(
+  () => software.catalog,
+  (now, before) => {
+    // Not when the catalog is first read, nor when it is dropped at sign-out.
+    if (now && before) void load()
+  },
+)
+/** The install sheet is mounted when first opened. */
+const installUsed = ref(false)
+function installTimeSync() {
+  const found = timeSyncInstall(software.software)
+  if (!found) return
+  installUsed.value = true
+  software.openInstall(found.entry.id, found.line)
+}
 
 /** Comparing the mirrors takes some seconds: only once the tab was opened, then kept. */
 const sourcesUsed = ref(tab.value === 'sources')
@@ -234,7 +274,16 @@ onBeforeUnmount(() => {
           </template>
         </Notice>
 
-        <GeneralPanel v-if="tab === 'general'" :view="view" :can-manage="canManage" :rebooting="rebooting" @changed="load" @reboot="reboot" />
+        <GeneralPanel
+          v-if="tab === 'general'"
+          :view="view"
+          :can-manage="canManage"
+          :rebooting="rebooting"
+          :time-sync="timeSync"
+          @changed="load"
+          @reboot="reboot"
+          @install-time-sync="installTimeSync"
+        />
         <SwapPanel v-else-if="tab === 'swap'" :view="view" :can-manage="canManage" @changed="load" />
         <UpdatesPanel v-else-if="tab === 'updates'" :view="view" :can-manage="canManage" :reload="load" />
       </template>
@@ -246,5 +295,7 @@ onBeforeUnmount(() => {
 
       <SourcesPanel v-if="sourcesUsed" v-show="tab === 'sources'" :can-manage="canManage" />
     </div>
+
+    <InstallSheet v-if="canInstall && installUsed" />
   </div>
 </template>

@@ -24,6 +24,9 @@
     "ntpOff": "已关闭时间同步。",
     "synced": "已同步",
     "notSynced": "尚未同步",
+    "installTimeSync": "安装 {name}",
+    "installingTimeSync": "正在安装 {name}……",
+    "installTimeSyncHint": "从系统软件源安装，装好后自动启动，之后可以用上面的开关开启或关闭。",
     "saved": "已保存。"
   },
   "reboot": {
