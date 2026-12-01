@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
+	"github.com/Kobayashi-classmate/Cairn/internal/audit"
 	"github.com/Kobayashi-classmate/Cairn/internal/auth"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/buildinfo"
@@ -114,7 +115,9 @@ func (m *Module) Routes(r *api.Router) {
 		api.Body(loginMFARequest{}), api.Returns(200, sessionResponse{}))
 	r.Handle("POST /api/v1/auth/logout", m.logout, self, authDoc("Sign out this session"), api.NoBody(), noContent)
 	r.Handle("GET /api/v1/auth/me", m.me, self, authDoc("Current user, permissions and step-up state"), api.Returns(200, meResponse{}))
-	r.Handle("POST /api/v1/auth/elevate", m.elevate, self, account, authDoc("Re-authenticate for sensitive actions (step-up)"),
+	r.Handle("POST /api/v1/auth/elevate", m.elevate, self, account,
+		authDoc("Re-authenticate for sensitive actions (step-up): with the current TOTP code when the account has two-step sign-in, "+
+			"otherwise with the password; recovery codes are not accepted"),
 		api.Body(elevateRequest{}), api.Returns(200, elevateResponse{}))
 	r.Handle("POST /api/v1/auth/tickets", m.issueTicket, self, account,
 		authDoc("Get a one-time ticket for a request that cannot carry the session key (WebSocket, download link)"),
@@ -389,12 +392,17 @@ func (m *Module) signInKeys(r *http.Request, username string) ([]string, error) 
 // sign-in notice, as the session list keeps it.
 const maxDeviceText = 256
 
-// announceLogin publishes a completed sign-in, before signIn records the
-// browser as a known device of the account: from a known one at info
-// level, from any other at warning level with the browser's description,
-// so that a channel with the default minimum level hears of it. First-run
-// setup announces nothing and makes its browser known, so the first
-// sign-in after it from there is not a new device.
+// announceLogin publishes a completed sign-in, before it is audited and
+// before signIn records the browser as a known device of the account.
+// From a known browser and a network the account signed in from recently
+// it is security.login at info level. From any other browser it is
+// security.login_new_device, with the browser's description; from a
+// known browser on a network the account did not sign in from within
+// auth.SignInMemory, security.login_new_network, with the network. Both
+// are at warning level, so that a channel with the default minimum level
+// hears of them. First-run setup announces nothing, makes its browser
+// known and is in the audit log with its address, so the first sign-in
+// after it from there is neither.
 func (m *Module) announceLogin(r *http.Request, u *auth.User) {
 	ip := api.ClientIP(r)
 	known, err := m.knownDevice(r, u.Username)
@@ -402,13 +410,41 @@ func (m *Module) announceLogin(r *http.Request, u *auth.User) {
 		// Rather a warning too many than a new device unannounced.
 		m.Log.Error("checking for a known device failed", "user", u.Username, "remote", ip, "err", err)
 	}
-	if known {
-		m.Events.Publish(events.Event{Type: events.SecurityLogin, Level: events.Info,
-			Params: map[string]any{"username": u.Username, "ip": ip}})
+	if !known {
+		m.Events.Publish(events.Event{Type: events.SecurityLoginNewDevice, Level: events.Warning,
+			Params: map[string]any{"username": u.Username, "ip": ip, "device": clip(r.UserAgent(), maxDeviceText)}})
 		return
 	}
-	m.Events.Publish(events.Event{Type: events.SecurityLoginNewDevice, Level: events.Warning,
-		Params: map[string]any{"username": u.Username, "ip": ip, "device": clip(r.UserAgent(), maxDeviceText)}})
+	if network, fresh := m.newNetwork(r.Context(), u, ip); fresh {
+		m.Events.Publish(events.Event{Type: events.SecurityLoginNewNetwork, Level: events.Warning,
+			Params: map[string]any{"username": u.Username, "ip": ip, "network": network}})
+		return
+	}
+	m.Events.Publish(events.Event{Type: events.SecurityLogin, Level: events.Info,
+		Params: map[string]any{"username": u.Username, "ip": ip}})
+}
+
+// newNetwork reports whether the account did not sign in from the network
+// of ip (auth.SignInNetwork) within auth.SignInMemory, as the audit log
+// has its sign-ins, and names that network. An address that is not an IP
+// address has no network to compare.
+func (m *Module) newNetwork(ctx context.Context, u *auth.User, ip string) (string, bool) {
+	network, ok := auth.SignInNetwork(ip)
+	if !ok {
+		return "", false
+	}
+	addrs, err := audit.SignInAddresses(ctx, m.DB, u.ID, time.Now().Add(-auth.SignInMemory).Unix())
+	if err != nil {
+		// Rather a warning too many than a new network unannounced.
+		m.Log.Error("looking up earlier sign-ins failed", "user", u.Username, "remote", ip, "err", err)
+		return network.String(), true
+	}
+	for _, addr := range addrs {
+		if p, ok := auth.SignInNetwork(addr); ok && p == network {
+			return "", false
+		}
+	}
+	return network.String(), true
 }
 
 func (m *Module) audit(r *http.Request, who modutil.Actor, action, result string, params map[string]any) {
@@ -584,8 +620,10 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) error {
 	if err := auth.ResetFailures(ctx, m.DB, keys...); err != nil {
 		return err
 	}
-	m.audit(r, modutil.Actor{UserID: u.ID, Username: u.Username}, "auth.login", "ok", nil)
+	// Announced before it is audited: the sign-ins it is compared with are
+	// the ones before it.
 	m.announceLogin(r, u)
+	m.audit(r, modutil.Actor{UserID: u.ID, Username: u.Username}, "auth.login", "ok", nil)
 	return m.signIn(w, r, u, false)
 }
 
@@ -645,8 +683,8 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) error {
 	if err := auth.ResetFailures(ctx, m.DB, keys...); err != nil {
 		return err
 	}
+	m.announceLogin(r, u) // before the audit, as in login
 	m.audit(r, modutil.Actor{UserID: u.ID, Username: u.Username}, "auth.login_mfa", "ok", map[string]any{"method": method})
-	m.announceLogin(r, u)
 	return m.signIn(w, r, u, false)
 }
 
@@ -676,16 +714,24 @@ func (m *Module) me(w http.ResponseWriter, r *http.Request) error {
 }
 
 type elevateRequest struct {
-	Password string `json:"password"`
-	Code     string `json:"code"`
+	// Password re-authenticates an account without two-step sign-in.
+	Password string `json:"password,omitempty"`
+	// Code is the current TOTP code, which re-authenticates an account
+	// with two-step sign-in (recovery codes are not taken).
+	Code string `json:"code,omitempty"`
 }
 
 type elevateResponse struct {
 	ElevatedUntil int64 `json:"elevatedUntil"`
 }
 
-// elevate re-authenticates the session for sensitive operations: password,
-// plus a TOTP code when two-step sign-in is enabled.
+// elevate re-authenticates the session for sensitive operations: with the
+// current TOTP code when the account has two-step sign-in, otherwise with
+// the password. One factor is enough: the session was signed in with all
+// of the account's factors, and step-up guards against someone using it
+// without the owner, who would need the authenticator (or the password)
+// as well. Recovery codes are not taken: they are for signing in after
+// losing the authenticator, not for every sensitive action.
 func (m *Module) elevate(w http.ResponseWriter, r *http.Request) error {
 	var req elevateRequest
 	if err := api.DecodeJSON(r, &req); err != nil {
@@ -697,35 +743,43 @@ func (m *Module) elevate(w http.ResponseWriter, r *http.Request) error {
 		// Step-up belongs to interactive sessions; tokens cannot elevate.
 		return api.ErrForbidden
 	}
+	// Asking for the wrong factor is no attempt: the page shows the
+	// field the server names and asks again.
+	method := "password"
+	if p.TOTPEnabled {
+		method = "totp"
+		if req.Code == "" {
+			return modutil.MapError(auth.ErrMFARequired, nil)
+		}
+	} else if req.Password == "" {
+		return required("password")
+	}
 	// Failures count for this session only: whoever knows the username
 	// must not be able to lock its owner out of step-up.
 	keys := []string{auth.SessionKey(p.SessionID)}
 	if err := m.attempt(r, keys...); err != nil {
 		return err
 	}
-	fail := func(err error) error {
-		m.failed(r, p.Username, keys...)
-		m.audit(r, modutil.ActorOf(r), "auth.elevate", modutil.ErrorCode(err), nil)
-		return modutil.MapError(err, nil)
+	params := map[string]any{"method": method}
+	// The password check waits for a hashing slot only as long as the
+	// client does; what follows it is finished either way.
+	var err error
+	if !p.TOTPEnabled {
+		err = auth.CheckPassword(ctx, m.DB, p.UserID, req.Password)
 	}
-	err := auth.CheckPassword(ctx, m.DB, p.UserID, req.Password)
 	r, cancel := finish(r)
 	defer cancel()
 	ctx = r.Context()
-	if errors.Is(err, auth.ErrWrongPassword) {
-		return fail(err)
-	} else if err != nil {
-		return modutil.MapError(err, nil)
-	}
 	if p.TOTPEnabled {
-		if req.Code == "" {
-			return modutil.MapError(auth.ErrMFARequired, nil)
-		}
-		if err := auth.VerifySecondFactor(ctx, m.DB, m.Box, p.UserID, req.Code, ""); errors.Is(err, auth.ErrMFAInvalidCode) {
-			return fail(err)
-		} else if err != nil {
-			return err
-		}
+		err = auth.VerifySecondFactor(ctx, m.DB, m.Box, p.UserID, req.Code, "")
+	}
+	switch {
+	case errors.Is(err, auth.ErrWrongPassword), errors.Is(err, auth.ErrMFAInvalidCode):
+		m.failed(r, p.Username, keys...)
+		m.audit(r, modutil.ActorOf(r), "auth.elevate", modutil.ErrorCode(err), params)
+		return modutil.MapError(err, nil)
+	case err != nil:
+		return modutil.MapError(err, nil)
 	}
 	until, err := auth.Elevate(ctx, m.DB, p.SessionID)
 	if err != nil {
@@ -734,7 +788,7 @@ func (m *Module) elevate(w http.ResponseWriter, r *http.Request) error {
 	if err := auth.ResetFailures(ctx, m.DB, keys...); err != nil {
 		return err
 	}
-	m.audit(r, modutil.ActorOf(r), "auth.elevate", "ok", nil)
+	m.audit(r, modutil.ActorOf(r), "auth.elevate", "ok", params)
 	return api.WriteJSON(w, http.StatusOK, elevateResponse{ElevatedUntil: until})
 }
 

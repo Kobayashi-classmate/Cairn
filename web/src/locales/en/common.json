@@ -227,7 +227,7 @@
   },
   "elevated": {
     "label": "Verified",
-    "tooltip": "Identity confirmed until {time}. Sensitive actions will not ask for your password again until then."
+    "tooltip": "Identity confirmed until {time}. Sensitive actions will not ask you to confirm your identity again until then."
   },
   "permission": {
     "system": {

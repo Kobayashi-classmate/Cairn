@@ -4,6 +4,7 @@ package modules_test
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -19,7 +20,7 @@ func (e *env) signIns() func() []events.Event {
 	var mu sync.Mutex
 	var got []events.Event
 	e.bus.Subscribe(func(ev events.Event) {
-		if ev.Type == events.SecurityLogin || ev.Type == events.SecurityLoginNewDevice {
+		if ev.Type == events.SecurityLogin || ev.Type == events.SecurityLoginNewDevice || ev.Type == events.SecurityLoginNewNetwork {
 			mu.Lock()
 			got = append(got, ev)
 			mu.Unlock()
@@ -101,6 +102,95 @@ func TestSignInFromNewBrowserWarns(t *testing.T) {
 	}
 }
 
+// from is a copy of the browser (its cookies and keys as they are now)
+// connecting from another address.
+func (c *client) from(ip string) *client {
+	moved := c.e.clientFrom(ip)
+	u, err := url.Parse(c.e.srv.URL)
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	moved.hc.Jar.SetCookies(u, c.hc.Jar.Cookies(u))
+	moved.key, moved.device = c.key, c.device
+	return moved
+}
+
+// A sign-in from a known browser, but from a network (the /24 of an IPv4
+// address, the /64 of an IPv6 one) the account did not sign in from in the
+// last 90 days, is announced at warning level with the address and the
+// network. First-run setup counts as a sign-in from its network; failed
+// sign-ins do not; a new browser is announced as such.
+func TestSignInFromNewNetworkWarns(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setup("admin") // from 127.0.0.1
+	signIns := e.signIns()
+	only := func(what string, typ string, level events.Level, ip string) events.Event {
+		t.Helper()
+		ev := signIns()
+		if len(ev) != 1 || ev[0].Type != typ || ev[0].Level != level || ev[0].Params["ip"] != ip || ev[0].Params["username"] != "admin" {
+			t.Fatalf("%s: %+v", what, ev)
+		}
+		return ev[0]
+	}
+
+	// The first sign-in after setup, where it was done: nothing new.
+	admin.expect(admin.do("POST", "/api/v1/auth/logout", nil), 204, "")
+	admin.expect(admin.login("admin", pw), 200, "")
+	only("after setup", events.SecurityLogin, events.Info, "127.0.0.1")
+
+	// The same browser from another network.
+	away := admin.from("127.0.7.9")
+	away.expect(away.login("admin", pw), 200, "")
+	ev := only("new network", events.SecurityLoginNewNetwork, events.Warning, "127.0.7.9")
+	if ev.Params["network"] != "127.0.7.0/24" {
+		t.Fatalf("network: %+v", ev.Params)
+	}
+	for _, loc := range []string{"en", "zh-CN"} {
+		msg := e.notifier.Render(loc, ev)
+		if msg.Level != "warning" || !strings.Contains(msg.Body, "127.0.7.9") || !strings.Contains(msg.Body, "127.0.7.0/24") ||
+			!strings.Contains(msg.Body, "admin") || msg.Title == "" || strings.Contains(msg.Title+msg.Body, "no value") {
+			t.Errorf("%s message: %+v", loc, msg)
+		}
+	}
+	// Another address of that network, and that network again: no news.
+	near := admin.from("127.0.7.200")
+	near.expect(near.login("admin", pw), 200, "")
+	only("same network", events.SecurityLogin, events.Info, "127.0.7.200")
+	admin.expect(admin.login("admin", pw), 200, "")
+	only("back home", events.SecurityLogin, events.Info, "127.0.0.1")
+
+	// A failed sign-in does not make a network known.
+	tried := admin.from("127.0.8.1")
+	tried.expect(tried.login("admin", "wrong password 1234"), 401, "auth.invalid_credentials")
+	tried.expect(tried.login("admin", pw), 200, "")
+	only("after a failure", events.SecurityLoginNewNetwork, events.Warning, "127.0.8.1")
+
+	// Sign-ins older than 90 days are not remembered.
+	if _, err := e.db.Exec(`UPDATE audit_log SET ts = ts - 91 * 86400 WHERE action LIKE 'auth.%'`); err != nil {
+		t.Fatal(err)
+	}
+	near.expect(near.login("admin", pw), 200, "")
+	only("90 days later", events.SecurityLoginNewNetwork, events.Warning, "127.0.7.200")
+
+	// A new browser is announced once, as a new browser.
+	other := e.clientFrom("127.0.9.1")
+	other.expect(other.login("admin", pw), 200, "")
+	only("new browser", events.SecurityLoginNewDevice, events.Warning, "127.0.9.1")
+
+	// The second step of a two-step sign-in compares the same way.
+	admin.elevate("")
+	secret, _ := admin.expect(admin.do("POST", "/api/v1/me/totp/begin", nil), 200, "").body["secret"].(string)
+	admin.expect(admin.do("POST", "/api/v1/me/totp/confirm", map[string]any{"code": totp(t, secret, -30*time.Second)}), 200, "")
+	signIns()
+	mfa := admin.from("127.0.10.1")
+	token := mfa.expect(mfa.login("admin", pw), 200, "").body["mfaToken"].(string)
+	mfa.expect(mfa.do("POST", "/api/v1/auth/login/mfa", map[string]any{"mfaToken": token, "code": totp(t, secret, 0)}), 200, "")
+	only("two-step sign-in", events.SecurityLoginNewNetwork, events.Warning, "127.0.10.1")
+	token = mfa.expect(mfa.login("admin", pw), 200, "").body["mfaToken"].(string)
+	mfa.expect(mfa.do("POST", "/api/v1/auth/login/mfa", map[string]any{"mfaToken": token, "code": totp(t, secret, 30*time.Second)}), 200, "")
+	only("two-step sign-in again", events.SecurityLogin, events.Info, "127.0.10.1")
+}
+
 // failedSignIn matches the log line of a failed sign-in as a tool such as
 // fail2ban would: the address right after the fixed message.
 var failedSignIn = regexp.MustCompile(`(?m)^time=\S+ level=WARN msg="` + regexp.QuoteMeta(core.FailedSignInMessage) + `" remote=(\S+) reason=(\S+) user=(.*)$`)
@@ -142,7 +232,7 @@ func TestFailedSignInsAreLogged(t *testing.T) {
 	d.expect(d.do("POST", "/api/v1/auth/login/mfa", map[string]any{"mfaToken": token, "code": code}), 400, "auth.mfa_invalid_code")
 	d.expect(d.do("POST", "/api/v1/auth/login/mfa", map[string]any{"mfaToken": token, "recoveryCode": "aaaa-bbbb"}), 400, "auth.mfa_invalid_code")
 	// Failing step-up in a signed-in session is not a failed sign-in.
-	admin.expect(admin.do("POST", "/api/v1/auth/elevate", map[string]any{"password": wrong, "code": totp(t, secret, 0)}), 400, "auth.wrong_password")
+	admin.expect(admin.do("POST", "/api/v1/auth/elevate", map[string]any{"code": code}), 400, "auth.mfa_invalid_code")
 
 	log := e.coreLog.String()
 	want := []string{

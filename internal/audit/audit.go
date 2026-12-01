@@ -228,3 +228,30 @@ func Get(ctx context.Context, db *sql.DB, id int64) (Entry, bool, error) {
 func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
+
+// signInQuery finds the addresses of SignInAddresses. Its conditions on
+// action and result are those of the partial index audit_log_signins,
+// word for word, so that it uses the index.
+const signInQuery = `SELECT DISTINCT remote_addr FROM audit_log
+	WHERE action IN ('auth.setup', 'auth.login', 'auth.login_mfa') AND result = 'ok' AND user_id = ? AND ts >= ?`
+
+// SignInAddresses returns the addresses a user signed in from at or after
+// since (Unix seconds), as the audit log records them: completed sign-ins,
+// with a password alone or with a second step, and first-run setup, which
+// signs its administrator in. Each address once, in no particular order.
+func SignInAddresses(ctx context.Context, db *sql.DB, userID, since int64) ([]string, error) {
+	rows, err := db.QueryContext(ctx, signInQuery, userID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var addr string
+		if err := rows.Scan(&addr); err != nil {
+			return nil, err
+		}
+		out = append(out, addr)
+	}
+	return out, rows.Err()
+}

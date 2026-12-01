@@ -45,15 +45,20 @@ func ValidLevel(s string) bool {
 const (
 	SecurityLockout = "security.lockout"
 	// SecurityLogin: a panel sign-in from a browser the account signed in
-	// from before; SecurityLoginNewDevice: from one it did not (or whose
-	// record expired), published at warning level so that channels with
-	// the default minimum level receive it.
-	SecurityLogin          = "security.login"
-	SecurityLoginNewDevice = "security.login_new_device"
-	SecurityTOTPDisabled   = "security.totp_disabled"
-	UsersChange            = "users.change"
-	SystemTest             = "system.test"
-	CloudAnnouncement      = "cloud.announcement"
+	// from before, and from a network it signed in from recently;
+	// SecurityLoginNewDevice: from a browser it did not (or whose record
+	// expired); SecurityLoginNewNetwork: from a known browser, but from a
+	// network (the /24 of an IPv4 address, the /64 of an IPv6 one) the
+	// account did not sign in from in the last 90 days. Both are published
+	// at warning level so that channels with the default minimum level
+	// receive them.
+	SecurityLogin           = "security.login"
+	SecurityLoginNewDevice  = "security.login_new_device"
+	SecurityLoginNewNetwork = "security.login_new_network"
+	SecurityTOTPDisabled    = "security.totp_disabled"
+	UsersChange             = "users.change"
+	SystemTest              = "system.test"
+	CloudAnnouncement       = "cloud.announcement"
 	// CertRenewFailed: an automatic renewal failed; CertExpiring: a
 	// certificate in use expires within a week.
 	CertRenewFailed = "cert.renew_failed"
@@ -82,7 +87,7 @@ const (
 )
 
 // Types lists every event type; each has a notification text.
-var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityTOTPDisabled, UsersChange, SystemTest, CloudAnnouncement,
+var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityLoginNewNetwork, SecurityTOTPDisabled, UsersChange, SystemTest, CloudAnnouncement,
 	CertRenewFailed, CertExpiring, AppUnhealthy, CronFailed, BackupFailed, JobFailed, SSHLogin, FirewallRolledBack,
 	FirewallRollbackFailed, FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened}
 

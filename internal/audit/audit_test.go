@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,5 +83,66 @@ func TestRecordMasksSecrets(t *testing.T) {
 	want, _ := json.Marshal(plain)
 	if err := db.QueryRow(`SELECT params FROM audit_log WHERE action = 'test.plain'`).Scan(&stored); err != nil || stored != string(want) {
 		t.Fatalf("stored %s, want %s (%v)", stored, want, err)
+	}
+}
+
+// The addresses an account signed in from: completed sign-ins and setup,
+// from the given time on, each once; not failures, other actions or other
+// accounts. The lookup runs at every sign-in and uses its own index.
+func TestSignInAddresses(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "cairn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []audit.Entry{
+		{UserID: 1, Action: "auth.setup", Result: "ok", Remote: "192.0.2.1"},
+		{UserID: 1, Action: "auth.login", Result: "ok", Remote: "192.0.2.1"},
+		{UserID: 1, Action: "auth.login_mfa", Result: "ok", Remote: "2001:db8::7"},
+		{UserID: 1, Action: "auth.login", Result: "auth.invalid_credentials", Remote: "198.51.100.1"},
+		{UserID: 1, Action: "auth.elevate", Result: "ok", Remote: "198.51.100.2"},
+		{UserID: 2, Action: "auth.login", Result: "ok", Remote: "198.51.100.3"},
+		{UserID: 1, Action: "auth.login", Result: "ok", Remote: "203.0.113.9"},
+	} {
+		if err := audit.Record(ctx, db, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The last one is old.
+	if _, err := db.Exec(`UPDATE audit_log SET ts = 1000 WHERE remote_addr = '203.0.113.9'`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := audit.SignInAddresses(ctx, db, 1, 2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if want := []string{"192.0.2.1", "2001:db8::7"}; !slices.Equal(got, want) {
+		t.Fatalf("addresses %v, want %v", got, want)
+	}
+	if got, _ = audit.SignInAddresses(ctx, db, 1, 0); len(got) != 3 {
+		t.Fatalf("since 0: %v", got)
+	}
+
+	var plan strings.Builder
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+audit.SignInQuery, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(detail + "\n")
+	}
+	if !strings.Contains(plan.String(), "audit_log_signins") {
+		t.Fatalf("the lookup does not use its index:\n%s", plan.String())
 	}
 }

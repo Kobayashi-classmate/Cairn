@@ -476,11 +476,13 @@ func (c *client) login(username, password string) reply {
 	return c.do("POST", "/api/v1/auth/login", map[string]any{"username": username, "password": password})
 }
 
+// elevate re-authenticates the session: with code, the account's TOTP
+// code, when it has two-step sign-in, otherwise ("") with the password.
 func (c *client) elevate(code string) {
 	c.e.t.Helper()
 	body := map[string]any{"password": pw}
 	if code != "" {
-		body["code"] = code
+		body = map[string]any{"code": code}
 	}
 	c.expect(c.do("POST", "/api/v1/auth/elevate", body), 200, "")
 }
@@ -707,10 +709,17 @@ func TestTOTPEnrollmentLoginAndStepUp(t *testing.T) {
 	token = f.expect(f.login("admin", pw), 200, "").body["mfaToken"].(string)
 	f.expect(f.do("POST", "/api/v1/auth/login/mfa", map[string]any{"mfaToken": token, "recoveryCode": codes[0]}), 400, "auth.mfa_invalid_code")
 
-	// With TOTP on, step-up needs a code as well.
+	// With TOTP on, step-up takes the current code alone: the password is
+	// not asked for, and does not stand in for the code.
 	c.expect(c.do("DELETE", "/api/v1/me/totp", nil), 403, "auth.step_up_required")
 	c.expect(c.do("POST", "/api/v1/auth/elevate", map[string]any{"password": pw}), 400, "auth.mfa_required")
+	c.expect(c.do("POST", "/api/v1/auth/elevate", map[string]any{"code": "000000"}), 400, "auth.mfa_invalid_code")
+	// Recovery codes are for signing in, not for step-up.
+	c.expect(c.do("POST", "/api/v1/auth/elevate", map[string]any{"code": codes[1]}), 400, "auth.mfa_invalid_code")
+	c.expect(c.do("POST", "/api/v1/auth/elevate", map[string]any{"recoveryCode": codes[1]}), 400, "request.invalid_json")
 	c.elevate(totp(t, secret, 30*time.Second))
+	// A code works once, in step-up as at sign-in.
+	c.expect(c.do("POST", "/api/v1/auth/elevate", map[string]any{"code": totp(t, secret, 30*time.Second)}), 400, "auth.mfa_invalid_code")
 	regen := c.expect(c.do("POST", "/api/v1/me/recovery-codes", nil), 200, "")
 	if n, _ := regen.body["recoveryCodes"].([]any); len(n) != 10 {
 		t.Fatalf("regenerate: %v", regen.body)

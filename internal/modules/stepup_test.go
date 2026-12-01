@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -238,5 +239,88 @@ func TestStepUpSwitchSurvivesARestart(t *testing.T) {
 		if err := settings.LoadStepUp(context.Background(), e.db); err != nil || settings.StepUpRequired() != c.want {
 			t.Fatalf("after %s: required %v, %v", c.stmt, settings.StepUpRequired(), err)
 		}
+	}
+}
+
+// elevateMethods returns the result and method of each auth.elevate entry
+// of the account, oldest first ("ok totp", "auth.wrong_password password").
+func elevateMethods(t *testing.T, e *env, username string) []string {
+	t.Helper()
+	rows, err := e.db.Query(`SELECT result, params FROM audit_log WHERE action = 'auth.elevate' AND username = ? ORDER BY id`, username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var result, raw string
+		var p struct {
+			Method string `json:"method"`
+		}
+		if err := rows.Scan(&result, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(raw), &p); err != nil {
+			t.Fatalf("audit params %q", raw)
+		}
+		out = append(out, result+" "+p.Method)
+	}
+	return out
+}
+
+// Step-up takes one factor: the current TOTP code when the account has
+// two-step sign-in (the password neither needed nor enough), the password
+// otherwise. Asking with the other factor names the one needed and counts
+// as no attempt; wrong codes lock the session like wrong passwords.
+func TestStepUpTakesOneFactor(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	// A second session of the account, signed in before two-step sign-in.
+	other := e.clientFrom("127.0.6.1")
+	other.expect(other.login("admin", pw), 200, "")
+	elevate := func(c *client, body map[string]any, status int, code string) reply {
+		t.Helper()
+		return c.expect(c.do("POST", "/api/v1/auth/elevate", body), status, code)
+	}
+
+	// Without two-step sign-in: the password; a code alone is not it.
+	r := elevate(admin, map[string]any{"code": "123456"}, 400, "validation.invalid")
+	if r.params()["field"] != "password" {
+		t.Fatalf("names %v", r.params())
+	}
+	elevate(admin, map[string]any{}, 400, "validation.invalid")
+	elevate(admin, map[string]any{"password": "wrong password!"}, 400, "auth.wrong_password")
+	elevate(admin, map[string]any{"password": pw}, 200, "")
+
+	// With it: the code alone.
+	secret, _ := admin.expect(admin.do("POST", "/api/v1/me/totp/begin", nil), 200, "").body["secret"].(string)
+	admin.expect(admin.do("POST", "/api/v1/me/totp/confirm", map[string]any{"code": totp(t, secret, -30*time.Second)}), 200, "")
+	for range 10 {
+		// The password alone, however often, is not an attempt.
+		elevate(admin, map[string]any{"password": pw}, 400, "auth.mfa_required")
+	}
+	elevate(admin, map[string]any{"password": pw, "code": "000000"}, 400, "auth.mfa_invalid_code")
+	elevate(admin, map[string]any{"code": totp(t, secret, 0)}, 200, "")
+	if until := admin.expect(admin.do("GET", "/api/v1/auth/me", nil), 200, "").body["elevatedUntil"].(float64); until <= float64(time.Now().Unix()) {
+		t.Fatalf("not elevated: %v", until)
+	}
+	admin.expect(admin.do("POST", "/api/v1/me/recovery-codes", nil), 200, "")
+
+	// Wrong codes lock that session's step-up, even for the right code,
+	// and not the account's other sessions.
+	for range 5 {
+		elevate(other, map[string]any{"code": "000000"}, 400, "auth.mfa_invalid_code")
+	}
+	elevate(other, map[string]any{"code": totp(t, secret, 30*time.Second)}, 429, "auth.rate_limited")
+	elevate(admin, map[string]any{"code": "000000"}, 400, "auth.mfa_invalid_code")
+	elevate(admin, map[string]any{"code": totp(t, secret, 30*time.Second)}, 200, "")
+
+	want := []string{"auth.wrong_password password", "ok password", "auth.mfa_invalid_code totp", "ok totp"}
+	for range 6 {
+		want = append(want, "auth.mfa_invalid_code totp")
+	}
+	want = append(want, "ok totp")
+	if got := elevateMethods(t, e, "admin"); !slices.Equal(got, want) {
+		t.Fatalf("audit %v, want %v", got, want)
 	}
 }

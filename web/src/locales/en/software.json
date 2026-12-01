@@ -294,7 +294,7 @@
     "noModules": "PHP reported no modules."
   },
   "configs": {
-    "intro": "Configuration files of this version. Opening or saving one may ask for your password: they can hold secrets.",
+    "intro": "Configuration files of this version. Opening or saving one may ask you to confirm your identity: they can hold secrets.",
     "empty": "This version has no editable configuration files.",
     "checked": "Checked before applying",
     "apply": {

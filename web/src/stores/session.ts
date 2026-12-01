@@ -38,7 +38,7 @@ export const useSessionStore = defineStore('session', () => {
   /** Unix seconds until which sensitive actions need no re-authentication; 0 if not elevated. */
   const elevatedUntil = ref(0)
   /**
-   * Whether sensitive actions ask for the password again (the panel's
+   * Whether sensitive actions ask to confirm the identity again (the panel's
    * step-up switch). Assumed on until the server says otherwise.
    */
   const stepUpRequired = ref(true)

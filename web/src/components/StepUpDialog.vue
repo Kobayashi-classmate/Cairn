@@ -18,7 +18,8 @@ import { errorMessage, validationMessage } from '@/i18n/errors'
 import { useSessionStore } from '@/stores/session'
 
 // Re-authentication before a sensitive request (auth/stepUp.ts): the
-// password, and the one-time code when two-step sign-in is on. It opens on
+// one-time code when the account has two-step sign-in, the password
+// otherwise (one of them, as the server asks). It opens on
 // top of whatever sheet, drawer or dialog sent the request; Reka keeps the
 // layers in order (Escape and outside clicks reach this one only), and the
 // layers below stay open meanwhile (components/common/overlayGuard.ts).
@@ -30,11 +31,13 @@ trackOverlay(() => stepUpOpen.value)
 
 const password = ref('')
 const code = ref('')
+/** The account has two-step sign-in: the code is asked for instead of the password. */
 const askCode = ref(false)
 const submitting = ref(false)
 const error = ref<unknown>(null)
 const errors = ref<{ password?: string; code?: string }>({})
 const passwordInput = ref<{ focus: () => void } | null>(null)
+const codeInput = ref<{ focus: () => void } | null>(null)
 /** Where focus was when the request asked for re-authentication. */
 let returnTo: HTMLElement | null = null
 
@@ -65,12 +68,24 @@ const errorText = computed(() => (error.value ? errorMessage(error.value) : ''))
 
 function validate(): boolean {
   const next: typeof errors.value = {}
-  if (!password.value) next.password = validationMessage('password', 'required')
-  if (askCode.value && !TOTP_CODE_PATTERN.test(code.value)) {
-    next.code = code.value ? validationMessage('code', 'pattern') : validationMessage('code', 'required')
+  if (askCode.value) {
+    if (!TOTP_CODE_PATTERN.test(code.value)) {
+      next.code = code.value ? validationMessage('code', 'pattern') : validationMessage('code', 'required')
+    }
+  } else if (!password.value) {
+    next.password = validationMessage('password', 'required')
   }
   errors.value = next
   return Object.keys(next).length === 0
+}
+
+/** Asks for the other factor: two-step sign-in was turned on or off since the profile was loaded. */
+function switchTo(codeMode: boolean) {
+  askCode.value = codeMode
+  password.value = ''
+  code.value = ''
+  errors.value = {}
+  void nextTick(() => (codeMode ? codeInput.value : passwordInput.value)?.focus())
 }
 
 async function submit() {
@@ -78,12 +93,22 @@ async function submit() {
   error.value = null
   submitting.value = true
   try {
-    await session.elevate({ password: password.value, code: askCode.value ? code.value : undefined })
+    await session.elevate(askCode.value ? { code: code.value } : { password: password.value })
     finishStepUp(true)
   } catch (err) {
-    // The server wants a code even though the profile said 2FA was off.
-    if (isApiError(err) && err.code === 'auth.mfa_required') askCode.value = true
     error.value = err
+    // The server names the factor this account re-authenticates with.
+    const wantsCode = isApiError(err) && err.code === 'auth.mfa_required'
+    const wantsPassword = isApiError(err) && err.code === 'validation.invalid' && err.params.field === 'password'
+    if (wantsCode && !askCode.value) {
+      switchTo(true)
+    } else if (wantsPassword && askCode.value) {
+      switchTo(false)
+    } else if (askCode.value) {
+      // A wrong code: start again from the first box.
+      code.value = ''
+      void nextTick(() => codeInput.value?.focus())
+    }
   } finally {
     submitting.value = false
   }
@@ -100,10 +125,10 @@ function onCloseAutoFocus(event: Event) {
   if (returnFocus(target)) event.preventDefault()
 }
 
-/** Start in the password field rather than on the first button. */
+/** Start in the field asked for rather than on the first button. */
 function onOpenAutoFocus(event: Event) {
   event.preventDefault()
-  void nextTick(() => passwordInput.value?.focus())
+  void nextTick(() => (askCode.value ? codeInput.value : passwordInput.value)?.focus())
 }
 </script>
 
@@ -118,7 +143,7 @@ function onOpenAutoFocus(event: Event) {
           </AlertDialogDescription>
         </div>
         <Notice v-if="errorText" tone="destructive" role="alert">{{ errorText }}</Notice>
-        <FormField id="step-up-password" :label="t('common.field.password')" :error="errors.password">
+        <FormField v-if="!askCode" id="step-up-password" :label="t('common.field.password')" :error="errors.password">
           <template #default="field">
             <PasswordInput
               ref="passwordInput"
@@ -129,9 +154,10 @@ function onOpenAutoFocus(event: Event) {
             />
           </template>
         </FormField>
-        <FormField v-if="askCode" id="step-up-code" :label="t('common.field.code')" :error="errors.code">
+        <FormField v-else id="step-up-code" :label="t('common.field.code')" :error="errors.code">
           <template #default="field">
             <OtpInput
+              ref="codeInput"
               v-model="code"
               :id="field.id"
               :described-by="field['aria-describedby']"

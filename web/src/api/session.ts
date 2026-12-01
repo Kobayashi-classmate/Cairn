@@ -103,10 +103,11 @@ export interface SetupRequest {
   locale: string
 }
 
-export interface ElevateRequest {
-  password: string
-  code?: string
-}
+/**
+ * Re-authentication: the current code from the authenticator app when the
+ * account has two-step sign-in, the password otherwise (never both).
+ */
+export type ElevateRequest = { code: string; password?: never } | { password: string; code?: never }
 
 export function fetchMeta(): Promise<Meta> {
   return api.get<Meta>('/meta')

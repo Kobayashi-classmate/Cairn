@@ -22,6 +22,8 @@
 "notify.security.login.body" = "{{.username}} signed in from {{.ip}}."
 "notify.security.login_new_device.title" = "[Cairn] Sign-in from a new browser on {{.host}}"
 "notify.security.login_new_device.body" = "{{.username}} signed in from {{.ip}} in a browser this account has not signed in from before{{if .device}} ({{.device}}){{end}}. If this was not you, change the password and sign out the other sessions in the panel."
+"notify.security.login_new_network.title" = "[Cairn] Sign-in from a new network on {{.host}}"
+"notify.security.login_new_network.body" = "{{.username}} signed in from {{.ip}}: this account has not signed in from that network ({{.network}}) in the last 90 days. If this was not you, change the password and sign out the other sessions in the panel."
 "notify.security.totp_disabled.title" = "[Cairn] Two-step sign-in turned off on {{.host}}"
 "notify.security.totp_disabled.body" = "Two-step sign-in was turned off for {{.username}} by {{.actor}}."
 "notify.users.change.title" = "[Cairn] Account changed on {{.host}}"

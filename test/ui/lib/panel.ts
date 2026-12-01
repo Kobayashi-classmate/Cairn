@@ -212,9 +212,10 @@ export class ApiSession {
     return { status: r.status(), body }
   }
 
+  // Re-authenticates: with the TOTP code when the account has two-step
+  // sign-in (totpSecret given), with the password otherwise.
   async elevate(password = ADMIN.password, totpSecret?: string): Promise<void> {
-    const data: Record<string, string> = { password }
-    if (totpSecret) data.code = await freshTotp(totpSecret)
+    const data = totpSecret ? { code: await freshTotp(totpSecret) } : { password }
     const r = await this.call('POST', '/auth/elevate', data)
     if (r.status !== 200) throw new Error(`elevate: ${r.status} ${JSON.stringify(r.body)}`)
   }
@@ -238,8 +239,9 @@ export class ApiSession {
 }
 
 // The re-authentication dialog, when an action asks for it: fills in the
-// password (and a code when two-step verification is on) and confirms.
-// Waits up to `withinMs` for the dialog; returns whether it came.
+// code when two-step verification is on (totpSecret given), the password
+// otherwise, and confirms. Waits up to `withinMs` for the dialog; returns
+// whether it came.
 export async function stepUpIfAsked(
   page: Page,
   lang: Lang,
@@ -251,10 +253,13 @@ export async function stepUpIfAsked(
   } catch {
     return false
   }
-  await dialog.getByLabel(t(lang, 'common.field.password'), { exact: true }).fill(opts.password ?? ADMIN.password)
   if (opts.totpSecret) {
+    // Only the code: the password is not asked for.
+    await expect(dialog.getByLabel(t(lang, 'common.field.password'), { exact: true })).toHaveCount(0)
     await dialog.getByLabel(t(lang, 'auth.mfa.digit', { position: 1, count: 6 })).click()
     await page.keyboard.type(await freshTotp(opts.totpSecret))
+  } else {
+    await dialog.getByLabel(t(lang, 'common.field.password'), { exact: true }).fill(opts.password ?? ADMIN.password)
   }
   // A complete code submits the form by itself.
   const confirm = dialog.getByRole('button', { name: t(lang, 'common.action.confirm') })

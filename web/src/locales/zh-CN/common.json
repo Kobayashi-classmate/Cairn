@@ -227,7 +227,7 @@
   },
   "elevated": {
     "label": "已验证",
-    "tooltip": "身份验证有效期至 {time}。在此之前，敏感操作不会再次要求输入密码。"
+    "tooltip": "身份验证有效期至 {time}。在此之前，敏感操作不会再次要求验证身份。"
   },
   "permission": {
     "system": {
