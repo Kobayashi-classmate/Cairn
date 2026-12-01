@@ -99,6 +99,14 @@ type confirmRequest struct {
 	ID string `json:"id"`
 }
 
+// enableRequest is the optional body of switching the firewall on.
+type enableRequest struct {
+	// Web also opens 80 and 443 to everyone when there are no rules yet,
+	// as the install-time setup does (the first-run wizard, when web
+	// software is chosen or sites exist).
+	Web bool `json:"web,omitempty"`
+}
+
 type jobResponse struct {
 	Job jobs.Record `json:"job"`
 }
@@ -132,8 +140,12 @@ func (m *Module) Routes(r *api.Router) {
 		doc("Keep a pending change; must arrive over a connection opened after the change"), api.Returns(200, struct{}{}))
 	r.Handle("POST /api/v1/firewall/rollback", m.rollback, api.Require(Manage), api.Body(confirmRequest{}),
 		doc("Undo a pending change now instead of waiting for its rollback"), api.Returns(200, struct{}{}))
-	r.Handle("POST /api/v1/firewall/enable", m.enable, api.Require(Manage), api.StepUp(), api.NoBody(),
-		doc("Switch the firewall on, installing it when needed (starts a job; confirm within 60 s)"), job)
+	r.Handle("GET /api/v1/firewall/plan", m.plan, api.Require(Manage),
+		doc("What switching the firewall on would do: the rules that let every host through and the listening ports it would close "+
+			"(?web=true: with 80 and 443 opened when there are no rules yet, as enable with web does)"), api.Returns(200, helperapi.FirewallPlan{}))
+	r.Handle("POST /api/v1/firewall/enable", m.enable, api.Require(Manage), api.StepUp(), api.Body(enableRequest{}),
+		doc("Switch the firewall on, installing it when needed (starts a job; confirm within 60 s); "+
+			"the body is optional, web opens 80 and 443 when there are no rules yet"), job)
 	r.Handle("POST /api/v1/firewall/disable", m.disable, api.Require(Manage), api.StepUp(), api.NoBody(),
 		doc("Switch the firewall off (starts a job)"), job)
 }
@@ -449,7 +461,27 @@ func (m *Module) rollback(w http.ResponseWriter, r *http.Request) error {
 	return api.WriteJSON(w, http.StatusOK, struct{}{})
 }
 
-func (m *Module) startJob(w http.ResponseWriter, r *http.Request, kind string, fn jobs.Func) error {
+// plan tells what switching the firewall on would do, for the first-run
+// wizard to show before it does it.
+func (m *Module) plan(w http.ResponseWriter, r *http.Request) error {
+	q := helperapi.FirewallPlanRequest{Web: r.URL.Query().Get("web") == "true"}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	var plan helperapi.FirewallPlan
+	if err := m.Helper.Call(ctx, helperapi.ActionFirewallPlan, callerOf(r), q, &plan); err != nil {
+		return helperError(err)
+	}
+	if plan.Open == nil {
+		plan.Open = []helperapi.FirewallRule{}
+	}
+	if plan.SSHPorts == nil {
+		plan.SSHPorts = []int{}
+	}
+	return api.WriteJSON(w, http.StatusOK, plan)
+}
+
+// startJob starts kind and audits it with params (the job's ID added).
+func (m *Module) startJob(w http.ResponseWriter, r *http.Request, kind string, params map[string]any, fn jobs.Func) error {
 	who := modutil.ActorOf(r)
 	job, err := m.Jobs.Start(r.Context(), jobs.Spec{
 		Kind: kind, Params: map[string]any{}, Permission: Read, ManagePermission: Manage, Locks: []string{"firewall"},
@@ -458,14 +490,26 @@ func (m *Module) startJob(w http.ResponseWriter, r *http.Request, kind string, f
 	if err != nil {
 		return err
 	}
-	modutil.Audit(r, m.DB, m.Log, who, kind, "ok", map[string]any{"job": job.ID})
+	params["job"] = job.ID
+	modutil.Audit(r, m.DB, m.Log, who, kind, "ok", params)
 	return api.WriteJSON(w, http.StatusAccepted, jobResponse{Job: job})
 }
 
 func (m *Module) enable(w http.ResponseWriter, r *http.Request) error {
-	return m.startJob(w, r, "firewall.enable", func(_ context.Context, j *jobs.Job) error {
+	var q enableRequest
+	// The firewall page sends no body.
+	if r.ContentLength != 0 {
+		if err := api.DecodeJSON(r, &q); err != nil {
+			return err
+		}
+	}
+	params := map[string]any{}
+	if q.Web {
+		params["web"] = true
+	}
+	return m.startJob(w, r, "firewall.enable", params, func(_ context.Context, j *jobs.Job) error {
 		var res helperapi.FirewallChange
-		if err := j.RunOp(helperapi.ActionFirewallEnable, helperapi.FirewallEnableRequest{Confirm: true}, &res); err != nil {
+		if err := j.RunOp(helperapi.ActionFirewallEnable, helperapi.FirewallEnableRequest{Confirm: true, Web: q.Web}, &res); err != nil {
 			return err
 		}
 		// The page confirms this change: it finds it by its ID.
@@ -477,7 +521,7 @@ func (m *Module) enable(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) disable(w http.ResponseWriter, r *http.Request) error {
-	return m.startJob(w, r, "firewall.disable", func(_ context.Context, j *jobs.Job) error {
+	return m.startJob(w, r, "firewall.disable", map[string]any{}, func(_ context.Context, j *jobs.Job) error {
 		return j.RunOp(helperapi.ActionFirewallDisable, nil, nil)
 	})
 }

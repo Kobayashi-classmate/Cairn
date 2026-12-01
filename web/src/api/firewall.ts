@@ -143,6 +143,37 @@ export interface FirewallView {
   clientIp: string
 }
 
+/** A port a process listens on for other hosts. */
+export interface FirewallListener {
+  port: number
+  protocol: 'tcp' | 'udp'
+  /** The process's name, when known. */
+  process?: string
+}
+
+/**
+ * What switching the firewall on would do now, worked out by the server the
+ * way switching on does it (the first-run wizard shows it first).
+ */
+export interface FirewallPlan {
+  /** The firewall that would be used. */
+  backend: FirewallBackend
+  /** It runs already: nothing more closes. */
+  active: boolean
+  /** Packages installed first (the firewall's tool is missing). */
+  install: string[]
+  /**
+   * Rules that let every host through: SSH (unless limited), the panel,
+   * 80 and 443 when asked for (note "web"), and the rules on record.
+   */
+  open: FirewallRule[]
+  sshPorts: number[]
+  /** The SSH server's configuration could not be read: the SSH ports are partly a guess. */
+  sshUnread?: boolean
+  /** Ports processes listen on for other hosts now that would be closed to them. */
+  closing: FirewallListener[]
+}
+
 /** What a change answers; no pending change while the firewall is off. */
 export interface ChangeResult {
   pending: FirewallPending | null
@@ -216,9 +247,31 @@ export function setSshAccess(body: SshAccess): Promise<ChangeResult> {
   return api.put('/firewall/ssh-access', body)
 }
 
-/** Installs the backend if needed; the job's result names the change to confirm. */
-export function enableFirewall(): Promise<Job> {
-  return jobOf(api.post('/firewall/enable'))
+/**
+ * What switching the firewall on would do; with `web`, 80 and 443 are
+ * opened as well when there are no rules yet (see enableFirewall).
+ */
+export async function fetchFirewallPlan(web: boolean, signal?: AbortSignal): Promise<FirewallPlan> {
+  const plan = await api.get<FirewallPlan>(`/firewall/plan${web ? '?web=true' : ''}`, { signal })
+  for (const rule of plan.open ?? []) {
+    rule.sources ??= []
+    rule.note ??= ''
+    rule.owner ??= ''
+  }
+  plan.open ??= []
+  plan.install ??= []
+  plan.closing ??= []
+  return plan
+}
+
+/**
+ * Installs the backend if needed; the job's result names the change to
+ * confirm. `web` opens 80 and 443 to everyone as well when there are no
+ * rules yet (the first-run wizard, when web software is chosen or sites
+ * exist).
+ */
+export function enableFirewall(options: { web?: boolean } = {}): Promise<Job> {
+  return jobOf(api.post('/firewall/enable', options.web ? { web: true } : undefined))
 }
 
 export function disableFirewall(): Promise<Job> {

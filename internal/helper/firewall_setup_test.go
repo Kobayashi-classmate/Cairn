@@ -250,6 +250,9 @@ func TestFirewallSetup(t *testing.T) {
 		}
 	})
 	t.Run("only root's setup gets its options", func(t *testing.T) {
+		// The web process gets the usual window and no SSH ports of its
+		// own; 80 and 443 on an empty rule set it may ask for (the
+		// first-run wizard does).
 		f, fake := newSetupFirewall(t, &sshdStub{out: sshd22})
 		p, err := f.enable(ctx, fwAdmin, fwEnable{window: time.Hour, seedWeb: true, keepSSH: []int{2222}}, io.Discard)
 		if err != nil || p == nil {
@@ -258,8 +261,124 @@ func TestFirewallSetup(t *testing.T) {
 		if left := time.Unix(p.Expires, 0).Sub(f.clock()); left > fwConfirm {
 			t.Fatalf("expires in %v", left)
 		}
-		if cfg, _ := f.load(); len(cfg.SSHKeep) != 0 || len(cfg.Rules) != 0 || sshRule(t, fake) != "22" {
+		if cfg, _ := f.load(); len(cfg.SSHKeep) != 0 || len(cfg.Rules) != 1 || strings.Join(cfg.Rules[0].Ports, ",") != "80,443" ||
+			cfg.Rules[0].Note != "web" || sshRule(t, fake) != "22" {
 			t.Fatalf("state: %+v", cfg)
+		}
+	})
+}
+
+// The first-run wizard asks the helper what switching the firewall on
+// would do, worked out the way switching it on from the panel does it:
+// the rules that let every host through (with 80 and 443 when asked for
+// and there are no rules yet), SSH access as set in the panel, and the
+// ports processes listen on that would close. Switching it on then
+// renders exactly those rules.
+func TestFirewallPlanForThePanel(t *testing.T) {
+	ctx := context.Background()
+	sshd22 := "port 22\nlistenaddress 0.0.0.0:22\n"
+	open := func(p helperapi.FirewallPlan) string {
+		var out []string
+		for _, r := range p.Open {
+			out = append(out, strings.Join(r.Ports, ",")+"/"+r.Protocol+":"+r.Owner+":"+r.Note)
+		}
+		return strings.Join(out, " ")
+	}
+	listening := func(t *testing.T, f *Firewall) {
+		t.Helper()
+		writeProcNet(t, f.Root, "tcp",
+			fakeSocket{local: "0.0.0.0:22", remote: "0.0.0.0:0", state: tcpListen, inode: 1},
+			fakeSocket{local: "0.0.0.0:80", remote: "0.0.0.0:0", state: tcpListen, inode: 3},
+			fakeSocket{local: "[::]:9100", remote: "[::]:0", state: tcpListen, inode: 6})
+		writeProcNet(t, f.Root, "udp", fakeSocket{local: "0.0.0.0:53", remote: "0.0.0.0:0", state: 7, inode: 7})
+		writeProcesses(t, f.Root,
+			fakeProcess{pid: 60, parent: 1, name: "sshd", sockets: []uint64{1}},
+			fakeProcess{pid: 62, parent: 1, name: "nginx", sockets: []uint64{3}},
+			fakeProcess{pid: 63, parent: 1, name: "node exporter", sockets: []uint64{6}},
+			fakeProcess{pid: 64, parent: 1, name: "named", sockets: []uint64{7}})
+	}
+
+	t.Run("without and with web ports", func(t *testing.T) {
+		f, fake := newSetupFirewall(t, &sshdStub{out: sshd22})
+		listening(t, f)
+		plan, err := f.planFor(ctx, fwAdmin, helperapi.FirewallPlanRequest{})
+		if err != nil || plan.Backend != helperapi.FirewallUFW || plan.Active || open(plan) != "22/tcp:ssh: 28443/tcp:panel:" ||
+			!slices.Equal(plan.SSHPorts, []int{22}) || plan.SSHUnread {
+			t.Fatalf("plan: %+v %v", plan, err)
+		}
+		want := []helperapi.FirewallListener{{Port: 80, Protocol: "tcp", Process: "nginx"}, {Port: 9100, Protocol: "tcp", Process: "node exporter"},
+			{Port: 53, Protocol: "udp", Process: "named"}}
+		if !slices.Equal(plan.Closing, want) {
+			t.Fatalf("closing: %+v", plan.Closing)
+		}
+		plan, err = f.planFor(ctx, fwAdmin, helperapi.FirewallPlanRequest{Web: true})
+		if err != nil || open(plan) != "22/tcp:ssh: 28443/tcp:panel: 80,443/tcp::web" || !slices.Equal(plan.Closing, want[1:]) {
+			t.Fatalf("plan with web ports: %+v %v", plan, err)
+		}
+		// Asking changes nothing.
+		if _, err := os.Stat(f.stateDir("state.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the plan wrote the state: %v", err)
+		}
+		// Switching on as asked renders what the plan said, and waits.
+		p, err := f.enableFor(ctx, fwAdmin, helperapi.FirewallEnableRequest{Confirm: true, Web: true}, io.Discard)
+		if err != nil || p == nil {
+			t.Fatalf("enable: %+v %v", p, err)
+		}
+		var got []string
+		for _, r := range fake.last().Rules {
+			got = append(got, strings.Join(r.Ports, ",")+"/"+r.Protocol)
+		}
+		if strings.Join(got, " ") != "22/tcp 28443/tcp 80,443/tcp" {
+			t.Fatalf("rendered: %v", got)
+		}
+		// On, nothing closes any more, and the web rule is one of the rules
+		// on record now.
+		if err := f.Confirm(ctx, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		plan, err = f.planFor(ctx, fwAdmin, helperapi.FirewallPlanRequest{Web: true})
+		if err != nil || !plan.Active || len(plan.Closing) != 0 || len(plan.Open) != 3 || plan.Open[2].ID == "" {
+			t.Fatalf("plan while on: %+v %v", plan, err)
+		}
+	})
+	t.Run("rules on record and limited SSH access", func(t *testing.T) {
+		f, fake := newSetupFirewall(t, &sshdStub{out: sshd22})
+		listening(t, f)
+		p, err := f.Enable(ctx, fwAdmin, true, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Confirm(ctx, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		ch, err := f.setSSHAccess(ctx, fwAdmin, helperapi.FirewallSSHAccess{Mode: helperapi.SSHAccessSources, Sources: []string{"203.0.113.0/24"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Confirm(ctx, ch.Pending.ID); err != nil {
+			t.Fatal(err)
+		}
+		if ch, err = f.setRule(ctx, fwAdmin, helperapi.FirewallRule{Action: "allow", Protocol: "udp", Ports: []string{"53"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Confirm(ctx, ch.Pending.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Disable(ctx, io.Discard); err != nil || fake.on {
+			t.Fatalf("disable: %v", err)
+		}
+		// Rules exist: no web ports are added. SSH is open to its sources
+		// only, so it closes to everyone else.
+		plan, err := f.planFor(ctx, fwAdmin, helperapi.FirewallPlanRequest{Web: true})
+		if err != nil || open(plan) != "28443/tcp:panel: 53/udp::" {
+			t.Fatalf("plan: %+v %v", plan, err)
+		}
+		if len(plan.Closing) != 3 || plan.Closing[0].Port != 22 || plan.Closing[1].Port != 80 || plan.Closing[2].Port != 9100 {
+			t.Fatalf("closing: %+v", plan.Closing)
+		}
+		// The install-time setup opens SSH again, and says so.
+		if setup, err := f.Plan(ctx, nil); err != nil || !slices.Contains(setup.Ports, "22/tcp") || slices.Contains(setup.Ports, "80/tcp") {
+			t.Fatalf("setup plan: %+v %v", setup, err)
 		}
 	})
 }

@@ -32,6 +32,7 @@ const (
 	ActionFirewallSSHAccess     = "firewall.ssh.access"     // synchronous: who may reach the SSH ports
 	ActionFirewallEnable        = "firewall.enable"         // operation: may install the backend
 	ActionFirewallDisable       = "firewall.disable"        // operation
+	ActionFirewallPlan          = "firewall.plan"           // synchronous: what switching it on would open and close
 )
 
 // Backends.
@@ -290,8 +291,47 @@ type FirewallPingRequest struct {
 
 // FirewallEnableRequest switches the firewall on; Confirm asks for the
 // rollback window (false only from the command line at install time).
+// Web opens 80 and 443 to everyone as well when there are no rules yet,
+// as the install-time setup does: the first-run wizard asks for it when
+// web software is chosen or sites exist.
 type FirewallEnableRequest struct {
 	Confirm bool `json:"confirm"`
+	Web     bool `json:"web,omitempty"`
+}
+
+// FirewallPlanRequest asks what switching the firewall on from the panel
+// would do; Web as in FirewallEnableRequest.
+type FirewallPlanRequest struct {
+	Web bool `json:"web,omitempty"`
+}
+
+// FirewallPlan is what switching the firewall on would do now
+// (ActionFirewallPlan), worked out the way switching it on does it.
+type FirewallPlan struct {
+	// Backend is the firewall that would be used; Active reports that it
+	// runs already, so nothing more closes.
+	Backend string `json:"backend"`
+	Active  bool   `json:"active"`
+	// Install are the packages installed first (the backend is missing).
+	Install []string `json:"install,omitempty"`
+	// Open are the rules that let every host through: SSH (unless access
+	// to it is limited), the panel, 80 and 443 when asked for, and the
+	// rules on record.
+	Open []FirewallRule `json:"open"`
+	// SSHPorts are the ports kept for SSH; with SSHUnread they are partly
+	// a guess: sshd's configuration could not be read.
+	SSHPorts  []int `json:"sshPorts"`
+	SSHUnread bool  `json:"sshUnread,omitempty"`
+	// Closing are ports that processes listen on for other hosts now and
+	// that will be closed to them; none while a firewall already runs.
+	Closing []FirewallListener `json:"closing,omitempty"`
+}
+
+// FirewallListener is a port a process listens on for other hosts.
+type FirewallListener struct {
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"` // tcp or udp
+	Process  string `json:"process,omitempty"`
 }
 
 // ValidFirewallRuleID reports whether s names a rule.

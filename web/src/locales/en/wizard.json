@@ -5,9 +5,11 @@
   "skip": "Skip setup",
   "continue": "Continue",
   "back": "Back",
+  "finish": "Finish",
   "steps": {
     "security": "Two-step verification",
     "software": "Software",
+    "firewall": "Firewall",
     "confirm": "Confirm",
     "start": "Install"
   },
@@ -28,6 +30,28 @@
     "count": "{count} of at most {max} selected",
     "nothing": "Nothing for now",
     "lineOf": "Version line of {name}"
+  },
+  "firewall": {
+    "title": "Turn on the firewall",
+    "why": "With the firewall on, other hosts can connect only to the ports listed below; everything else that listens on this server is closed to them. Connections already open stay open.",
+    "switch": "Turn on the firewall when the wizard finishes",
+    "switchHint": "This browser then checks over a new connection that the panel can still be reached; if it cannot, the firewall is turned off again after 60 seconds. You can change the firewall on the Firewall page at any time.",
+    "open": "Stay open",
+    "closing": "Closed to other hosts",
+    "closingNone": "Nothing else listens for other hosts now.",
+    "web": "Websites",
+    "install": "{packages} is installed from the system repositories first.",
+    "noSsh": "No SSH server was found, so no port stays open for SSH.",
+    "off": "The firewall stays off: other hosts can connect to every port a program listens on. You can turn it on later from the Firewall page.",
+    "alreadyOn": "The firewall ({backend}) is already on. Its rules are on the Firewall page.",
+    "unavailable": "The firewall cannot be turned on here: {reason}",
+    "finish": "Turn on and finish",
+    "enabling": "Turning on the firewall…",
+    "confirming": "Checking over a new connection that the panel can still be reached ({seconds} s left)…",
+    "done": "The firewall is on.",
+    "failed": "The firewall was not turned on: {error} It stays off; you can turn it on from the Firewall page.",
+    "rolledBack": "The firewall was turned off again: the panel could not confirm over a new connection that it can still be reached. Check the ports on the Firewall page and turn it on there.",
+    "rolledBackWhy": "The firewall was turned off again: the change could not be confirmed ({error}). Turn it on from the Firewall page."
   },
   "preset": {
     "title": "Presets",
@@ -68,7 +92,8 @@
     "estimate": "Estimate",
     "start": "Start installation",
     "endOfLife": "Upstream support for {name} {line} ended on {date}: it no longer gets security fixes. It is installed because you chose it.",
-    "endOfLifeUndated": "Upstream support for {name} {line} has ended: it no longer gets security fixes. It is installed because you chose it."
+    "endOfLifeUndated": "Upstream support for {name} {line} has ended: it no longer gets security fixes. It is installed because you chose it.",
+    "firewall": "The firewall is turned on first, then the installation starts."
   },
   "start": {
     "title": "Installation started",

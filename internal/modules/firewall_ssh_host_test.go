@@ -397,3 +397,56 @@ func TestSSHRandomPort(t *testing.T) {
 	op.expect(op.login("oper", pw), 200, "")
 	op.expect(op.do("GET", "/api/v1/ssh/port/random", nil), 403, "auth.forbidden")
 }
+
+// The first-run wizard asks what switching the firewall on would do, with
+// or without 80 and 443, and then switches it on that way. Only those who
+// may manage the firewall may ask.
+func TestFirewallPlanAndEnableWithWebPorts(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	e.helper.respond(helperapi.ActionFirewallPlan, helperapi.FirewallPlan{Backend: "nftables", Install: []string{"nftables"},
+		Open: []helperapi.FirewallRule{
+			{ID: "ssh", Action: "allow", Protocol: "tcp", Ports: []string{"22"}, Owner: helperapi.OwnerSSH},
+			{ID: "panel", Action: "allow", Protocol: "tcp", Ports: []string{"28443"}, Owner: helperapi.OwnerPanel},
+			{Action: "allow", Protocol: "tcp", Ports: []string{"80", "443"}, Note: "web"}},
+		SSHPorts: []int{22}, Closing: []helperapi.FirewallListener{{Port: 9100, Protocol: "tcp", Process: "node_exporter"}}})
+
+	plan := admin.expect(admin.do("GET", "/api/v1/firewall/plan?web=true", nil), 200, "")
+	if q := sentAs[helperapi.FirewallPlanRequest](t, e, helperapi.ActionFirewallPlan); !q.Web {
+		t.Fatalf("asked %+v", q)
+	}
+	open, _ := plan.body["open"].([]any)
+	closing, _ := plan.body["closing"].([]any)
+	if plan.body["backend"] != "nftables" || len(open) != 3 || len(closing) != 1 || closing[0].(map[string]any)["process"] != "node_exporter" {
+		t.Fatalf("plan %v", plan.body)
+	}
+	admin.expect(admin.do("GET", "/api/v1/firewall/plan", nil), 200, "")
+	if q := sentAs[helperapi.FirewallPlanRequest](t, e, helperapi.ActionFirewallPlan); q.Web {
+		t.Fatalf("asked %+v", q)
+	}
+	admin.elevate("")
+	admin.expect(admin.do("POST", "/api/v1/users", map[string]any{"username": "ops", "password": pw, "role": "operator"}), 201, "")
+	ops := e.client()
+	ops.expect(ops.login("ops", pw), 200, "")
+	ops.expect(ops.do("GET", "/api/v1/firewall/plan", nil), 403, "auth.forbidden")
+
+	change, _ := json.Marshal(helperapi.FirewallChange{Pending: &helperapi.FirewallPending{ID: "x00000000000000b", Expires: time.Now().Unix() + 60, Kind: "enable"}})
+	e.helper.respond(helperapi.ActionFirewallEnable, helperapi.OpRef{ID: opID})
+	e.helper.respond(helperapi.ActionOpGet, helperapi.OpGetResponse{Op: helperapi.Op{ID: opID, State: helperapi.OpSucceeded, Result: change}})
+	admin.expect(admin.do("POST", "/api/v1/firewall/enable", map[string]any{"web": true, "ports": []int{8080}}), 400, "request.invalid_json")
+	final := admin.runJob(admin.expect(admin.do("POST", "/api/v1/firewall/enable", map[string]any{"web": true}), 202, ""))
+	if q := sentAs[helperapi.FirewallEnableRequest](t, e, helperapi.ActionFirewallEnable); !q.Confirm || !q.Web {
+		t.Fatalf("enable sent %+v", q)
+	}
+	if p, _ := final["params"].(map[string]any); p["pending"] != "x00000000000000b" {
+		t.Fatalf("enable job %v", final)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'firewall.enable' AND json_extract(params, '$.web') = 1`); n != 1 {
+		t.Fatalf("%d audit entries with web ports", n)
+	}
+	// Without a body, as the firewall page does it: no web ports.
+	admin.runJob(admin.expect(admin.do("POST", "/api/v1/firewall/enable", nil), 202, ""))
+	if q := sentAs[helperapi.FirewallEnableRequest](t, e, helperapi.ActionFirewallEnable); !q.Confirm || q.Web {
+		t.Fatalf("enable sent %+v", q)
+	}
+}

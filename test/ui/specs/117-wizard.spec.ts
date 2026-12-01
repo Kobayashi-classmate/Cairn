@@ -2,9 +2,12 @@
 //
 // ACC-117: the first-login wizard, walked once on a panel nobody finished
 // or skipped it on. Two-step verification is turned on in the wizard (the
-// recovery codes must show), the step-up switch is turned off and on again,
-// software is picked freely (one line per software, installed lines not
-// selectable, a preset adds to the selection), and one light runtime is
+// recovery codes must show), the step-up switch is turned off and on again
+// (re-authenticating with the code alone), software is picked freely (one
+// line per software, installed lines not selectable, a preset adds to the
+// selection), the firewall step says the firewall is on already (or, on a
+// panel where it is off, it is turned on by default with what stays open
+// listed, and confirmed over a new connection), and one light runtime is
 // installed: its task state shows and "View output" opens the task drawer.
 // Afterwards two-step verification of admin is turned off again.
 //
@@ -39,11 +42,13 @@ test('first-login wizard: TOTP with recovery codes, free software choice, task s
   const pre = await ApiSession.open()
   const state = (await pre.call('GET', '/setup/wizard')).body.state
   const python = (await pre.call('GET', '/software')).body.software.find((e: any) => e.id === PICK.software)
+  const firewall = (await pre.call('GET', '/firewall')).body
   await pre.close()
   test.skip(state !== 'pending', `wizard already ${state}: it can be walked only once`)
   expect(python.offers.find((o: any) => o.line === PICK.line)?.installed).toBeFalsy()
 
-  const errors = watchErrors(page)
+  // Confirming the firewall over a new connection may first be told to try again.
+  const errors = watchErrors(page, ['firewall.confirm_retry'])
   await prefer(page, { lang })
   await signIn(page, lang)
   await expect(page).toHaveURL(/\/welcome/)
@@ -118,7 +123,30 @@ test('first-login wizard: TOTP with recovery codes, free software choice, task s
   await page.screenshot({ path: shot('117-wizard-4-selection'), fullPage: true })
   await page.getByRole('button', { name: t(lang, 'wizard.continue') }).click()
 
-  // ---- Step 3: confirm (sources, estimate) ----
+  // ---- Step 3: firewall ----
+  await expect(page.locator('[aria-current="step"]')).toContainText(t(lang, 'wizard.steps.firewall'))
+  await expect(page.getByRole('heading', { name: t(lang, 'wizard.firewall.title') })).toBeVisible()
+  const fwSwitch = page.getByRole('switch', { name: t(lang, 'wizard.firewall.switch') })
+  if (firewall.enabled) {
+    // On already (the installer turned it on): said so, nothing to choose.
+    await expect(page.getByText(t(lang, 'wizard.firewall.alreadyOn', { backend: firewall.backend }))).toBeVisible()
+    await expect(fwSwitch).toHaveCount(0)
+  } else {
+    // Off: on by default, with what stays open (SSH, the panel) and what closes.
+    await expect(fwSwitch).toBeChecked()
+    const open = page.getByRole('list', { name: t(lang, 'wizard.firewall.open') })
+    await expect(open).toContainText(String(firewall.panelPort))
+    for (const port of firewall.sshPorts as number[]) await expect(open).toContainText(String(port))
+    // Unchecked, it stays off; checked again for the rest of the test.
+    await fwSwitch.click()
+    await expect(page.getByText(t(lang, 'wizard.firewall.off'))).toBeVisible()
+    await fwSwitch.click()
+    await expect(fwSwitch).toBeChecked()
+  }
+  await page.screenshot({ path: shot('117-wizard-5-firewall'), fullPage: true })
+  await page.getByRole('button', { name: t(lang, 'wizard.continue') }).click()
+
+  // ---- Step 4: confirm (sources, estimate) ----
   await expect(page.getByRole('heading', { name: t(lang, 'wizard.confirm.title') })).toBeVisible()
   await expect(page.getByText(`${PICK.name} ${PICK.line}`, { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: t(lang, 'wizard.confirm.estimate') })).toBeVisible({ timeout: 120_000 })
@@ -127,15 +155,17 @@ test('first-login wizard: TOTP with recovery codes, free software choice, task s
     // The default source is checked and listed first.
     await expect(sources.first().getByRole('radio').first()).toHaveAttribute('aria-checked', 'true')
   }
-  await page.screenshot({ path: shot('117-wizard-5-confirm'), fullPage: true })
+  if (!firewall.enabled) await expect(page.getByText(t(lang, 'wizard.confirm.firewall'))).toBeVisible()
+  await page.screenshot({ path: shot('117-wizard-6-confirm'), fullPage: true })
   await page.getByRole('button', { name: t(lang, 'wizard.confirm.start') }).click()
   await stepUpIfAsked(page, lang, { totpSecret: secret, withinMs: 4000 })
 
-  // ---- Step 4: started: task state, "View output" opens the task drawer ----
-  await expect(page.getByRole('heading', { name: t(lang, 'wizard.start.title') })).toBeVisible({ timeout: 60_000 })
+  // ---- Step 5: started: the firewall's outcome, task state, "View output" opens the task drawer ----
+  await expect(page.getByRole('heading', { name: t(lang, 'wizard.start.title') })).toBeVisible({ timeout: 180_000 })
+  if (!firewall.enabled) await expect(page.getByText(t(lang, 'wizard.firewall.done'))).toBeVisible()
   const viewOutput = page.getByRole('link', { name: t(lang, 'software.viewOutput') })
   await expect(viewOutput).toBeVisible()
-  await page.screenshot({ path: shot('117-wizard-6-started'), fullPage: true })
+  await page.screenshot({ path: shot('117-wizard-7-started'), fullPage: true })
   const href = (await viewOutput.getAttribute('href')) ?? ''
   const jobId = /job(?::|%3A)(\w+)/.exec(href)?.[1] ?? ''
   expect(jobId, href).not.toBe('')
@@ -148,10 +178,14 @@ test('first-login wizard: TOTP with recovery codes, free software choice, task s
     const drawer = page.getByRole('dialog')
     await expect(drawer).toBeVisible()
     await expect(drawer.getByRole('navigation', { name: /./ })).toBeVisible()
-    await page.screenshot({ path: shot('117-wizard-7-task-drawer'), fullPage: true })
+    await page.screenshot({ path: shot('117-wizard-8-task-drawer'), fullPage: true })
     const job = await s.waitJob(jobId)
-    await page.screenshot({ path: shot('117-wizard-8-task-final'), fullPage: true })
+    await page.screenshot({ path: shot('117-wizard-9-task-final'), fullPage: true })
     expect(job.state, JSON.stringify(job.error ?? null)).toBe('succeeded')
+    // The firewall is on, and no change of it waits.
+    const after = (await s.call('GET', '/firewall')).body
+    expect(after.enabled).toBe(true)
+    expect(after.pending).toBeNull()
   } finally {
     await s.close()
   }

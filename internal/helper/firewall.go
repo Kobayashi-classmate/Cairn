@@ -196,10 +196,11 @@ func RegisterFirewall(r *Registry, o *Ops, f *Firewall) {
 		return helperapi.FirewallSSHSync{Opened: opened}, err
 	})
 	Register(r, helperapi.ActionFirewallSSHAccess, f.setSSHAccess)
+	Register(r, helperapi.ActionFirewallPlan, f.planFor)
 	locks := func(helperapi.FirewallEnableRequest) []string { return []string{"firewall", LockPkg} }
 	RegisterOp(r, o, helperapi.ActionFirewallEnable, OpSpec[helperapi.FirewallEnableRequest]{Locks: locks,
 		Run: func(ctx context.Context, c helperapi.Caller, q helperapi.FirewallEnableRequest, log io.Writer) (any, error) {
-			p, err := f.Enable(ctx, c, q.Confirm, log)
+			p, err := f.enableFor(ctx, c, q, log)
 			return helperapi.FirewallChange{Pending: p}, err
 		}})
 	RegisterOp(r, o, helperapi.ActionFirewallDisable, OpSpec[helperapi.Empty]{
@@ -1023,7 +1024,8 @@ type fwEnable struct {
 	// usual one when zero).
 	confirm bool
 	window  time.Duration
-	// seedWeb opens 80 and 443 when there are no rules yet (install time).
+	// seedWeb opens 80 and 443 when there are no rules yet (install time,
+	// and the first-run wizard when web software is chosen).
 	seedWeb bool
 	// keepSSH are ports of SSH connections that must stay possible.
 	keepSSH []int
@@ -1039,11 +1041,19 @@ func (f *Firewall) Enable(ctx context.Context, c helperapi.Caller, confirm bool,
 	return f.enable(ctx, c, fwEnable{confirm: confirm}, log)
 }
 
+// enableFor answers ActionFirewallEnable.
+func (f *Firewall) enableFor(ctx context.Context, c helperapi.Caller, q helperapi.FirewallEnableRequest, log io.Writer) (*helperapi.FirewallPending, error) {
+	return f.enable(ctx, c, fwEnable{confirm: q.Confirm, seedWeb: q.Web}, log)
+}
+
 func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, log io.Writer) (*helperapi.FirewallPending, error) {
 	// Only a root caller (the install-time setup) goes without the
-	// rollback window; the web process always gets it, whatever it asks.
+	// rollback window, keeps SSH ports it names and opens SSH again; the
+	// web process always gets the window, whatever it asks. It may have
+	// 80 and 443 opened on an empty rule set (the first-run wizard): what
+	// adding that rule would do.
 	if !c.PeerRoot {
-		o.confirm, o.window, o.seedWeb, o.keepSSH, o.openSSH = true, 0, false, nil, false
+		o.confirm, o.window, o.keepSSH, o.openSSH = true, 0, nil, false
 	}
 	if o.window == 0 {
 		o.window = fwConfirm
@@ -1084,8 +1094,7 @@ func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, l
 	// From here on nothing follows the caller's context any more.
 	ctx = context.WithoutCancel(ctx)
 	if o.seedWeb && len(cfg.Rules) == 0 {
-		cfg.Rules = append(cfg.Rules, helperapi.FirewallRule{ID: newHexID("r"), Action: helperapi.FirewallAllow,
-			Protocol: helperapi.ProtoTCP, Ports: webPorts, Note: "web"})
+		cfg.Rules = append(cfg.Rules, webRule(newHexID("r")))
 	}
 	if o.openSSH && cfg.sshAccess().Mode != helperapi.SSHAccessOpen {
 		_, _ = fmt.Fprintln(log, "SSH access was limited in the panel before; every host may reach SSH again.")
@@ -1409,6 +1418,8 @@ type FirewallPlan struct {
 	// what is missing otherwise (ssh_unread, ssh_unknown).
 	Unattended bool
 	Reason     string
+	// panel is the plan as the panel shows it (ActionFirewallPlan).
+	panel helperapi.FirewallPlan
 }
 
 // FirewallSetup is how the install-time setup switches the firewall on.
@@ -1421,8 +1432,15 @@ type FirewallSetup struct {
 	Confirm bool
 }
 
-// webPorts are opened at install time for the sites the panel serves.
+// webPorts are opened at install time, and by the first-run wizard when
+// web software is chosen, for the sites the panel serves.
 var webPorts = []string{"80", "443"}
+
+// webRule is the rule that opens webPorts to everyone.
+func webRule(id string) helperapi.FirewallRule {
+	return helperapi.FirewallRule{ID: id, Action: helperapi.FirewallAllow, Protocol: helperapi.ProtoTCP,
+		Ports: slices.Clone(webPorts), Note: "web"}
+}
 
 // sessionPorts are the SSH ports this process was reached through: the
 // ones it was told, and the ones its ancestors hold connections on.
@@ -1446,7 +1464,23 @@ func opens(r helperapi.FirewallRule, port int, udp bool) bool {
 // Plan describes the install-time setup; sshPorts are the SSH ports the
 // installer knows it is connected through.
 func (f *Firewall) Plan(ctx context.Context, sshPorts []int) (FirewallPlan, error) {
+	return f.plan(ctx, fwEnable{seedWeb: true, keepSSH: f.sessionPorts(sshPorts), openSSH: true})
+}
+
+// planFor answers ActionFirewallPlan: what switching the firewall on from
+// the panel would do (Enable with the same request).
+func (f *Firewall) planFor(ctx context.Context, _ helperapi.Caller, q helperapi.FirewallPlanRequest) (helperapi.FirewallPlan, error) {
+	plan, err := f.plan(ctx, fwEnable{seedWeb: q.Web})
+	return plan.panel, err
+}
+
+// plan works out what switching the firewall on as o asks would do,
+// without storing anything: the rules enable would render and the ports
+// other hosts reach now that they would close.
+func (f *Firewall) plan(ctx context.Context, o fwEnable) (FirewallPlan, error) {
+	f.mu.Lock()
 	cfg, err := f.load()
+	f.mu.Unlock()
 	if err != nil {
 		return FirewallPlan{}, err
 	}
@@ -1454,11 +1488,10 @@ func (f *Firewall) Plan(ctx context.Context, sshPorts []int) (FirewallPlan, erro
 	if sys.conflict != "" {
 		return FirewallPlan{}, fwErr(helperapi.CodeFirewallConflict, map[string]any{"conflict": sys.conflict})
 	}
-	plan := FirewallPlan{Backend: sys.backend, Active: sys.active, Session: f.sessionPorts(sshPorts)}
+	plan := FirewallPlan{Backend: sys.backend, Active: sys.active, Session: o.keepSSH}
 	if b := f.backend(sys.backend); !b.installed() {
 		plan.Install = b.packages()
 	}
-	// What Setup would do, without storing anything.
 	d := sshDetect(ctx, f.Root)
 	for _, p := range plan.Session {
 		if !slices.Contains(d.Ports, p) {
@@ -1467,31 +1500,39 @@ func (f *Firewall) Plan(ctx context.Context, sshPorts []int) (FirewallPlan, erro
 	}
 	ssh := f.sshView(d, cfg)
 	plan.SSH, plan.SSHUnread = ssh.ports, ssh.unread != ""
-	// Setup lets every host reach SSH again.
-	rules := f.protected(ssh.ports, helperapi.FirewallSSHAccess{Mode: helperapi.SSHAccessOpen})
-	if len(cfg.Rules) == 0 {
-		rules = append(rules, helperapi.FirewallRule{Action: helperapi.FirewallAllow, Protocol: helperapi.ProtoTCP, Ports: webPorts})
+	access := cfg.sshAccess()
+	if o.openSSH {
+		access = helperapi.FirewallSSHAccess{Mode: helperapi.SSHAccessOpen}
+	}
+	rules := f.protected(ssh.ports, access)
+	if o.seedWeb && len(cfg.Rules) == 0 {
+		rules = append(rules, webRule(""))
 	}
 	rules = append(rules, cfg.Rules...)
+	var open []helperapi.FirewallRule
 	for _, r := range rules {
 		if r.Action != helperapi.FirewallAllow || len(r.Sources) > 0 {
 			continue
 		}
+		open = append(open, r)
 		for _, proto := range protocols(r.Protocol) {
 			for _, p := range r.Ports {
 				plan.Ports = append(plan.Ports, p+"/"+proto)
 			}
 		}
 	}
+	var closing []helperapi.FirewallListener
 	if !sys.active {
 		for _, l := range exposedListeners(f.Root) {
 			if slices.ContainsFunc(rules, func(r helperapi.FirewallRule) bool { return opens(r, l.Port, l.UDP) }) {
 				continue
 			}
-			item := strconv.Itoa(l.Port) + "/" + helperapi.ProtoTCP
+			proto := helperapi.ProtoTCP
 			if l.UDP {
-				item = strconv.Itoa(l.Port) + "/" + helperapi.ProtoUDP
+				proto = helperapi.ProtoUDP
 			}
+			closing = append(closing, helperapi.FirewallListener{Port: l.Port, Protocol: proto, Process: l.Process})
+			item := strconv.Itoa(l.Port) + "/" + proto
 			if name := plainName(l.Process); name != "" {
 				item += "(" + name + ")"
 			}
@@ -1508,6 +1549,8 @@ func (f *Firewall) Plan(ctx context.Context, sshPorts []int) (FirewallPlan, erro
 	default:
 		plan.Unattended = true
 	}
+	plan.panel = helperapi.FirewallPlan{Backend: plan.Backend, Active: plan.Active, Install: plan.Install, Open: open,
+		SSHPorts: plan.SSH, SSHUnread: plan.SSHUnread, Closing: closing}
 	return plan, nil
 }
 

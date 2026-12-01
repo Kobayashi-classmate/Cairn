@@ -17,6 +17,7 @@ import {
   type Suite,
 } from '@/api/software'
 import { setStepUp } from '@/api/settings'
+import { fetchSites } from '@/api/sites'
 import { saveWizardState, type WizardState } from '@/api/wizard'
 import CairnLogo from '@/components/common/CairnLogo.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -36,23 +37,40 @@ import { errorMessage, errorText } from '@/i18n/errors'
 import { formatIsoDate, formatPercent } from '@/i18n/format'
 import { isFinalState, jobStateLabel } from '@/jobs/labels'
 import { jobTone } from '@/views/jobs/labels'
+import FirewallOutcome from '@/views/wizard/FirewallOutcome.vue'
+import FirewallPlanList from '@/views/wizard/FirewallPlanList.vue'
 import SoftwarePicker from '@/views/wizard/SoftwarePicker.vue'
 import { canChoose, offerOf, type PickedLine } from '@/views/wizard/selection'
+import { useWizardFirewall } from '@/views/wizard/useWizardFirewall'
 import { chosenSource, defaultSelection } from '@/software/sources'
 import { homeLocation } from '@/layouts/navigation'
+import { useNavStore } from '@/stores/nav'
 import { useSessionStore } from '@/stores/session'
 import { useSoftwareStore } from '@/stores/software'
 
 /** Log lines shown while the installation runs; the job page has the rest. */
 const LOG_TAIL_LINES = 14
 
-type Step = 'security' | 'software' | 'confirm' | 'start'
-const STEPS: readonly Step[] = ['security', 'software', 'confirm', 'start']
+type Step = 'security' | 'software' | 'firewall' | 'confirm' | 'start'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
+const nav = useNavStore()
+
+/** Opened from the software page, the wizard only installs software. */
+const fromSoftwarePage = route.query.step === 'software'
+
+/**
+ * The firewall step: on the first run, for users who may manage the
+ * firewall while its module is on (its menu entry is listed).
+ */
+const firewallOffered =
+  !fromSoftwarePage && session.can('firewall.manage') && nav.entries.some((entry) => entry.route === 'firewall')
+const STEPS: readonly Step[] = firewallOffered
+  ? ['security', 'software', 'firewall', 'confirm', 'start']
+  : ['security', 'software', 'confirm', 'start']
 
 /** Reports a failed request; a declined re-authentication is not an error. */
 function showError(err: unknown) {
@@ -61,10 +79,12 @@ function showError(err: unknown) {
 }
 
 // Opened from the software page, the wizard starts at the software step.
-const step = ref<Step>(route.query.step === 'software' ? 'software' : 'security')
+const step = ref<Step>(fromSoftwarePage ? 'software' : 'security')
 const stepIndex = computed(() => STEPS.indexOf(step.value) + 1)
 
 const leaving = ref(false)
+/** The wizard is finishing: turning the firewall on, then starting the installation. */
+const finishing = ref(false)
 
 /** Records how the wizard ended (only users who may change settings can) and leaves it. */
 async function leave(state: WizardState | null) {
@@ -145,7 +165,78 @@ function itemLabel(item: PickedLine): string {
   return `${names.value[item.software] ?? item.software} ${item.line}`
 }
 
-// ---- Step 3: confirm -----------------------------------------------------
+/** On from the software step: to the firewall step, or straight to confirming. */
+function fromSoftware() {
+  if (firewallOffered) toFirewall()
+  else toConfirm()
+}
+
+/** Nothing to install: the firewall step still comes, or the wizard is done. */
+function installNothing() {
+  if (!firewallOffered) {
+    void leave('done')
+    return
+  }
+  picked.value = []
+  toFirewall()
+}
+
+// ---- Step 3: firewall ----------------------------------------------------
+
+/** Sites exist already: their ports stay open (looked up once, where sites may be read). */
+const sitesExist = ref(false)
+onMounted(async () => {
+  if (!firewallOffered || !session.can('sites.read') || !nav.entries.some((entry) => entry.route === 'sites')) return
+  try {
+    sitesExist.value = (await fetchSites()).sites.length > 0
+  } catch {
+    // Unknown: the choice of software alone decides.
+  }
+})
+
+/** 80 and 443 stay open when web software (a web server) is chosen or sites exist. */
+const webPorts = computed(
+  () => sitesExist.value || items.value.some((item) => entryById.value.get(item.software)?.category === 'web'),
+)
+const firewall = useWizardFirewall(() => webPorts.value)
+const {
+  status: firewallStatus,
+  plan: firewallPlan,
+  loading: firewallLoading,
+  loadError: firewallLoadError,
+  wanted: firewallWanted,
+  state: firewallState,
+  unavailableText: firewallUnavailable,
+  phase: firewallPhase,
+  error: firewallError,
+  remaining: firewallRemaining,
+} = firewall
+
+function toFirewall() {
+  step.value = 'firewall'
+  void firewall.load()
+}
+
+// Sites found only now: ask again for the plan shown.
+watch(webPorts, () => {
+  if (step.value === 'firewall') void firewall.load()
+})
+
+/** The firewall is to be turned on when the wizard finishes, and has not been yet. */
+const firewallLeft = computed(() => firewall.willSwitchOn.value && firewallPhase.value === 'idle')
+
+/**
+ * On from the firewall step: to confirming the installation, or, with
+ * nothing to install, the firewall is turned on here (the outcome shows
+ * in this step) or the wizard is done.
+ */
+function fromFirewall() {
+  if (items.value.length > 0) toConfirm()
+  else if (firewallLeft.value) void finish()
+  else void leave('done')
+}
+
+// ---- Step 4: confirm -----------------------------------------------------
 
 const probing = ref(false)
 const result = ref<ProbeResult | null>(null)
@@ -201,9 +292,10 @@ function toConfirm() {
   void probe()
 }
 
-function backToSoftware() {
+function backFromConfirm() {
   probeController?.abort()
-  step.value = 'software'
+  if (firewallOffered) toFirewall()
+  else step.value = 'software'
 }
 
 /**
@@ -221,11 +313,13 @@ function installItem(item: PickedLine): InstallSetItem {
   return out
 }
 
-// ---- Step 4: start -------------------------------------------------------
+// ---- Last step: start ----------------------------------------------------
 
 const starting = ref(false)
 const startError = ref<unknown>(null)
 const { job, log, start: followJob } = useJobFollow()
+/** Nothing was to install and the firewall was turned on (or tried): the wizard is done. */
+const finished = ref(false)
 
 async function startInstall() {
   starting.value = true
@@ -241,6 +335,35 @@ async function startInstall() {
     if (!isStepUpRequired(err)) startError.value = err
   } finally {
     starting.value = false
+  }
+}
+
+/**
+ * Finishes the wizard: first the firewall (turned on and confirmed over a
+ * new connection, or rolled back), so that the requests after it go to a
+ * panel whose firewall is settled; then the installation. A firewall that
+ * fails or is rolled back is shown and the rest goes on; declining to
+ * re-authenticate stops here, with nothing done.
+ */
+async function finish() {
+  if (finishing.value) return
+  finishing.value = true
+  try {
+    if (firewallLeft.value) {
+      try {
+        await firewall.switchOn()
+      } catch {
+        return
+      }
+    }
+    if (items.value.length > 0) {
+      await startInstall()
+    } else {
+      finished.value = true
+      if (session.can('settings.manage')) await saveWizardState('done').catch((err: unknown) => showError(err))
+    }
+  } finally {
+    finishing.value = false
   }
 }
 
@@ -272,7 +395,7 @@ const jobErrorText = computed(() => {
       <span class="flex-1" />
       <LocaleSelect size="sm" />
       <ThemeSwitcher icon-only />
-      <Button v-if="step !== 'start'" variant="ghost" size="sm" :disabled="leaving" @click="leave('skipped')">
+      <Button v-if="step !== 'start' && !finished" variant="ghost" size="sm" :disabled="leaving || finishing" @click="leave('skipped')">
         {{ t('wizard.skip') }}
       </Button>
     </header>
@@ -342,7 +465,7 @@ const jobErrorText = computed(() => {
               {{ t('wizard.back') }}
             </Button>
             <span class="flex-1" />
-            <Button variant="outline" :disabled="leaving" @click="leave('done')">{{ t('wizard.software.nothing') }}</Button>
+            <Button variant="outline" :disabled="leaving" @click="installNothing">{{ t('wizard.software.nothing') }}</Button>
           </div>
         </template>
         <div v-else-if="!catalog" class="grid gap-4 sm:grid-cols-2" role="status">
@@ -357,13 +480,62 @@ const jobErrorText = computed(() => {
               {{ t('wizard.back') }}
             </Button>
             <span class="flex-1" />
-            <Button variant="outline" :disabled="leaving" @click="leave('done')">{{ t('wizard.software.nothing') }}</Button>
-            <Button :disabled="items.length === 0" @click="toConfirm">{{ t('wizard.continue') }}</Button>
+            <Button variant="outline" :disabled="leaving" @click="installNothing">{{ t('wizard.software.nothing') }}</Button>
+            <Button :disabled="items.length === 0" @click="fromSoftware">{{ t('wizard.continue') }}</Button>
           </div>
         </template>
       </template>
 
-      <!-- Step 3: confirm -->
+      <!-- Step 3: firewall (first run only) -->
+      <section v-else-if="step === 'firewall'" class="rounded-lg border border-border bg-card p-5">
+        <h2 class="m-0 mb-3 text-section">{{ t('wizard.firewall.title') }}</h2>
+        <ErrorState v-if="firewallLoadError" :error="firewallLoadError" @retry="firewall.load" />
+        <div v-else-if="!firewallState || (firewallState === 'available' && !firewallPlan)" class="flex flex-col gap-2" role="status">
+          <span class="sr-only">{{ t('common.boot.loading') }}</span>
+          <Skeleton class="h-5 w-2/3" />
+          <Skeleton class="h-24" />
+        </div>
+        <Notice v-else-if="firewallState === 'on'" tone="success">
+          {{ t('wizard.firewall.alreadyOn', { backend: firewallStatus?.backend ?? '' }) }}
+        </Notice>
+        <Notice v-else-if="firewallState === 'unavailable'" tone="warning">
+          {{ t('wizard.firewall.unavailable', { reason: firewallUnavailable }) }}
+        </Notice>
+        <template v-else-if="firewallPlan">
+          <p class="m-0 mb-4">{{ t('wizard.firewall.why') }}</p>
+          <SwitchField
+            v-model="firewallWanted"
+            :label="t('wizard.firewall.switch')"
+            :hint="t('wizard.firewall.switchHint')"
+            :disabled="finishing || firewallPhase !== 'idle'"
+          />
+          <FirewallPlanList v-if="firewallWanted" :plan="firewallPlan" class="mt-4 border-t border-border pt-4" />
+          <Notice v-else tone="warning" class="mt-4">{{ t('wizard.firewall.off') }}</Notice>
+        </template>
+        <FirewallOutcome
+          v-if="firewallPhase !== 'idle'"
+          :phase="firewallPhase"
+          :remaining="firewallRemaining"
+          :error="firewallError"
+          class="mt-4"
+        />
+        <div class="mt-6 flex flex-wrap items-center gap-2">
+          <template v-if="finished">
+            <span class="flex-1" />
+            <Button @click="router.replace(homeLocation(router))">{{ t('wizard.start.overview') }}</Button>
+          </template>
+          <template v-else>
+            <Button variant="outline" :disabled="finishing" @click="step = 'software'">{{ t('wizard.back') }}</Button>
+            <span class="flex-1" />
+            <Button :disabled="finishing || leaving || firewallLoading" @click="fromFirewall">
+              <LoaderCircle v-if="finishing" class="animate-spin" aria-hidden="true" />
+              {{ items.length > 0 ? t('wizard.continue') : firewallLeft ? t('wizard.firewall.finish') : t('wizard.finish') }}
+            </Button>
+          </template>
+        </div>
+      </section>
+
+      <!-- Step 4: confirm -->
       <section v-else-if="step === 'confirm'" class="rounded-lg border border-border bg-card p-5">
         <h2 class="m-0 mb-3 text-section">{{ t('wizard.confirm.title') }}</h2>
         <div class="mb-4 flex flex-wrap gap-1.5">
@@ -372,6 +544,14 @@ const jobErrorText = computed(() => {
         <Notice v-for="item in endedItems" :key="`eol-${item.software}`" tone="warning" class="mb-3">
           {{ endOfLifeText(item) }}
         </Notice>
+        <Notice v-if="firewallLeft" tone="info" class="mb-3">{{ t('wizard.confirm.firewall') }}</Notice>
+        <FirewallOutcome
+          v-if="firewallPhase !== 'idle'"
+          :phase="firewallPhase"
+          :remaining="firewallRemaining"
+          :error="firewallError"
+          class="mb-3"
+        />
 
         <div v-if="probing" class="flex items-center gap-2.5 py-5 text-muted-foreground" role="status">
           <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
@@ -388,21 +568,28 @@ const jobErrorText = computed(() => {
         <Notice v-if="startError" tone="destructive" class="mb-3">{{ errorMessage(startError) }}</Notice>
 
         <div class="mt-4 flex flex-wrap items-center gap-2">
-          <Button variant="outline" :disabled="starting" @click="backToSoftware">{{ t('wizard.back') }}</Button>
-          <Button variant="outline" :disabled="probing || starting" @click="probe">
+          <Button variant="outline" :disabled="starting || finishing" @click="backFromConfirm">{{ t('wizard.back') }}</Button>
+          <Button variant="outline" :disabled="probing || starting || finishing" @click="probe">
             {{ t('software.install.checkAgain') }}
           </Button>
           <span class="flex-1" />
-          <Button :disabled="starting || probing || items.length === 0" @click="startInstall">
-            <LoaderCircle v-if="starting" class="animate-spin" aria-hidden="true" />
+          <Button :disabled="starting || probing || finishing || items.length === 0" @click="finish">
+            <LoaderCircle v-if="starting || finishing" class="animate-spin" aria-hidden="true" />
             {{ t('wizard.confirm.start') }}
           </Button>
         </div>
       </section>
 
-      <!-- Step 4: started -->
+      <!-- Last step: started -->
       <section v-else class="rounded-lg border border-border bg-card p-5">
         <h2 class="m-0 mb-3 text-section">{{ t('wizard.start.title') }}</h2>
+        <FirewallOutcome
+          v-if="firewallPhase !== 'idle'"
+          :phase="firewallPhase"
+          :remaining="firewallRemaining"
+          :error="firewallError"
+          class="mb-3"
+        />
         <p class="m-0 mb-3">{{ t('wizard.start.background') }}</p>
         <template v-if="job">
           <div class="mb-3 flex items-center gap-3">
