@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Publishes a release when a version tag is pushed (vX.Y.Z, or vX.Y.Z-pre for
-# the beta channel): builds the packages for amd64 and arm64, signs them with
+# Publishes a release when a version tag is pushed (vX.Y.Z, or vX.Y.Z-beta.N
+# and vX.Y.Z-rc.N for the beta channel, the forms scripts/changelog.sh
+# writes notes for): builds the packages for amd64 and arm64, signs them with
 # the CAIRN_RELEASE_KEY secret, creates the GitHub release and adds it to the
 # signed release index that every panel reads (the "feed" release).
 #
@@ -71,8 +72,8 @@ jobs:
         id: version
         run: |
           version=${GITHUB_REF_NAME#v}
-          printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||
-            { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z[-pre]"; exit 1; }
+          printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$' ||
+            { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N"; exit 1; }
           echo "version=$version" >>"$GITHUB_OUTPUT"
 
       - name: Build
@@ -118,8 +119,8 @@ jobs:
         id: meta
         run: |
           version=${GITHUB_REF_NAME#v}
-          printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||
-            { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z[-pre]"; exit 1; }
+          printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$' ||
+            { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N"; exit 1; }
           # actions/checkout may store the tag as a lightweight one. The
           # repository is public: the fetch needs no credentials.
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
