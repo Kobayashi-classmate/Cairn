@@ -77,7 +77,9 @@ configs = [
 ]
 
 # Its mysql-server is a metapackage: the server and its service are in
-# mysql-community-server (checked 2026-11-26).
+# mysql-community-server (checked 2026-11-26). A line from there takes all
+# of MySQL's packages from there (prefer): Ubuntu 26.04 has 8.4 under the
+# same names, and system updates would take the server back to Ubuntu's.
 [[sources]]
 method = "vendor"
 repo = "mysql"
@@ -85,6 +87,7 @@ releases = ["debian-12", "debian-13", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26
 arch = ["amd64"]
 lines = ["9.7", "8.4"]
 packages = ["mysql-server"]
+prefer = ["mysql-*"]
 companions = ["mysql-community-server"]
 services = ["mysql"]
 configs = [

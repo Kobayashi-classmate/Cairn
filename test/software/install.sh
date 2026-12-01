@@ -159,6 +159,7 @@ ext_case() {
 	ext_status "$sw" "$line" available "$exts"
 	follow_job "/api/v1/software/$sw/lines/$line/extensions" "$(python3 -c 'import json,sys; print(json.dumps({"install": sys.argv[1].split(",")}))' "$exts")"
 	ext_status "$sw" "$line" loaded "$exts"
+	from_vendor "$sw" "$line"
 	follow_job "/api/v1/software/$sw/lines/$line/extensions" "{\"remove\":[\"$first\"]}"
 	ext_status "$sw" "$line" gone "$first"
 	builtin=$(python3 -c 'import json; print(",".join(e["id"] for e in json.load(open("/tmp/ext.json"))["extensions"] if e["builtin"]))')
@@ -270,9 +271,13 @@ PY
 	check_line "$sw" "$line" "" "$(($(date +%s) - t0))"
 	step "$sw $line from $(grep -m1 'for this installation only' /tmp/job.log | sed 's/^Package source: //; s/\.$//'); sources and indexes unchanged"
 }
-# run_job ACTION SOFTWARE LINE [SOURCE [ORIGIN]]
+# run_job ACTION SOFTWARE LINE [SOURCE [ORIGIN]]: an install acknowledges
+# a line past its upstream support, as the panel asks the user to.
 run_job() {
-	local body
+	local body ended=""
+	# A line that gets no more updates from the source it is installed
+	# from takes the acknowledgement the panel asks for.
+	[ "$1" != install ] || ended=$(ended "$2" "$3" "${5:-}")
 	body=$(python3 -c '
 import json, sys
 b = {"line": sys.argv[1]}
@@ -280,8 +285,20 @@ if sys.argv[2]:
     b["source"] = sys.argv[2]
 if sys.argv[3]:
     b["origin"] = sys.argv[3]
-print(json.dumps(b))' "$3" "${4:-}" "${5:-}")
+if sys.argv[4]:
+    b["acceptEndOfLife"] = True
+print(json.dumps(b))' "$3" "${4:-}" "${5:-}" "$ended")
 	follow_job "/api/v1/software/$2/$1" "$body"
+}
+# ended SOFTWARE LINE ORIGIN: "1" when the line gets no more updates from
+# that source (the default one when ORIGIN is empty).
+ended() {
+	api "$base/api/v1/software" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+o = [o for s in d["software"] if s["id"] == sys.argv[1] for o in s["offers"] if o["line"] == sys.argv[2]][0]
+src = [s for s in o.get("sources") or [] if s["origin"] == sys.argv[3] or (not sys.argv[3] and s.get("default"))]
+print("1" if src and src[0].get("endOfLife") else "")' "$1" "$2" "$3"
 }
 # offer SOFTWARE LINE FIELD: a field of the offer (the first item of a list).
 offer() {
@@ -332,6 +349,9 @@ remove_case() {
 	[ ! -e "/opt/cairn/runtimes/$sw/$line" ] || fail "$sw $line: runtime files left"
 	services_gone "$sw" "$line" "$services"
 	if [ -n "$repo" ]; then
+		# The preferences of the line (what it takes from the vendor) go
+		# with it.
+		[ ! -e "/etc/apt/preferences.d/cairn-$repo-$sw-${line//./}.pref" ] || fail "$sw $line: its preferences file was left"
 		# The repository goes once no installed line comes from it.
 		used=$(api "$base/api/v1/software" | python3 -c '
 import json, sys
@@ -378,6 +398,55 @@ check_line() {
 	grep -q "Key verified" /tmp/job.log && keyinfo=", key verified"
 	[ "$method" = standalone ] && grep -q "checksum matches" /tmp/job.log && keyinfo=", checksum verified"
 	step "$sw $line: $pkg $v ($method${repo:+ $repo}$keyinfo$from)${took:+ in ${took}s}"
+	[ "$method" = standalone ] || from_vendor "$sw" "$line"
+}
+# from_vendor SOFTWARE LINE: on apt, a line from a vendor repository has
+# its packages from there. The installed ones of the line (its own, and
+# PHP's php<line> and php<line>-*, PostgreSQL's postgresql-<line> and
+# postgresql-*-<line>, MariaDB's mariadb-*, MySQL's mysql-*: extensions
+# and the packages they need in exactly their own version included) are
+# the vendor's builds, and so is apt's candidate for each, so that updates
+# keep them there. Where the system has the line under the same names, its
+# packages won at the vendor's lower priority: apt refused the install
+# ("but 8.2.36-1~deb12u1 is to be installed") or mixed the builds. Prints
+# one step.
+from_vendor() {
+	local sw=$1 line=$2 repo host="" f p v x n=0 pkgs
+	command -v apt-get >/dev/null || return 0
+	repo=$(offer "$sw" "$line" repo)
+	[ -n "$repo" ] || return 0
+	# The repository's file, one for every line or one per line.
+	for f in "/etc/apt/sources.list.d/cairn-$repo.sources" "/etc/apt/sources.list.d/cairn-$repo-${line//./}.sources"; do
+		if [ -f "$f" ]; then
+			host=$(sed -n 's|^URIs: *https\{0,1\}://\([^/ ]*\).*|\1|p' "$f")
+			break
+		fi
+	done
+	[ -n "$host" ] || fail "$sw $line: no sources file of repository $repo"
+	case $sw in
+	php) pkgs=("php$line" "php$line-*") ;;
+	postgresql) pkgs=("postgresql-$line" "postgresql-*-$line") ;;
+	mariadb | mysql) pkgs=("$sw-*") ;;
+	*) read -ra pkgs <<<"$(offer_list "$sw" "$line" packages)" ;;
+	esac
+	for p in $(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' "${pkgs[@]}" 2>/dev/null | awk '$1 == "ii" {print $2}' || true); do
+		v=$(version_of "$p")
+		for x in "$v" "$(apt-cache policy "$p" | sed -n 's/^ *Candidate: //p')"; do
+			apt-cache madison "$p" | awk -F'|' -v v="$x" -v h="$host" '{gsub(/ /, "", $2)} $2 == v && $3 ~ ("^ *https?://" h "/") {found = 1} END {exit !found}' ||
+				fail "$sw $line: $p $x (installed $v) is not from $host: $(apt-cache policy "$p" | tr -s ' \n' ' ' | head -c 600)"
+		done
+		n=$((n + 1))
+	done
+	[ "$n" -gt 0 ] || fail "$sw $line: no installed package of ${pkgs[*]}"
+	step "$sw $line: $n installed packages of ${pkgs[*]}, and apt's candidates for them, from $host"
+}
+# offer_list SOFTWARE LINE FIELD: a list field of the offer, space-separated.
+offer_list() {
+	api "$base/api/v1/software" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+o = [o for s in d["software"] if s["id"] == sys.argv[1] for o in s["offers"] if o["line"] == sys.argv[2]][0]
+print(" ".join(o.get(sys.argv[3]) or []))' "$1" "$2" "$3"
 }
 # pin_case SOFTWARE LINE: the line comes from a repository serving several
 # lines; the package manager's candidates for its packages stay on it.

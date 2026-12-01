@@ -97,7 +97,11 @@ configs = [
 # The MariaDB repositories: Debian's layout and package names on Debian and
 # Ubuntu; on EL their own packages (MariaDB-server), with server.cnf and
 # /usr/sbin/mariadbd instead of AppStream's mariadb-server.cnf and
-# /usr/libexec/mariadbd.
+# /usr/libexec/mariadbd. On Debian and Ubuntu a line from there takes all
+# of MariaDB's packages from there (prefer): every release has one of its
+# lines under the same names, whose packages would otherwise win (the
+# server of 10.6 on Ubuntu 22.04 is in mariadb-server-10.6), and system
+# updates would take the server back to the system's build.
 
 [[sources]]
 method = "vendor"
@@ -105,6 +109,7 @@ repo = "mariadb"
 releases = ["debian-12"]
 lines = ["12.3", "11.8", "11.4", "10.11"]
 packages = ["mariadb-server"]
+prefer = ["mariadb-*"]
 services = ["mariadb"]
 configs = [
   { id = "50-server.cnf", path = "/etc/mysql/mariadb.conf.d/50-server.cnf", check = ["/usr/sbin/mariadbd", "--help", "--verbose"], apply = "restart" },
@@ -116,6 +121,7 @@ repo = "mariadb"
 releases = ["debian-13", "ubuntu-26.04"]
 lines = ["12.3", "11.8"]
 packages = ["mariadb-server"]
+prefer = ["mariadb-*"]
 services = ["mariadb"]
 configs = [
   { id = "50-server.cnf", path = "/etc/mysql/mariadb.conf.d/50-server.cnf", check = ["/usr/sbin/mariadbd", "--help", "--verbose"], apply = "restart" },
@@ -127,6 +133,7 @@ repo = "mariadb"
 releases = ["ubuntu-22.04"]
 lines = ["12.3", "11.8", "11.4", "10.11"]
 packages = ["mariadb-server"]
+prefer = ["mariadb-*"]
 services = ["mariadb"]
 configs = [
   { id = "50-server.cnf", path = "/etc/mysql/mariadb.conf.d/50-server.cnf", check = ["/usr/sbin/mariadbd", "--help", "--verbose"], apply = "restart" },
@@ -142,6 +149,7 @@ releases = ["ubuntu-22.04"]
 lines = ["10.6"]
 packages = ["mariadb-server"]
 companions = ["mariadb-server-{line}"]
+prefer = ["mariadb-*"]
 services = ["mariadb"]
 configs = [
   { id = "50-server.cnf", path = "/etc/mysql/mariadb.conf.d/50-server.cnf", check = ["/usr/sbin/mariadbd", "--help", "--verbose"], apply = "restart" },
@@ -153,6 +161,7 @@ repo = "mariadb"
 releases = ["ubuntu-24.04"]
 lines = ["12.3", "11.8", "11.4", "10.11"]
 packages = ["mariadb-server"]
+prefer = ["mariadb-*"]
 services = ["mariadb"]
 configs = [
   { id = "50-server.cnf", path = "/etc/mysql/mariadb.conf.d/50-server.cnf", check = ["/usr/sbin/mariadbd", "--help", "--verbose"], apply = "restart" },

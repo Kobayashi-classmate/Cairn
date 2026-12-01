@@ -39,6 +39,15 @@ runs=(
 	"ubuntu:24.04|nginx@1.31 cfg:nginx@1.31 mysql@9.7 cfg:mysql@9.7 nginx@1.31"
 	"rockylinux:9|nginx@1.30 cfg:nginx@1.30 redis@8.12 cfg:redis@8.12 pin:redis@8.12 mariadb@12.3 cfg:mariadb@12.3 mariadb@12.3"
 	"almalinux:10|redis@8.10 pin:redis@8.10 mariadb@11.4 cfg:mariadb@11.4 postgresql@19 redis@8.10"
+	# A line the system has, from a vendor repository instead: the packages
+	# of the line, its extensions and apt's candidates for them come from
+	# the vendor (the system's of the same names won before: apt refused
+	# the install, or mixed the builds), next to another line from the
+	# vendor; its preferences go with it.
+	"debian:bookworm|php@8.2~sury ext:php@8.2:redis,intl postgresql@15~pgdg php@8.2"
+	"debian:trixie|php@8.4~sury php@8.3 ext:php@8.4:intl php@8.4"
+	"ubuntu:24.04|php@8.3~ondrej-php ext:php@8.3:zip php@8.3"
+	"ubuntu:22.04|mariadb@10.6~mariadb cfg:mariadb@10.6 mariadb@10.6"
 	# A line whose own package is a metapackage takes the server with it
 	# (Ubuntu's and Oracle's mysql-server, Ubuntu 22.04's mariadb-server and
 	# nginx); the data a removed line leaves keeps an older version and the

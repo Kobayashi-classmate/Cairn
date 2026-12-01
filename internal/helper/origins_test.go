@@ -5,7 +5,9 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -185,6 +187,175 @@ func TestOriginsAreRecordedAndChecked(t *testing.T) {
 	}
 	if op := waitOp(t, o, ref.ID, helperapi.OpSucceeded, helperapi.OpFailed); op.Error == nil || op.Error.Code != helperapi.CodePkgConflictsWith {
 		t.Fatalf("install set: %+v", op.Error)
+	}
+}
+
+// prefCatalog has a language whose line 2.1 the system and a vendor
+// repository both have under the same names, and whose 3.0 only the vendor
+// has; the vendor's builds need its packages of the same line (prefer).
+func prefCatalog(t *testing.T, fpr string) *catalog.Catalog {
+	t.Helper()
+	files := fstest.MapFS{
+		"repos/vend.toml": {Data: []byte(fmt.Sprintf(`id = "vend"
+name = "Vendor"
+official = true
+releases = ["debian-13"]
+[apt]
+uri = "https://repo.vendor.example/{distro}"
+suite = "{codename}"
+components = ["main"]
+key = { url = "https://repo.vendor.example/key.asc", fingerprints = ["%s"] }
+prefer = ["lang-common"]
+`, fpr))},
+		"software/lang.toml": {Data: []byte(`id = "lang"
+name = "Lang"
+category = "runtime"
+provides = ["x"]
+lines = [{ version = "3.0" }, { version = "2.1" }]
+[[sources]]
+method = "system"
+releases = ["debian-13"]
+lines = ["2.1"]
+packages = ["lang{line}-fpm"]
+[[sources]]
+method = "vendor"
+repo = "vend"
+releases = ["debian-13"]
+lines = ["3.0", "2.1"]
+packages = ["lang{line}-fpm"]
+prefer = ["lang{line}", "lang{line}-*"]
+`)},
+	}
+	cat, err := catalog.LoadFS(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
+// A line from a vendor repository whose packages the system has too gets
+// a preferences file of its own before it is installed, which pins its
+// packages to the vendor; it goes when the line goes, or does not get
+// installed. A line from the system gets none.
+func TestVendorLinePreferences(t *testing.T) {
+	key, fpr := testKey(t, 1)
+	f := &fakeSystem{madison: strings.Join([]string{
+		" lang3.0-fpm | 3.0.5-1+vend | https://repo.vendor.example/debian trixie/main amd64 Packages",
+		" lang2.1-fpm | 2.1.9-1+vend | https://repo.vendor.example/debian trixie/main amd64 Packages",
+		" lang2.1-fpm | 2.1.4-1 | http://deb.debian.org/debian trixie/main amd64 Packages",
+	}, "\n")}
+	f.use(t)
+	s, o, r := softwareFor(t, prefCatalog(t, fpr), "debian-13", trixie, "apt")
+	s.HTTP = &http.Client{Transport: keyServer{"https://repo.vendor.example/key.asc": key}}
+	prefs21 := filepath.Join(s.Root, "etc/apt/preferences.d/cairn-vend-lang-21.pref")
+	prefs30 := filepath.Join(s.Root, "etc/apt/preferences.d/cairn-vend-lang-30.pref")
+	shared := filepath.Join(s.Root, "etc/apt/preferences.d/cairn-vend")
+	// What apt saw when it installed: whether the line's file was there.
+	var during []string
+	f.hook = func(cmd string, log io.Writer) {
+		if strings.HasPrefix(cmd, "apt-get install") {
+			during = append(during, fmt.Sprintf("%v %v", fileExists(prefs21), fileExists(prefs30)))
+			if f.failInstall != "" {
+				_, _ = fmt.Fprint(log, "The following packages have unmet dependencies:\n"+
+					" lang2.1-fpm : Depends: lang2.1-common (= 2.1.9-1+vend) but 2.1.4-1 is to be installed\n"+
+					"E: Unable to correct problems, you have held broken packages.\n")
+			}
+		}
+	}
+	install := func(line, origin string) (helperapi.Op, string) {
+		return runSoftwareOp(t, o, r, helperapi.ActionPkgInstall, helperapi.SoftwareRequest{Software: "lang", Line: line, Origin: origin})
+	}
+	remove := func(line string) {
+		t.Helper()
+		if op, log := runSoftwareOp(t, o, r, helperapi.ActionPkgRemove, helperapi.SoftwareRequest{Software: "lang", Line: line}); op.State != helperapi.OpSucceeded {
+			t.Fatalf("remove %s: %+v\n%s", line, op.Error, log)
+		}
+	}
+
+	// From the system: no preferences of the line.
+	if op, log := install("2.1", ""); op.State != helperapi.OpSucceeded || f.installed["lang2.1-fpm"] != "2.1.4-1" || fileExists(prefs21) {
+		t.Fatalf("system line: %+v %v\n%s", op.Error, f.installed, log)
+	}
+
+	// 3.0 from the vendor, next to the system's 2.1: its own file, written
+	// before apt ran, names its packages only.
+	if op, log := install("3.0", ""); op.State != helperapi.OpSucceeded || during[len(during)-1] != "false true" {
+		t.Fatalf("vendor line: %+v %v\n%s", op.Error, during, log)
+	}
+	want := "# Managed by Cairn. Remove the software in the panel instead of editing this file.\n" +
+		"# Lang 3.0 is installed from Vendor: these packages come from there.\n" +
+		"Package: lang3.0 lang3.0-*\nPin: origin repo.vendor.example\nPin-Priority: 600\n"
+	if got := readText(t, prefs30); got != want {
+		t.Fatalf("preferences of 3.0:\n%s", got)
+	}
+	if got := readText(t, shared); strings.Contains(got, "lang3.0") || strings.Contains(got, "lang2.1") {
+		t.Fatalf("the repository's preferences name a line:\n%s", got)
+	}
+
+	// 2.1 from the vendor fails to install: its file was there for apt, and
+	// is gone; apt's refusal has a code of its own.
+	remove("2.1")
+	f.failInstall = "lang2.1-fpm="
+	op, log := install("2.1", "vend")
+	if op.State != helperapi.OpFailed || op.Error.Code != helperapi.CodePkgUnmetDepends || op.Error.Params["package"] != "lang2.1-fpm" ||
+		op.Error.Params["depends"] != "lang2.1-common (= 2.1.9-1+vend)" || op.Error.Params["got"] != "2.1.4-1" {
+		t.Fatalf("failed install: %+v\n%s", op.Error, log)
+	}
+	if during[len(during)-1] != "true true" || fileExists(prefs21) || !fileExists(prefs30) {
+		t.Fatalf("after the failed install: %v 2.1 %v 3.0 %v\n%s", during, fileExists(prefs21), fileExists(prefs30), log)
+	}
+	// A line that is installed from the vendor keeps its file when an
+	// install of it fails again.
+	f.failInstall = "lang3.0-fpm="
+	if op, _ := install("3.0", ""); op.State != helperapi.OpFailed || !fileExists(prefs30) {
+		t.Fatalf("failed reinstall: %+v, file kept %v", op.Error, fileExists(prefs30))
+	}
+	f.failInstall = ""
+
+	// Installed, then removed: the file goes with the line, the
+	// repository stays for 3.0.
+	if op, log := install("2.1", "vend"); op.State != helperapi.OpSucceeded || f.installed["lang2.1-fpm"] != "2.1.9-1+vend" ||
+		!strings.Contains(readText(t, prefs21), "Package: lang2.1 lang2.1-*\nPin: origin repo.vendor.example\nPin-Priority: 600\n") {
+		t.Fatalf("vendor 2.1: %+v %v\n%s", op.Error, f.installed, log)
+	}
+	remove("2.1")
+	if fileExists(prefs21) || !fileExists(prefs30) || !fileExists(shared) {
+		t.Fatalf("after removing 2.1: 2.1 %v 3.0 %v repository %v", fileExists(prefs21), fileExists(prefs30), fileExists(shared))
+	}
+
+	// The repository goes with its last line, and the files of its lines
+	// with it, even one left behind.
+	writeSystemFile(t, s.Root, "/etc/apt/preferences.d/cairn-vend-lang-21.pref", "left\n")
+	remove("3.0")
+	for _, p := range []string{prefs21, prefs30, shared} {
+		if fileExists(p) {
+			t.Errorf("%s left behind", p)
+		}
+	}
+}
+
+func TestAptUnmet(t *testing.T) {
+	bookworm := "Some packages could not be installed. This may mean that you have\n" +
+		"The following packages have unmet dependencies:\n" +
+		" php8.2-cli : Depends: php8.2-common (= 8.2.36-3+debsuryorg12.1+1) but 8.2.36-1~deb12u1 is to be installed\n" +
+		" php8.2-fpm : Depends: php8.2-common (= 8.2.36-3+debsuryorg12.1+1) but 8.2.36-1~deb12u1 is to be installed\n" +
+		"E: Unable to correct problems, you have held broken packages.\n"
+	// apt 3.0 (Debian 13) adds what its new solver says.
+	trixie := strings.ReplaceAll(bookworm, "8.2", "8.4") + "E: The following information from --solver 3.0 may provide additional context:\n"
+	for out, want := range map[string]string{bookworm: "php8.2-cli php8.2-common (= 8.2.36-3+debsuryorg12.1+1) 8.2.36-1~deb12u1",
+		trixie: "php8.4-cli php8.4-common (= 8.4.36-3+debsuryorg12.1+1) 8.4.36-1~deb12u1"} {
+		var e *helperapi.Error
+		if !errors.As(aptUnmet(out), &e) || e.Code != helperapi.CodePkgUnmetDepends || fmt.Sprint(e.Params["package"], " ", e.Params["depends"], " ", e.Params["got"]) != want {
+			t.Errorf("%q: %+v", out, e)
+		}
+	}
+	var e *helperapi.Error
+	if !errors.As(aptUnmet(" x : Depends: y but it is not going to be installed\nE: Unable to correct problems, you have held broken packages.\n"), &e) ||
+		e.Code != helperapi.CodePkgUnmetDepends || len(e.Params) != 0 {
+		t.Errorf("held broken packages: %+v", e)
+	}
+	if err := aptUnmet("E: Failed to fetch https://deb.example/x.deb  404  Not Found\n"); err != nil {
+		t.Errorf("other failure: %v", err)
 	}
 }
 

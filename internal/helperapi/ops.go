@@ -180,6 +180,11 @@ const (
 	// and finishing it (param command) failed (param detail); the
 	// transaction asked for did not run.
 	CodePkgRepairFailed = "pkg.repair_failed"
+	// CodePkgUnmetDepends: apt could not resolve the dependencies of the
+	// packages to install, so it installed nothing; when it named one, a
+	// package (param package) needs another in a version (param depends)
+	// other than the one apt was going to install (param got).
+	CodePkgUnmetDepends = "pkg.unmet_depends"
 )
 
 var (

@@ -138,12 +138,18 @@ cli = "/usr/bin/php"
 ext = "el"
 fpm = { pool_dir = "/etc/php-fpm.d", binary = "/usr/sbin/php-fpm", service = "php-fpm", pid_file = "/run/php-fpm/php-fpm.pid", socket_dir = "/run/php-fpm" }
 
+# A line from sury or ondrej takes all of its packages from there: they
+# depend on each other in exactly their own version (php8.2-fpm on
+# php8.2-common, php8.2-opcache, ...), and Debian 12, Debian 13, Ubuntu
+# 22.04 and 24.04 have one of these lines under the same names (checked
+# in containers 2026-12-01).
 [[sources]]
 method = "vendor"
 repo = "sury"
 releases = ["debian-12", "debian-13"]
 lines = ["8.5", "8.4", "8.3", "8.2", "8.1", "8.0", "7.4"]
 packages = ["php{line}-fpm", "php{line}-cli"]
+prefer = ["php{line}", "php{line}-*"]
 services = ["php{line}-fpm"]
 configs = [
   { id = "php.ini", path = "/etc/php/{line}/fpm/php.ini", check = ["/usr/sbin/php-fpm{line}", "-t"], apply = "reload" },
@@ -161,6 +167,7 @@ repo = "ondrej-php"
 releases = ["ubuntu-22.04", "ubuntu-24.04"]
 lines = ["8.5", "8.4", "8.3", "8.2", "8.1", "8.0", "7.4"]
 packages = ["php{line}-fpm", "php{line}-cli"]
+prefer = ["php{line}", "php{line}-*"]
 services = ["php{line}-fpm"]
 configs = [
   { id = "php.ini", path = "/etc/php/{line}/fpm/php.ini", check = ["/usr/sbin/php-fpm{line}", "-t"], apply = "reload" },

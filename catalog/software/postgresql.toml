@@ -86,12 +86,18 @@ releases = ["el-10"]
 lines = ["16"]
 packages = ["postgresql-server"]
 
+# A line from PGDG takes its client and the other packages built with its
+# server from there too (postgresql-client-15, postgresql-plpython3-15...):
+# each release has one of these lines under the same names, and the
+# server alone would come with the system's client (checked in a container
+# on Debian 12, 2026-12-01).
 [[sources]]
 method = "vendor"
 repo = "pgdg"
 releases = ["debian-12", "debian-13", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"]
 lines = ["19", "18", "17", "16", "15", "14", "13"]
 packages = ["postgresql-{line}"]
+prefer = ["postgresql-{line}", "postgresql-*-{line}"]
 services = ["postgresql"]
 configs = [
   { id = "postgresql.conf", path = "/etc/postgresql/{line}/main/postgresql.conf", check = ["/usr/sbin/runuser", "-u", "postgres", "--", "/usr/lib/postgresql/{line}/bin/postgres", "-D", "/etc/postgresql/{line}/main", "-C", "data_directory"], apply = "reload" },

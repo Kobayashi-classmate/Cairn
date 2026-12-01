@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -316,11 +317,17 @@ type pkgOutcome struct {
 func (s *Software) installPackages(ctx context.Context, log io.Writer, items []lineItem, extra []string, src *chosenSource) ([]pkgOutcome, error) {
 	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(log, format, a...) }
 	out := make([]pkgOutcome, len(items))
+	// A line that did not get installed takes its preferences with it.
+	defer func() { s.dropFailedLinePrefs(ctx, log, items, out) }()
 	seen := map[string]bool{}
 	var live []int
 	for i, it := range items {
 		if it.o.Method == catalog.MethodVendor {
 			if err := s.ensureRepo(ctx, log, it.o.Repo, it.o, seen); err != nil {
+				out[i].err = err
+				continue
+			}
+			if err := s.ensureLinePrefs(log, it.sw, it.o); err != nil {
 				out[i].err = err
 				continue
 			}
@@ -583,10 +590,38 @@ func (s *Software) pkgInstall(ctx context.Context, log io.Writer, pm *pkgConfig,
 		return nil
 	}
 	if s.Manager == "apt" {
-		return runPackageManager(ctx, log, "apt-get", pm.args(append([]string{"install", "-y", "--no-install-recommends",
+		var out strings.Builder
+		err := runPackageManager(ctx, io.MultiWriter(log, &limitedBuilder{b: &out, max: 1 << 20}), "apt-get", pm.args(append([]string{"install", "-y", "--no-install-recommends",
 			"-o", "Dpkg::Options::=--force-confold"}, args...)...)...)
+		if err != nil {
+			if unmet := aptUnmet(out.String()); unmet != nil {
+				return unmet
+			}
+		}
+		return err
 	}
 	return runPackageManager(ctx, log, "dnf", pm.args(append([]string{"install", "-y"}, args...)...)...)
+}
+
+// aptUnmetLine is how apt reports a dependency it cannot satisfy with the
+// versions it was going to install: " php8.2-cli : Depends: php8.2-common
+// (= 8.2.36-3+debsuryorg12.1+1) but 8.2.36-1~deb12u1 is to be installed".
+var aptUnmetLine = regexp.MustCompile(`^\s*(\S+) : (?:Pre-)?Depends: (\S+ \([^)]*\)) but (\S+) is to be installed`)
+
+// aptUnmet recognizes, in the output of an "apt-get install" that failed,
+// that apt could not resolve the dependencies (nothing was installed then):
+// pkg.unmet_depends, with the first dependency it named (params package,
+// depends, got) when it named one; nil for any other failure.
+func aptUnmet(out string) error {
+	for _, line := range strings.Split(out, "\n") {
+		if m := aptUnmetLine.FindStringSubmatch(line); m != nil {
+			return pkgErr(helperapi.CodePkgUnmetDepends, map[string]any{"package": m[1], "depends": m[2], "got": m[3]})
+		}
+	}
+	if strings.Contains(out, "you have held broken packages") {
+		return pkgErr(helperapi.CodePkgUnmetDepends, nil)
+	}
+	return nil
 }
 
 // missing returns the packages of pkgs that are not installed.
@@ -702,6 +737,7 @@ func (s *Software) remove(ctx context.Context, _ helperapi.Caller, req helperapi
 			"units": strings.Join(units, ", "), "packages": strings.Join(pkgs, ", ")})
 	}
 	if o.Method == catalog.MethodVendor {
+		s.dropLinePrefs(log, sw.ID, o)
 		s.dropRepoIfUnused(ctx, log, o)
 	}
 	s.Log.Info("software removed", "software", sw.ID, "line", o.Line, "origin", o.Origin)
@@ -1253,16 +1289,116 @@ func (s *Software) dropRepoIfUnused(ctx context.Context, log io.Writer, o catalo
 	switch {
 	case s.Manager == "apt" && r.APT != nil:
 		files = []string{"/etc/apt/sources.list.d/" + name + ".sources", "/etc/apt/preferences.d/" + name, "/etc/apt/keyrings/" + name + ".gpg"}
+		// The preferences of its lines, should one have been left.
+		files = append(files, s.repoLinePrefs(r, name)...)
 	case s.Manager == "dnf" && r.DNF != nil && r.DNF.BaseURL != "":
 		files = []string{"/etc/yum.repos.d/" + name + ".repo", "/etc/pki/rpm-gpg/RPM-GPG-KEY-" + name}
 	}
 	for _, f := range files {
-		if err := os.Remove(s.path(f)); err == nil {
-			_, _ = fmt.Fprintf(log, "Removed %s: no installed line comes from %s any more.\n", f, r.Name)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			s.Log.Warn("repository file not removed", "file", f, "err", err)
+		s.removeRepoFile(log, f, fmt.Sprintf("no installed line comes from %s any more", r.Name))
+	}
+}
+
+// removeRepoFile removes a file of a repository (or of a line from it),
+// saying why in the log; a file that is not there is not an error.
+func (s *Software) removeRepoFile(log io.Writer, f, why string) {
+	if err := os.Remove(s.path(f)); err == nil {
+		_, _ = fmt.Fprintf(log, "Removed %s: %s.\n", f, why)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		s.Log.Warn("repository file not removed", "file", f, "err", err)
+	}
+}
+
+// linePrefsFile names the preferences file of a line of software sw from
+// repository repo (see linePrefs). The ".pref" ending keeps it apart from
+// the files of the repository itself, which have none.
+func linePrefsFile(repo, sw, line string) string {
+	return "/etc/apt/preferences.d/cairn-" + repo + "-" + sw + "-" + strings.ReplaceAll(line, ".", "") + ".pref"
+}
+
+// linePrefs is the preferences file of a line from an apt vendor
+// repository that names what the line takes from it (Offer.Prefer), ""
+// for any other line. Each line has its own, kept while it is installed:
+// the shared file of the repository cannot have it, since the system's
+// line of the same software (PHP 8.2 from Debian) may be installed next to
+// the vendor's (PHP 8.3 from sury) and must stay the system's.
+func (s *Software) linePrefs(sw string, o catalog.Offer) string {
+	if s.Manager != "apt" || o.Method != catalog.MethodVendor || len(o.Prefer) == 0 || s.Catalog.Repos[o.Repo].APT == nil {
+		return ""
+	}
+	return linePrefsFile(o.Repo, sw, o.Line)
+}
+
+// ensureLinePrefs writes the preferences of a line from an apt vendor
+// repository (linePrefs) before it is installed. The repository's packages
+// rank below the system's, and apt satisfies a dependency only with the
+// version it ranks first: where the system has packages of the line's
+// names too (PHP 8.2 on Debian 12), the vendor's php8.2-fpm would need its
+// own php8.2-common in exactly its version while apt was going to install
+// Debian's, and the install failed. Pinned above the system's, the line's
+// packages come from the vendor for its installation, for what is added
+// to it later (PHP extensions) and in system updates.
+func (s *Software) ensureLinePrefs(log io.Writer, sw *catalog.Software, o catalog.Offer) error {
+	file := s.linePrefs(sw.ID, o)
+	if file == "" {
+		return nil
+	}
+	r := s.Catalog.Repos[o.Repo]
+	prefs := fmt.Sprintf("%s\n# %s %s is installed from %s: these packages come from there.\nPackage: %s\nPin: origin %s\nPin-Priority: %d\n",
+		managedNote, sw.Name, o.Line, r.Name, strings.Join(o.Prefer, " "), hostOf(s.expand(r.APT.URI, o.Line)), preferPin)
+	return writeIfChanged(log, s.path(file), prefs)
+}
+
+// dropLinePrefs removes the preferences of a line (linePrefs).
+func (s *Software) dropLinePrefs(log io.Writer, sw string, o catalog.Offer) {
+	if file := s.linePrefs(sw, o); file != "" {
+		s.removeRepoFile(log, file, fmt.Sprintf("%s %s is not installed from %s", sw, o.Line, o.Repo))
+	}
+}
+
+// dropFailedLinePrefs removes the preferences of the lines whose
+// installation failed, unless the line is installed from that repository
+// all the same (it was before): otherwise the system's build of the line,
+// installed later, would be pinned to the vendor's packages.
+func (s *Software) dropFailedLinePrefs(ctx context.Context, log io.Writer, items []lineItem, out []pkgOutcome) {
+	var failed []lineItem
+	for i, it := range items {
+		if out[i].err != nil && s.linePrefs(it.sw.ID, it.o) != "" {
+			failed = append(failed, it)
 		}
 	}
+	if len(failed) == 0 {
+		return
+	}
+	st, err := s.installedLines(ctx)
+	if err != nil {
+		return
+	}
+	for _, it := range failed {
+		if st.Origins[it.sw.ID][it.o.Line] != it.o.Origin {
+			s.dropLinePrefs(log, it.sw.ID, it.o)
+		}
+	}
+}
+
+// repoLinePrefs lists the preferences files (linePrefs) of the lines that
+// come from instance name of repository r.
+func (s *Software) repoLinePrefs(r catalog.Repo, name string) []string {
+	var files []string
+	for i := range s.Catalog.Software {
+		sw := &s.Catalog.Software[i]
+		for _, src := range sw.Sources {
+			if src.Method != catalog.MethodVendor || src.Repo != r.ID || len(src.Prefer) == 0 {
+				continue
+			}
+			for _, line := range src.Lines {
+				if f := linePrefsFile(r.ID, sw.ID, line); instance(r, line) == name && !slices.Contains(files, f) {
+					files = append(files, f)
+				}
+			}
+		}
+	}
+	return files
 }
 
 // ensureKey keeps a verified copy of a repository key at path, downloading

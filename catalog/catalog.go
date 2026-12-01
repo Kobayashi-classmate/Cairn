@@ -243,6 +243,17 @@ type Source struct {
 	// (MariaDB-server-compat). They are removed with the line when
 	// installed, and play no part in whether it is.
 	Companions []string `toml:"companions"`
+	// Prefer are package name templates, apt globs allowed ("php{line}-*"),
+	// that a line from an apt vendor repository takes from that repository
+	// whenever it has them, over the system's packages of the same names:
+	// the line's own packages and those they need in exactly their own
+	// version. The helper pins them in a preferences file of the line's
+	// own, kept while the line is installed, so that its installation,
+	// later additions (PHP extensions) and system updates stay on the
+	// vendor's builds. Software that can have several lines at a time
+	// must name the line in each, or one line's file would take another
+	// line (the system's) along.
+	Prefer []string `toml:"prefer"`
 	// Stream is an EL module stream template such as "php:{line}".
 	Stream string `toml:"stream"`
 	// Arch limits the source to these Go architectures; empty means all.
@@ -320,7 +331,8 @@ type Repo struct {
 // APTRepo is a deb822 repository. Its packages are pinned below the
 // system's (priority 100), so system packages stay the distribution's own
 // builds; Prefer lists shared packages the vendor's builds need in the
-// vendor's newer version (pinned above the system's).
+// vendor's newer version (pinned above the system's). What one line needs
+// from the repository is in its source's Prefer instead.
 type APTRepo struct {
 	URI        string   `toml:"uri"`
 	Suite      string   `toml:"suite"`
@@ -787,6 +799,13 @@ func (c *Catalog) check(s *Software) error {
 		if src.PHP != nil && src.PHP.Ext != "" && len(s.Extensions()) == 0 {
 			return fmt.Errorf("source %d: extension family without extensions", i)
 		}
+		// One line's preferences must not take the software's other lines
+		// (another line from the system) to the vendor.
+		for _, p := range src.Prefer {
+			if !s.Single && !strings.Contains(p, "{line}") && !strings.Contains(p, "{line_nodot}") {
+				return fmt.Errorf("source %d: prefer %q does not name the line", i, p)
+			}
+		}
 	}
 	var extIDs []string
 	for _, e := range s.Extensions() {
@@ -815,6 +834,8 @@ var (
 	extPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,31}$`)
 	configPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	packagePattern = regexp.MustCompile(`^[a-z0-9{}][a-z0-9.+_{}-]*$`)
+	// preferPattern is a package name or an apt glob of package names.
+	preferPattern = regexp.MustCompile(`^[a-z0-9{}][a-z0-9.+_{}*-]*$`)
 )
 
 func checkPlaceholders(p string) error {
@@ -872,7 +893,12 @@ func (c *Catalog) checkSource(src Source, versions []string) error {
 	if err := checkConfigs(src); err != nil {
 		return err
 	}
-	templates := append(append(append(slices.Clone(src.Packages), src.Companions...), src.Services...), src.Stream)
+	for _, p := range src.Prefer {
+		if !preferPattern.MatchString(p) {
+			return fmt.Errorf("bad prefer %q", p)
+		}
+	}
+	templates := append(append(append(append(slices.Clone(src.Packages), src.Companions...), src.Services...), src.Prefer...), src.Stream)
 	if p := src.PHP; p != nil {
 		if p.FPM == nil || !strings.HasPrefix(p.CLI, "/") {
 			return fmt.Errorf("php needs fpm and an absolute cli path")
@@ -892,6 +918,9 @@ func (c *Catalog) checkSource(src Source, versions []string) error {
 				return fmt.Errorf("unknown placeholder %s", ph)
 			}
 		}
+	}
+	if len(src.Prefer) > 0 && (src.Method != MethodVendor || c.Repos[src.Repo].APT == nil) {
+		return fmt.Errorf("prefer is for sources from an apt vendor repository")
 	}
 	switch src.Method {
 	case MethodSystem:
@@ -981,11 +1010,14 @@ type Offer struct {
 	Packages []string `json:"packages,omitempty"`
 	// Companions are removed with the line (Source.Companions).
 	Companions []string `json:"-"`
-	Stream     string   `json:"stream,omitempty"`
-	Services   []string `json:"services,omitempty"`
-	FPM        *FPM     `json:"fpm,omitempty"`
-	CLI        string   `json:"-"`
-	Ext        string   `json:"-"`
+	// Prefer are the package names and globs the line takes from its
+	// vendor repository (Source.Prefer).
+	Prefer   []string `json:"-"`
+	Stream   string   `json:"stream,omitempty"`
+	Services []string `json:"services,omitempty"`
+	FPM      *FPM     `json:"fpm,omitempty"`
+	CLI      string   `json:"-"`
+	Ext      string   `json:"-"`
 	// Extensions is true when the line's extensions can be managed.
 	Extensions  bool         `json:"extensions,omitempty"`
 	Configs     []ConfigFile `json:"configs,omitempty"`
@@ -1093,6 +1125,9 @@ func (sw *Software) resolve(l Line, src *Source, sys System) Offer {
 	}
 	for _, p := range src.Companions {
 		o.Companions = append(o.Companions, expand(p, l.Version))
+	}
+	for _, p := range src.Prefer {
+		o.Prefer = append(o.Prefer, expand(p, l.Version))
 	}
 	if src.Stream != "" {
 		o.Stream = expand(src.Stream, l.Version)

@@ -484,6 +484,67 @@ func TestServerPackagesGoWithTheLine(t *testing.T) {
 	}
 }
 
+// A line the system has can be installed from an apt vendor repository
+// instead. Then the packages that come with it exist under the same names
+// in the system's repositories, which apt prefers to the vendor's (priority
+// 500 over 100): it refuses the vendor's exact-version dependencies ("but
+// 8.2.36-1~deb12u1 is to be installed") or mixes the builds, and system
+// updates take the line back to the system's. So the vendor source must
+// name what the line takes from it (Source.Prefer), for the helper to pin.
+func TestVendorLinesTheSystemHasPreferTheVendor(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, rel := range tier1 {
+		p, err := platform.Load(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.PackageManager != "apt" {
+			continue
+		}
+		sys := system(t, rel)
+		for i := range c.Software {
+			sw := &c.Software[i]
+			for _, l := range sw.Lines {
+				srcs := sw.sources(l, sys)
+				if !slices.ContainsFunc(srcs, func(s *Source) bool { return s.Method == MethodSystem }) {
+					continue
+				}
+				for _, src := range srcs {
+					if src.Method != MethodVendor || c.Repos[src.Repo].APT == nil {
+						continue
+					}
+					checked++
+					if len(src.Prefer) == 0 {
+						t.Errorf("%s %s on %s: the system has the line, and the source from %s does not say what the line takes from it (prefer)", sw.ID, l.Version, rel, src.Repo)
+					}
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no line found that both the system and a vendor repository have")
+	}
+	// What lines take from their vendors.
+	for _, tc := range []struct{ id, release, line, origin, prefer string }{
+		{"php", "debian-12", "8.2", "sury", "php8.2 php8.2-*"},
+		{"php", "ubuntu-24.04", "8.3", "ondrej-php", "php8.3 php8.3-*"},
+		{"postgresql", "debian-12", "15", "pgdg", "postgresql-15 postgresql-*-15"},
+		{"mariadb", "ubuntu-22.04", "10.6", "mariadb", "mariadb-*"},
+		{"mysql", "ubuntu-26.04", "8.4", "mysql", "mysql-*"},
+		{"php", "debian-12", "8.2", "", ""},
+	} {
+		sw, _ := c.Find(tc.id)
+		o, ok := sw.OfferFrom(system(t, tc.release), tc.line, tc.origin)
+		if !ok || strings.Join(o.Prefer, " ") != tc.prefer {
+			t.Errorf("%s %s on %s from %q: %v %q", tc.id, tc.line, tc.release, tc.origin, ok, o.Prefer)
+		}
+	}
+}
+
 func TestConfigsAndExtensions(t *testing.T) {
 	c, err := Load()
 	if err != nil {
@@ -552,6 +613,27 @@ category = "runtime"
 provides = ["x"]
 lines = [{ version = "1" }]
 `
+	aptRepo := "id = \"r\"\nname = \"R\"\nofficial = true\nreleases = [\"debian-13\"]\n[apt]\nuri = \"https://r.example/\"\nsuite = \"{codename}\"\ncomponents = [\"main\"]\n" +
+		"key = { url = \"https://r.example/key\", fingerprints = [\"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8\"] }\n"
+	// The same source with a line-named prefer loads: what the cases below
+	// break is what they say.
+	good := fstest.MapFS{
+		"repos/r.toml":    {Data: []byte(aptRepo)},
+		"software/x.toml": {Data: []byte(base + "[[sources]]\nmethod = \"vendor\"\nrepo = \"r\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nprefer = [\"x{line}\", \"x{line}-*\"]\n")},
+	}
+	if c, err := load(good); err != nil {
+		t.Fatalf("a valid prefer: %v", err)
+	} else if o, _ := c.Software[0].OfferFrom(System{Chain: []string{"debian-13", "debian"}, Arch: "amd64"}, "1", "r"); strings.Join(o.Prefer, " ") != "x1 x1-*" {
+		t.Fatalf("prefer expanded: %+v", o.Prefer)
+	}
+	single := fstest.MapFS{
+		"repos/r.toml":    {Data: []byte(aptRepo)},
+		"software/x.toml": {Data: []byte(strings.Replace(base, "lines = ", "single = true\nlines = ", 1) + "[[sources]]\nmethod = \"vendor\"\nrepo = \"r\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nprefer = [\"x-*\"]\n")},
+	}
+	// Software with one line at a time may prefer what does not name it.
+	if _, err := load(single); err != nil {
+		t.Fatalf("single software: %v", err)
+	}
 	for name, files := range map[string]map[string]string{
 		"unapproved repository": {
 			"repos/r.toml":    "id = \"r\"\nname = \"R\"\nofficial = false\nreleases = [\"el-9\"]\n[dnf]\nrelease_package = \"r-release\"\n",
@@ -628,6 +710,21 @@ lines = [{ version = "1" }]
 		"repository without install details": {
 			"repos/r.toml":    "id = \"r\"\nname = \"R\"\nofficial = true\nreleases = [\"el-9\"]\n",
 			"software/x.toml": base,
+		},
+		"prefer on a system source": {
+			"software/x.toml": base + "[[sources]]\nmethod = \"system\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nprefer = [\"x{line}-*\"]\n",
+		},
+		"prefer from a repository without apt": {
+			"repos/r.toml":    "id = \"r\"\nname = \"R\"\nofficial = true\nreleases = [\"el-9\"]\n[dnf]\nrelease_package = \"r-release\"\n",
+			"software/x.toml": base + "[[sources]]\nmethod = \"vendor\"\nrepo = \"r\"\nreleases = [\"el-9\"]\nlines = [\"1\"]\npackages = [\"x\"]\nprefer = [\"x{line}-*\"]\n",
+		},
+		"prefer not naming the line": {
+			"repos/r.toml":    aptRepo,
+			"software/x.toml": base + "[[sources]]\nmethod = \"vendor\"\nrepo = \"r\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nprefer = [\"x-*\"]\n",
+		},
+		"prefer that is not a package glob": {
+			"repos/r.toml":    aptRepo,
+			"software/x.toml": base + "[[sources]]\nmethod = \"vendor\"\nrepo = \"r\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nprefer = [\"/x{line}/\"]\n",
 		},
 	} {
 		fsys := fstest.MapFS{}
