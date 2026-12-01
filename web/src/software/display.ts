@@ -17,6 +17,7 @@ import {
 import { i18n } from '@/i18n'
 import { formatIsoDate } from '@/i18n/format'
 import type { Tone } from '@/lib/tone'
+import { upstreamVersion } from '@/software/version'
 
 export const SOFTWARE_TABS = ['all', 'installed', 'web', 'runtime', 'database'] as const
 export type SoftwareTab = (typeof SOFTWARE_TABS)[number]
@@ -90,9 +91,22 @@ export function installableOffers(entry: SoftwareEntry): Offer[] {
   return entry.offers.filter((offer) => isAvailable(offer) && !offer.installed)
 }
 
-/** The exact installed version of a line's first package ("8.4.27-1~deb13u1"). */
+/**
+ * The exact installed version of a line's main package, which the catalog
+ * lists first ("8.4.27-1~deb13u1"; a runtime's own version, "24.11.1").
+ */
 export function installedVersion(offer: Offer): string {
   return offer.installedPackages?.[0]?.version ?? ''
+}
+
+/**
+ * The installed release of a line as its project numbers it: "1.30.8" of
+ * the package version "1.30.8-1~bookworm". A prebuilt runtime's version is
+ * that already. "" when the line is not installed.
+ */
+export function installedRelease(offer: Offer): string {
+  const version = installedVersion(offer)
+  return offer.method === 'standalone' ? version : upstreamVersion(version)
 }
 
 /** How a line is (or would be) installed, in full: "Additional repository: nginx.org". */

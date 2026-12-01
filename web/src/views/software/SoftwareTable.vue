@@ -18,6 +18,7 @@ import {
   categoryText,
   installableOffers,
   installedOffers,
+  installedRelease,
   installedVersion,
   lineState,
   lineStateText,
@@ -27,8 +28,9 @@ import {
 import { useSoftwareStore } from '@/stores/software'
 
 // The software table: one row per product with its installed lines (each
-// opens the settings drawer), the recommended line, where it comes from,
-// its state and Install / Settings.
+// opens the settings drawer, and shows the release installed, "1.30.8",
+// with the exact package version on hover), the recommended line, where it
+// comes from, its state and Install / Settings.
 defineProps<{
   software: readonly SoftwareEntry[]
   loading: boolean
@@ -91,13 +93,18 @@ function homepage(entry: SoftwareEntry): string | null {
   return safeHttpsUrl(entry.homepage)
 }
 
+/** What an installed line's pill shows: the release installed, which starts with the line. */
+function shownVersion(offer: Offer): string {
+  return installedRelease(offer) || offer.line
+}
+
 function versionTitle(offer: Offer): string | undefined {
   return installedVersion(offer) || undefined
 }
 
-/** The pill's name for screen readers; an ended line says so, as its badge does. */
+/** The pill's name for screen readers, with the version it shows; an ended line says so, as its badge does. */
 function openLineLabel(entry: SoftwareEntry, offer: Offer): string {
-  const named = { name: entry.name, line: offer.line, state: lineStateText(lineState(offer)) }
+  const named = { name: entry.name, line: shownVersion(offer), state: lineStateText(lineState(offer)) }
   return isEndOfLifeInstalled(offer) ? t('software.endOfLife.openLine', named) : t('software.openLine', named)
 }
 </script>
@@ -172,7 +179,7 @@ function openLineLabel(entry: SoftwareEntry, offer: Offer): string {
           :aria-label="openLineLabel(row, offer)"
           @click="emit('open', row.id, offer.line)"
         >
-          <StatusPill :tone="LINE_STATE_TONE[lineState(offer)]" dot class="font-mono hover:underline">{{ offer.line }}</StatusPill>
+          <StatusPill :tone="LINE_STATE_TONE[lineState(offer)]" dot class="font-mono hover:underline">{{ shownVersion(offer) }}</StatusPill>
           <StatusPill v-if="isEndOfLifeInstalled(offer)" tone="warning">{{ t('software.endOfLife.badge') }}</StatusPill>
         </button>
       </div>
