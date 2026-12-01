@@ -1190,9 +1190,15 @@ notified ssh.login 100 '"user":"sshprobe"' || { cat "$hooklog" >&2; fail "no ssh
 grep -F '"event":"ssh.login"' "$hooklog" | grep -F '"user":"sshprobe"' | grep_q -F '10.99.0.2' || fail "the ssh.login notification: $(grep ssh.login "$hooklog")"
 ! grep_q -F '203.0.113.6' /root/logins.json || fail "a forged line is in the login log"
 ! grep_q -F '203.0.113.6' "$hooklog" || fail "a forged line went out as a notification"
-userdel -r sshprobe 2>/dev/null || userdel sshprobe
+# Its user manager (user@.service) outlives the logins by a few seconds
+# (UserStopDelaySec), and userdel refuses a user with processes left.
+for _ in $(seq 30); do
+	loginctl terminate-user sshprobe 2>/dev/null || true
+	userdel -r sshprobe 2>/dev/null && break
+	sleep 1
+done
 undo=""
-! id sshprobe >/dev/null 2>&1 || fail "sshprobe is still there"
+! id sshprobe >/dev/null 2>&1 || fail "sshprobe is still there: $(ps -o pid,comm -u sshprobe 2>&1 | tr '\n' ' ')"
 code=$(api -o /dev/null -w '%{http_code}' -X DELETE "$base/api/v1/notify/channels/$channel")
 [ "$code" = 204 ] || fail "deleting the notification channel: $code"
 kill "$hookpid" 2>/dev/null || true
