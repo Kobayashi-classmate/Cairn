@@ -86,6 +86,7 @@
       "archive_name": "{field} must end with the extension of the archive format.",
       "search_query": "{field} must be 1 to 256 characters on one line.",
       "http_url": "{field} must be an http:// or https:// address without a user name or password.",
+      "checksum": "{field} must be a SHA-256, SHA-1 or MD5 checksum: 64, 40 or 32 hexadecimal digits.",
       "schedule": "{field} must be a systemd OnCalendar expression without quotes, “;”, “$”, “%” or line breaks.",
       "cron_id": "{field} is not a scheduled task.",
       "plan_id": "{field} is not a backup plan.",
@@ -339,6 +340,7 @@
       "move_incomplete": "{path} was copied to the other file system, but not all of it was removed where it was: entries that were skipped, or that appeared or changed during the move, are still there. The job log lists them.",
       "too_many_favorites": "You can keep at most {max} favorites.",
       "fetch_failed": "The download failed: {detail}",
+      "checksum_mismatch": "The download does not match the expected {algorithm} checksum (expected {expected}, got {actual}), so it was not saved.",
       "unpack_failed": "The archive could not be prepared for extraction: {reasonText}."
     },
     "term": {
@@ -514,6 +516,7 @@
     "upload_offset": "The upload got out of step with the server.",
     "upload_complete": "This upload is already complete.",
     "fetch_failed": "The download failed.",
+    "checksum_mismatch": "The download does not match the expected checksum, so it was not saved.",
     "too_many_favorites": "You already have the most favorites allowed.",
     "fetch_not_allowed": "The server does not download from this address: it is the server itself or in the internal network. Only public addresses are allowed.",
     "unpack_failed": "The archive could not be prepared for extraction.",

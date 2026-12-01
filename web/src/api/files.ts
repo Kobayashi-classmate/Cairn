@@ -217,8 +217,25 @@ export function extractArchive(root: string, path: string, dest: string, overwri
 }
 
 /** Downloads a URL into a directory; `name` defaults to the URL's last part. */
-export function fetchUrl(root: string, dir: string, url: string, name: string, overwrite: boolean): Promise<Job> {
-  return jobOf(api.post('/files/fetch', { root, dir, url, ...(name ? { name } : {}), overwrite }))
+/** `checksum`: the hex digest the download must have, and its algorithm; it is saved only when it matches. */
+export function fetchUrl(
+  root: string,
+  dir: string,
+  url: string,
+  name: string,
+  overwrite: boolean,
+  checksum: { algorithm: string; digest: string } | null = null,
+): Promise<Job> {
+  return jobOf(
+    api.post('/files/fetch', {
+      root,
+      dir,
+      url,
+      ...(name ? { name } : {}),
+      overwrite,
+      ...(checksum ? { checksum: checksum.digest, algorithm: checksum.algorithm } : {}),
+    }),
+  )
 }
 
 export async function fetchTrash(root: string, signal?: AbortSignal): Promise<TrashEntry[]> {

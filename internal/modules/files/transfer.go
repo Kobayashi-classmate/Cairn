@@ -426,6 +426,11 @@ type fetchRequest struct {
 	URL       string `json:"url"`
 	Name      string `json:"name,omitempty"` // default: the URL's last part
 	Overwrite bool   `json:"overwrite,omitempty"`
+	// Checksum, in hex, is what the download must hash to; it is only
+	// placed when it does. Algorithm is sha256, sha1 or md5; by default
+	// the checksum's length tells.
+	Checksum  string `json:"checksum,omitempty"`
+	Algorithm string `json:"algorithm,omitempty"`
 }
 
 // fetchClient connects to public addresses only: a URL (or a redirect, or
@@ -456,6 +461,10 @@ func (m *Module) fetch(w http.ResponseWriter, r *http.Request) error {
 	if err := target.Validate(); err != nil {
 		return badRequest(err)
 	}
+	want, check, err := parseChecksum(req.Algorithm, req.Checksum)
+	if err != nil {
+		return err
+	}
 	if err := checkRoot(r, req.Root); err != nil {
 		return err
 	}
@@ -465,6 +474,9 @@ func (m *Module) fetch(w http.ResponseWriter, r *http.Request) error {
 	who := modutil.ActorOf(r)
 	id := newID()
 	params := map[string]any{"root": req.Root, "path": join(req.Dir, req.Name), "url": bareURL(u)}
+	if check {
+		params["checksum"] = want.alg.id + ":" + want.digest
+	}
 	client := m.HTTP
 	if client == nil {
 		client = fetchClient()
@@ -475,7 +487,8 @@ func (m *Module) fetch(w http.ResponseWriter, r *http.Request) error {
 		Actor: jobs.Actor{UserID: who.UserID, Username: who.Username, Source: who.Source, Remote: api.ClientIP(r)},
 	}, func(ctx context.Context, j *jobs.Job) error {
 		defer m.dropUpload(context.WithoutCancel(ctx), id)
-		if err := m.fetchURL(ctx, j, client, req.URL, id); err != nil {
+		// A download that does not match the checksum is never placed.
+		if err := m.fetchURL(ctx, j, client, req.URL, id, newDownloadHashes(want, check)); err != nil {
 			return err
 		}
 		return j.RunOp(helperapi.ActionFilePlace, helperapi.FilePlaceRequest{Upload: id, Root: req.Root, Dir: req.Dir, Name: req.Name,
@@ -515,8 +528,9 @@ func fetchError(err error) string {
 	return (&url.Error{Op: ue.Op, URL: bare, Err: ue.Err}).Error()
 }
 
-// fetchURL fetches a URL into uploads/<id>.part, as the panel's own user.
-func (m *Module) fetchURL(ctx context.Context, j *jobs.Job, client *http.Client, rawURL, id string) error {
+// fetchURL fetches a URL into uploads/<id>.part, as the panel's own user,
+// hashing it on the way; an error when it does not match the checksum.
+func (m *Module) fetchURL(ctx context.Context, j *jobs.Job, client *http.Client, rawURL, id string, sums *downloadHashes) error {
 	failed := func(detail string) error {
 		return api.NewError(http.StatusBadGateway, "file.fetch_failed", map[string]any{"detail": detail})
 	}
@@ -548,7 +562,7 @@ func (m *Module) fetchURL(ctx context.Context, j *jobs.Job, client *http.Client,
 		return err
 	}
 	j.Logf("Downloading %s.\n", bareURL(res.Request.URL))
-	n, err := io.Copy(f, io.LimitReader(res.Body, limit+1))
+	n, err := io.Copy(io.MultiWriter(f, sums.writer()), io.LimitReader(res.Body, limit+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -559,5 +573,5 @@ func (m *Module) fetchURL(ctx context.Context, j *jobs.Job, client *http.Client,
 		return api.NewError(http.StatusInsufficientStorage, helperapi.CodeFileNoSpace, map[string]any{"size": n})
 	}
 	j.Logf("Downloaded %d bytes.\n", n)
-	return nil
+	return sums.verify(j.Logf)
 }

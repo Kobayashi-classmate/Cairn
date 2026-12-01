@@ -80,6 +80,7 @@
     "from": "Sender address",
     "to": "Recipients",
     "url": "URL",
+    "checksum": "Checksum",
     "secret": "Signing secret",
     "permissions": "Permissions",
     "allowedIps": "Allowed IP addresses",

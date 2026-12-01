@@ -86,6 +86,7 @@
       "archive_name": "{field}必须以压缩格式的扩展名结尾。",
       "search_query": "{field}必须是 1 到 256 个字符的单行文字。",
       "http_url": "{field}必须是 http:// 或 https:// 网址，且不能包含用户名或密码。",
+      "checksum": "{field}必须是 SHA-256、SHA-1 或 MD5 校验和：64、40 或 32 位十六进制数字。",
       "schedule": "{field}必须是 systemd OnCalendar 表达式，不能包含引号、“;”“$”“%”或换行。",
       "cron_id": "{field}不是计划任务。",
       "plan_id": "{field}不是备份方案。",
@@ -339,6 +340,7 @@
       "move_incomplete": "{path} 已复制到另一个文件系统，但原处没有全部删除：被跳过的条目，以及移动期间新出现或被改动的条目，仍留在原处。任务日志里列出了它们。",
       "too_many_favorites": "最多只能收藏 {max} 个。",
       "fetch_failed": "下载失败：{detail}",
+      "checksum_mismatch": "下载的文件与预期的 {algorithm} 校验和不符（预期 {expected}，实际 {actual}），因此没有保存。",
       "unpack_failed": "无法准备解压该压缩包：{reasonText}。"
     },
     "term": {
@@ -514,6 +516,7 @@
     "upload_offset": "上传进度与服务器不一致。",
     "upload_complete": "此上传已经完成。",
     "fetch_failed": "下载失败。",
+    "checksum_mismatch": "下载的文件与预期的校验和不符，因此没有保存。",
     "too_many_favorites": "收藏数量已达上限。",
     "fetch_not_allowed": "服务器不会从此地址下载：它指向服务器自身或内部网络。只允许公网地址。",
     "unpack_failed": "无法准备解压该压缩包。",

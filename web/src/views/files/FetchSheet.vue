@@ -9,13 +9,15 @@ import FormSheet from '@/components/common/FormSheet.vue'
 import Notice from '@/components/common/Notice.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
 import { Input } from '@/components/ui/input'
+import { CHECKSUM_NAMES, parseChecksum } from '@/files/checksum'
 import { absolutePath, isFileName, joinPath } from '@/files/paths'
 import { isHttpUrl } from '@/forms/rules'
 import { errorMessage, validationMessage } from '@/i18n/errors'
 import { useFilesStore } from '@/stores/files'
 
 // "Download from URL" (form sheet, a job): the server downloads a file into
-// the folder shown.
+// the folder shown, and with an expected checksum saves it only when it
+// matches.
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ root: string; dir: string }>()
 
@@ -24,14 +26,14 @@ const URL_EXAMPLE = 'https://example.com/file.tar.gz'
 
 const { t } = useI18n()
 const store = useFilesStore()
-const form = reactive({ url: '', name: '', overwrite: false })
-const errors = ref<{ url?: string; name?: string }>({})
+const form = reactive({ url: '', name: '', checksum: '', overwrite: false })
+const errors = ref<{ url?: string; name?: string; checksum?: string }>({})
 const submitting = ref(false)
 const error = ref<unknown>(null)
 
 watch(open, (value) => {
   if (!value) return
-  Object.assign(form, { url: '', name: '', overwrite: false })
+  Object.assign(form, { url: '', name: '', checksum: '', overwrite: false })
   errors.value = {}
   error.value = null
 })
@@ -61,22 +63,36 @@ const defaultName = computed(() => {
   }
 })
 
+const checksum = computed(() => parseChecksum(form.checksum))
+const checksumName = computed(() => (checksum.value && checksum.value !== 'invalid' ? CHECKSUM_NAMES[checksum.value.algorithm] : ''))
+
+/** The hint names the algorithm the checksum was read as; SHA-1 and MD5 do not stop a changed file. */
+const checksumHint = computed(() => {
+  const value = checksum.value
+  if (!value || value === 'invalid') return t('files.fetch.checksumHint')
+  const algorithm = CHECKSUM_NAMES[value.algorithm]
+  return value.algorithm === 'sha256' ? t('files.fetch.checksumAs', { algorithm }) : t('files.fetch.checksumWeak', { algorithm })
+})
+
 const steps = computed(() => {
   const name = form.name.trim() || defaultName.value
   if (!form.url.trim() || !name) return []
-  const list = [t('files.fetch.step', { path: absolutePath(props.root, joinPath(props.dir, name)) })]
+  const list: string[] = []
+  if (checksumName.value) list.push(t('files.fetch.stepChecksum', { algorithm: checksumName.value }))
+  list.push(t('files.fetch.step', { path: absolutePath(props.root, joinPath(props.dir, name)) }))
   if (form.overwrite) list.push(t('files.fetch.stepOverwrite'))
   return list
 })
 
 function validate(): boolean {
-  const next: { url?: string; name?: string } = {}
+  const next: { url?: string; name?: string; checksum?: string } = {}
   const url = form.url.trim()
   if (!url) next.url = validationMessage('url', 'required')
   else if (!isHttpUrl(url) || url.length > 2048 || /^[a-z]+:\/\/[^/]*@/i.test(url)) next.url = validationMessage('url', 'http_url')
   const name = form.name.trim()
   if (name && !isFileName(name)) next.name = validationMessage('name', 'file_name')
   else if (!name && !next.url && !defaultName.value) next.name = validationMessage('name', 'required')
+  if (checksum.value === 'invalid') next.checksum = validationMessage('checksum', 'checksum')
   errors.value = next
   return Object.keys(next).length === 0
 }
@@ -86,8 +102,9 @@ async function submit() {
   submitting.value = true
   error.value = null
   try {
+    const sum = checksum.value === 'invalid' ? null : checksum.value
     const job = await store.runJob(
-      () => fetchUrl(props.root, props.dir, form.url.trim(), form.name.trim(), form.overwrite),
+      () => fetchUrl(props.root, props.dir, form.url.trim(), form.name.trim(), form.overwrite, sum),
       { rethrow: true },
     )
     if (job) open.value = false
@@ -134,6 +151,19 @@ async function submit() {
           autocapitalize="none"
           spellcheck="false"
           dir="auto"
+        />
+      </template>
+    </FormField>
+    <FormField id="fetch-checksum" :label="t('files.fetch.checksum')" :hint="checksumHint" :error="errors.checksum">
+      <template #default="field">
+        <Input
+          v-bind="field"
+          v-model="form.checksum"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          class="font-mono"
+          dir="ltr"
         />
       </template>
     </FormField>

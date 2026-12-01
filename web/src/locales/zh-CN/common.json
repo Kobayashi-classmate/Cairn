@@ -80,6 +80,7 @@
     "from": "发件地址",
     "to": "收件人",
     "url": "网址",
+    "checksum": "校验和",
     "secret": "签名密钥",
     "permissions": "权限",
     "allowedIps": "允许的 IP 地址",
