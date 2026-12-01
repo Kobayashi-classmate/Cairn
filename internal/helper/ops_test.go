@@ -254,13 +254,14 @@ func TestOperationLogNamesTheOperationItWaitsFor(t *testing.T) {
 		t.Fatalf("the first did not wait: %+v %q", op.Op, op.Log)
 	}
 	second, _ := call[helperapi.OpRef](t, r, "test.refresh", testReq{})
-	deadline := time.Now().Add(5 * time.Second)
-	var op helperapi.OpGetResponse
-	for op, _ = o.Get(second.ID, 0); op.Log == "" && time.Now().Before(deadline); op, _ = o.Get(second.ID, 0) {
-		time.Sleep(10 * time.Millisecond)
-	}
 	want := "Waiting for another package manager transaction to finish (operation test.refresh started by admin).\n" +
 		"Waiting for operation test.refresh started by admin to finish (it holds the lock \"firewall\").\n"
+	// Both lines are written one after the other: wait for the second.
+	deadline := time.Now().Add(5 * time.Second)
+	var op helperapi.OpGetResponse
+	for op, _ = o.Get(second.ID, 0); op.Log != want && time.Now().Before(deadline); op, _ = o.Get(second.ID, 0) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if op.Op.State != helperapi.OpQueued || op.Log != want || strings.Join(op.Op.WaitingFor, ",") != "pkg,firewall" {
 		t.Fatalf("second while waiting: %+v %q", op.Op, op.Log)
 	}

@@ -204,13 +204,17 @@ func (o *Ops) acquire(ctx context.Context, op *helperapi.Op, names []string, log
 		taken = o.holdersOf(names)
 	}
 	if len(taken) > 0 {
+		// The record first: whoever reads the log lines then finds the
+		// locks named in the record too.
 		op.WaitingFor = nil
 		for _, h := range taken {
 			op.WaitingFor = append(op.WaitingFor, h.lock)
-			_, _ = fmt.Fprintln(log, waitLine(h))
 		}
 		if err := o.save(*op); err != nil {
 			o.Log.Error("saving operation state failed", "id", op.ID, "err", err)
+		}
+		for _, h := range taken {
+			_, _ = fmt.Fprintln(log, waitLine(h))
 		}
 		o.Log.Info("operation waiting", "id", op.ID, "kind", op.Kind, "locks", strings.Join(op.WaitingFor, ","))
 	}
