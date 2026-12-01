@@ -89,14 +89,22 @@ func TestSoftwareRefreshJob(t *testing.T) {
 	}
 	admin.expect(admin.do("GET", "/api/v1/jobs?state=done", nil), 400, "validation.invalid")
 	admin.expect(admin.do("GET", "/api/v1/jobs?kind=%25", nil), 400, "validation.invalid")
+	// job.finish is recorded once the job has ended, which may be just
+	// after its last state was served.
 	var results []string
-	rows, _ := e.db.Query(`SELECT action || ':' || result FROM audit_log WHERE action IN ('software.refresh', 'job.finish') ORDER BY id`)
-	for rows.Next() {
-		var s string
-		_ = rows.Scan(&s)
-		results = append(results, s)
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		results = nil
+		rows, _ := e.db.Query(`SELECT action || ':' || result FROM audit_log WHERE action IN ('software.refresh', 'job.finish') ORDER BY id`)
+		for rows.Next() {
+			var s string
+			_ = rows.Scan(&s)
+			results = append(results, s)
+		}
+		rows.Close()
+		if len(results) >= 2 || time.Now().After(deadline) {
+			break
+		}
 	}
-	rows.Close()
 	if strings.Join(results, ",") != "software.refresh:ok,job.finish:ok" {
 		t.Fatalf("audit: %v", results)
 	}
