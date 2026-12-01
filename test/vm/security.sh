@@ -23,7 +23,10 @@
 # server from restarting), automatic updates (needrestart leaves the unit
 # alone), a switch of the system source with its restore; terminals (their
 # unit, shells that ignore the hang-up, a site owner kept off TCP ports)
-# and scheduled tasks (a site owner's, a URL task's log without the query).
+# and scheduled tasks (a site owner's, a URL task's log without the query);
+# who may reach the panel (limited in the firewall like SSH, rolled back
+# unless confirmed, opened from the console) and a move of the panel to
+# another port (confirmed from the new address, or back on the old port).
 #
 #   security.sh          the checks; the panel stays installed, with two
 #                        listeners (8081 allowed, 8083 not) for run.sh to
@@ -1021,6 +1024,231 @@ api "$base/api/v1/audit?action=firewall.ssh_access&since=$t6&limit=50" | json 's
 netns_down
 undo=""
 step "SSH access: every host, then only 10.99.0.2 (the other source blocked$elsewhere), an unconfirmed close rolled back to it after 60 s; closed: no other host, the panel and SSH from this host still answer, 2224 set outside the panel not let through in ${syncwait}s; open again from the panel and from the console (ssh-open); notified and audited"
+
+# Panel access (R3-2, Q-014): who may reach the panel's port, the way SSH
+# access limits SSH. The panel answers /api/v1/meta to whoever reaches it.
+# panel_from SOURCE [PORT]: the HTTP status another host gets from the panel
+# ("000" when it cannot connect).
+panel_from() {
+	ip netns exec cairn-probe curl -sk -m 6 --interface "$1" -o /dev/null -w '%{http_code}' "https://10.99.0.1:${2:-$port}/api/v1/meta" 2>/dev/null || true
+}
+# panel_reaches FROM...: these sources reach the panel, every other one of the
+# two does not; this host itself always does.
+panel_reaches() {
+	local src got
+	for src in 10.99.0.2 10.99.1.2; do
+		got=$(panel_from "$src")
+		case " $* " in
+			*" $src "*) [ "$got" = 200 ] || fail "the panel from $src: $got, want 200; access $(api "$base/api/v1/firewall" | json 'd["panelAccess"]'); $(rules)" ;;
+			*) [ "$got" = 000 ] || fail "the panel answered $src ($got), want it blocked; access $(api "$base/api/v1/firewall" | json 'd["panelAccess"]'); $(rules)" ;;
+		esac
+	done
+	[ "$(curl -sk -m 6 -o /dev/null -w '%{http_code}' "$base/api/v1/meta")" = 200 ] || fail "the panel does not answer this host itself"
+}
+# panel_access MODE [SOURCES_JSON]: asks for the setting; prints the pending change.
+panel_access() {
+	local r
+	r=$(api -X PUT "$base/api/v1/firewall/panel-access" -d "{\"mode\":\"$1\"${2:+,\"sources\":$2}}")
+	printf '%s' "$r" | json 'd["pending"]["id"]' 2>/dev/null || fail "panel access $1: $r"
+}
+panel_access_is() { # MODE [SOURCES]: the firewall page says so
+	api "$base/api/v1/firewall" | json "d['panelAccess']['mode'] == '$1' and ' '.join(d['panelAccess'].get('sources') or []) == '${2:-}'" | grep_q True ||
+		fail "the firewall page: $(api "$base/api/v1/firewall" | json 'd["panelAccess"]'), want $1 ${2:-}"
+}
+# ns_req SOURCE curl-args...: a browser on another host, with a session of its own.
+pjar=/root/jar-probe
+ns_req() {
+	local src=$1
+	shift
+	ip netns exec cairn-probe curl -sk -m 30 --interface "$src" -c "$pjar" -b "$pjar" -H "X-Cairn-Session: $(skey "$pjar")" \
+		-H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"
+}
+t7=$(date +%s)
+undo="/usr/lib/cairn/cairn-helper firewall panel-open; netns_down"
+access_up
+panel_reaches 10.99.0.2 10.99.1.2
+
+panel_elsewhere=""
+if [ "$backend" = ufw ]; then
+	own="proto tcp from 10.99.1.2 to any port $port"
+	# shellcheck disable=SC2086 # a ufw rule
+	ufw allow $own >/dev/null || fail "ufw allow $own"
+	r=$(api -X PUT "$base/api/v1/firewall/panel-access" -d '{"mode":"closed"}')
+	printf '%s' "$r" | grep_q '"firewall.panel_elsewhere"' && printf '%s' "$r" | grep_q "allow tcp $port from 10.99.1.2" ||
+		fail "closing the panel with ufw's own rule for $port: $r"
+	# shellcheck disable=SC2086
+	ufw delete allow $own >/dev/null || fail "ufw delete allow $own"
+	panel_access_is open
+	panel_elsewhere=", refused while ufw had a rule of its own for $port (firewall.panel_elsewhere)"
+fi
+
+# From another host, a setting that would keep that very host out is refused.
+rm -f "$pjar" "$pjar.key"
+ns_req 10.99.1.2 -X POST "https://10.99.0.1:$port/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key "$pjar" |
+	grep_q '"username":"admin"' || fail "signing in from another host"
+ns_req 10.99.1.2 -X POST "https://10.99.0.1:$port/api/v1/auth/elevate" -d "{\"password\":\"$pw\"}" | grep_q '"elevatedUntil"' ||
+	fail "re-authenticating from another host"
+r=$(ns_req 10.99.1.2 -X PUT "https://10.99.0.1:$port/api/v1/firewall/panel-access" -d '{"mode":"sources","sources":["10.99.0.2"]}')
+printf '%s' "$r" | grep_q '"firewall.panel_self_block"' && printf '%s' "$r" | grep_q '10.99.1.2' ||
+	fail "limiting the panel to another address from 10.99.1.2: $r"
+panel_access_is open
+rm -f "$pjar" "$pjar.key"
+
+pending=$(panel_access sources '["10.99.0.2"]') || exit 1
+confirm "$pending"
+panel_access_is sources 10.99.0.2
+panel_reaches 10.99.0.2
+notified firewall.panel_limited 60 '10.99.0.2' || { cat "$hooklog" >&2; fail "no firewall.panel_limited notification"; }
+
+# Not confirmed: back to the sources after its minute.
+panel_access closed >/dev/null || exit 1
+panel_reaches
+sleep 70
+api "$base/api/v1/firewall" | json 'd["pending"] is None and d["lastRollback"]["kind"] == "panel.access"' | grep_q True ||
+	fail "the unconfirmed change was not rolled back: $(api "$base/api/v1/firewall")"
+panel_access_is sources 10.99.0.2
+panel_reaches 10.99.0.2
+
+# Closed and kept: only this host reaches the panel; SSH is not affected.
+pending=$(panel_access closed) || exit 1
+confirm "$pending"
+panel_access_is closed
+panel_reaches
+[ "$(reach 10.99.0.2 22)" = SSH- ] || fail "SSH from another host with the panel closed"
+api "$base/api/v1/firewall" | json '"panel" not in [r.get("owner") for r in d["rules"]]' | grep_q True || fail "the panel's rule is still listed"
+notified firewall.panel_closed 60 || { cat "$hooklog" >&2; fail "no firewall.panel_closed notification"; }
+
+# From the console: opened at once.
+/usr/lib/cairn/cairn-helper firewall panel-open >/root/panel-open.log 2>&1 || { cat /root/panel-open.log >&2; fail "cairn-helper firewall panel-open"; }
+panel_access_is open
+panel_reaches 10.99.0.2 10.99.1.2
+api "$base/api/v1/audit?action=firewall.panel_access&since=$t7&limit=50" | json 'sorted(set(e["params"]["mode"] for e in d["entries"] if e["result"] == "ok"))' |
+	grep_q "\['closed', 'sources'\]" || fail "audit of firewall.panel_access: $(api "$base/api/v1/audit?action=firewall.panel_access&limit=10")"
+netns_down
+undo=""
+step "panel access: every host, then only 10.99.0.2 (the other source blocked$panel_elsewhere; refused from 10.99.1.2 itself, firewall.panel_self_block), an unconfirmed close rolled back to it after 60 s; closed: no other host, this host and SSH still answer; open again from the console (panel-open); notified and audited"
+
+# The panel's port (R3-2, Q-010): moved to a random port and confirmed from
+# the new address, from another host and without a session (the move's
+# token); the old port is then neither listened on nor let through. Moved
+# again and not confirmed: back on the port before after 2 minutes. Then
+# back on the port it was installed with. A restart of the helper in the
+# middle changes nothing.
+r=$(api -X POST "$base/api/v1/notify/channels" -d '{"type":"webhook","name":"vm receiver (system)","locale":"en","enabled":true,"events":["system."],"minLevel":"info","config":{"url":"http://127.0.0.1:8095/"}}')
+syschannel=$(printf '%s' "$r" | json 'd["channel"]["id"]') || fail "notification channel for system.: $r"
+first=$port
+t8=$(date +%s)
+# conf_port: the port in the configuration (written by the installer or by the panel).
+conf_port() { sed -n "s/^[[:space:]]*listen[[:space:]]*=[[:space:]]*[\"'][^\"']*:\([0-9]*\)[\"'].*/\1/p" /etc/cairn/config.toml; }
+# answers PORT: cairn-web answers on PORT within 90 s.
+answers() {
+	for _ in $(seq 90); do
+		[ "$(curl -sk -m 3 -o /dev/null -w '%{http_code}' "https://127.0.0.1:$1/api/v1/meta")" = 200 ] && return 0
+		sleep 1
+	done
+	fail "the panel does not answer on port $1: $(ss -Htlnp | grep -F cairn-web)"
+}
+# move_to PORT: moves the panel; prints "id token".
+move_to() {
+	local r
+	r=$(api -X PUT "$base/api/v1/settings/panel-port" -d "{\"port\":$1}")
+	printf '%s' "$r" | json 'd["pending"]["id"] + " " + d["token"]' 2>/dev/null || fail "moving the panel to $1: $r"
+}
+# confirm_move PORT ID TOKEN [SOURCE]: confirms from the new address (from
+# another host with SOURCE), as the page there does.
+confirm_move() {
+	local r
+	if [ -n "${4:-}" ]; then
+		r=$(ip netns exec cairn-probe curl -sk -m 10 --interface "$4" -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
+			"https://10.99.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}")
+	else
+		r=$(curl -sk -m 10 -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
+			"https://127.0.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}")
+	fi
+	[ "$r" = '{}' ] || fail "confirming the move to $1: $r"
+}
+undo="netns_down"
+access_up
+
+rp=$(api "$base/api/v1/settings/panel-port/random" | json 'd["port"]') || fail "random panel port: $(api "$base/api/v1/settings/panel-port/random")"
+[ "$rp" -ge 30000 ] && [ "$rp" -le 39999 ] || fail "random panel port $rp outside 30000-39999"
+! listening "$rp" || fail "random panel port $rp is in use: $(ss -Htlnp sport = :"$rp")"
+mv=$(move_to "$rp") || exit 1
+read -r move token <<<"$mv"
+answers "$rp"
+! listening "$first" || fail "something still listens on the old port $first: $(ss -Htlnp sport = :"$first")"
+[ "$(conf_port)" = "$rp" ] || fail "the configuration: $(grep listen /etc/cairn/config.toml)"
+api "https://127.0.0.1:$rp/api/v1/settings/panel-port" | json "d['pending']['id'] == '$move' and d['pending']['oldPort'] == $first" | grep_q True ||
+	fail "the move: $(api "https://127.0.0.1:$rp/api/v1/settings/panel-port")"
+lets_through "$rp" && lets_through "$first" || fail "the firewall while the move waits: $(rules)"
+systemctl list-timers --all | grep_q "cairn-panel-port-$move" || fail "no rollback timer for the move"
+if nft list table inet cairn_appguard >/dev/null 2>&1; then
+	nft list chain inet cairn_appguard input | grep -E "dport $rp jump panel" >/dev/null ||
+		fail "the port guard does not follow the panel to $rp: $(nft list chain inet cairn_appguard input)"
+fi
+systemctl restart cairn-helper.service
+for _ in $(seq 30); do
+	api "https://127.0.0.1:$rp/api/v1/settings/panel-port" | json "(d.get('pending') or {}).get('id') == '$move'" 2>/dev/null | grep_q True && break
+	sleep 1
+done
+api "https://127.0.0.1:$rp/api/v1/settings/panel-port" | json "d['pending']['id'] == '$move'" | grep_q True ||
+	fail "the move after a restart of the helper: $(api "https://127.0.0.1:$rp/api/v1/settings/panel-port")"
+[ "$(panel_from 10.99.0.2 "$rp")" = 200 ] || fail "the new port $rp from another host"
+confirm_move "$rp" "$move" "$token" 10.99.0.2
+port=$rp base="https://127.0.0.1:$rp"
+api "$base/api/v1/settings/panel-port" | json "d['pending'] is None and d['port'] == $rp" | grep_q True ||
+	fail "after the confirmation: $(api "$base/api/v1/settings/panel-port")"
+for _ in $(seq 30); do lets_through "$first" || break; sleep 1; done
+! lets_through "$first" || fail "the old port $first is still let through: $(rules)"
+! listening "$first" || fail "something listens on the old port $first"
+lets_through "$rp" || fail "the new port $rp is not let through: $(rules)"
+[ "$(panel_from 10.99.0.2 "$first")" = 000 ] || fail "the old port $first answers another host"
+! systemctl list-timers --all | grep_q "cairn-panel-port-$move" || fail "the rollback timer is left after the confirmation"
+notified system.panel_port 60 "$rp" || { cat "$hooklog" >&2; fail "no system.panel_port notification"; }
+
+# Not confirmed: back on $rp after its 2 minutes.
+rp2=$rp
+for _ in 1 2 3 4 5; do
+	rp2=$(api "$base/api/v1/settings/panel-port/random" | json 'd["port"]') || fail "random panel port"
+	[ "$rp2" != "$rp" ] && break
+done
+[ "$rp2" != "$rp" ] || fail "the random port is the panel's own ($rp)"
+mv=$(move_to "$rp2") || exit 1
+read -r move2 _ <<<"$mv"
+answers "$rp2"
+! listening "$rp" || fail "something still listens on $rp"
+t9=$(date +%s)
+for _ in $(seq 200); do
+	[ "$(conf_port)" = "$rp" ] && listening "$rp" && break
+	sleep 1
+done
+answers "$rp"
+[ $(($(date +%s) - t9)) -ge 100 ] || fail "back on $rp after $(($(date +%s) - t9)) s already"
+! listening "$rp2" || fail "something still listens on $rp2 after the rollback"
+api "$base/api/v1/settings/panel-port" | json "d['pending'] is None and d['lastRollback']['id'] == '$move2' and d['lastRollback']['newPort'] == $rp2" |
+	grep_q True || fail "after the rollback: $(api "$base/api/v1/settings/panel-port")"
+for _ in $(seq 30); do lets_through "$rp2" || break; sleep 1; done
+! lets_through "$rp2" || fail "$rp2 is still let through after the rollback: $(rules)"
+lets_through "$rp" || fail "$rp is not let through after the rollback: $(rules)"
+notified system.panel_port_rolled_back 90 "$rp2" || { cat "$hooklog" >&2; fail "no system.panel_port_rolled_back notification"; }
+api "$base/api/v1/audit?action=settings.panel_port_rollback&since=$t8&limit=10" | json '[e["source"] for e in d["entries"]]' | grep_q "'system'" ||
+	fail "audit of the rollback: $(api "$base/api/v1/audit?action=settings.panel_port_rollback&limit=10")"
+api "$base/api/v1/audit?action=settings.panel_port_confirm&since=$t8&limit=10" | json '[e["username"] for e in d["entries"]]' | grep_q "'admin'" ||
+	fail "audit of the confirmation: $(api "$base/api/v1/audit?action=settings.panel_port_confirm&limit=10")"
+
+# Back on the port it was installed with, confirmed from this host.
+mv=$(move_to "$first") || exit 1
+read -r move3 token3 <<<"$mv"
+answers "$first"
+confirm_move "$first" "$move3" "$token3"
+port=$first base="https://127.0.0.1:$first"
+api "$base/api/v1/settings/panel-port" | json "d['pending'] is None and d['port'] == $first" | grep_q True ||
+	fail "back on $first: $(api "$base/api/v1/settings/panel-port")"
+code=$(api -o /dev/null -w '%{http_code}' -X DELETE "$base/api/v1/notify/channels/$syschannel")
+[ "$code" = 204 ] || fail "deleting the notification channel for system.: $code"
+netns_down
+undo=""
+step "panel port: moved to $rp (random, in 30000-39999; both ports let through and guarded while it waited, a helper restart kept it), confirmed from another host over the new port: $first closed; moved to $rp2 and not confirmed: back on $rp after 2 minutes ($rp2 closed); notified and audited; back on $first"
 
 run_job PUT /api/v1/ssh/settings '{"passwordAuthentication":false,"permitRootLogin":"no"}' "ssh settings"
 sshd -T | grep_q '^passwordauthentication no$' || fail "password login still on"
