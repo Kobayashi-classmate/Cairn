@@ -9,6 +9,8 @@
 #   SCRIPT=forward.sh bash test/vm/run.sh debian-13       (port forwards, Docker)
 #   SCRIPT=kernel.sh bash test/vm/run.sh debian-13        (a kernel update, reboot)
 #   SCRIPT=powercut.sh bash test/vm/run.sh rocky-9        (power cuts after changes)
+#   SCRIPT=published.sh RELEASE=0.1.0-rc.1 bash test/vm/run.sh debian-13
+#                                (a release as published on GitHub)
 #
 # inside.sh (the full test, with the online update) needs Debian; the other
 # scripts run on every target. IMAGE_BASE and IMAGE_FILE boot an older image
@@ -49,10 +51,14 @@ case "${keep_ports[*]}" in
 	*) [ ${#keep_ports[@]} = 3 ] || { echo "KEEP_PORTS: three port numbers, or none" >&2; exit 2; } ;;
 esac
 [ "$keep" = 1 ] && [ "$script" != accept.sh ] && script=keep.sh
+if [ "$script" = published.sh ]; then
+	printf '%s\n' "${RELEASE:-}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' ||
+		{ echo "SCRIPT=published.sh needs RELEASE, a published version such as 0.1.0-rc.1" >&2; exit 2; }
+fi
 case "$target" in
 	debian-13 | debian-12) ;;
 	ubuntu-22.04 | ubuntu-24.04 | ubuntu-26.04 | rocky-9 | alma-10)
-		[ "$script" != inside.sh ] || { echo "$target runs SCRIPT=security.sh, sites.sh, accept.sh, update.sh, forward.sh, kernel.sh or powercut.sh" >&2; exit 2; } ;;
+		[ "$script" != inside.sh ] || { echo "$target runs SCRIPT=security.sh, sites.sh, accept.sh, update.sh, forward.sh, kernel.sh, powercut.sh or published.sh" >&2; exit 2; } ;;
 	*) echo "unsupported VM target: $target" >&2; exit 2 ;;
 esac
 
@@ -102,7 +108,7 @@ if [ "$keep" = 1 ]; then
 fi
 docker run "${run[@]}" --name "$vm" -e VM_NAME="$vm" \
 	-v "$PWD/test/vm:/t:ro" -v "$PWD/test/files:/f:ro" -v "$work:/work" -v cairn-vm-images:/images \
-	-e TARGET="$target" -e SCRIPT="$script" -e SERVICES="$services" -e KEEP="$keep" -e IMAGE_BASE -e IMAGE_FILE -e HOLD_ON_FAIL \
+	-e TARGET="$target" -e SCRIPT="$script" -e SERVICES="$services" -e KEEP="$keep" -e IMAGE_BASE -e IMAGE_FILE -e HOLD_ON_FAIL -e RELEASE \
 	-e TRUSTED_KEY="$(awk '{print $1}' "$work/fixture/keys.txt")" \
 	debian:trixie bash /t/host.sh
 if [ "$keep" = 1 ]; then

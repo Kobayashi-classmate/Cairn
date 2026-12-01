@@ -164,11 +164,11 @@ for _ in $(seq 120); do ssh "${ssh_opts[@]}" tester@127.0.0.1 true 2>/dev/null &
 ssh "${ssh_opts[@]}" tester@127.0.0.1 true || { tail -30 /work/serial.log; echo "VM did not come up"; exit 1; }
 echo "   VM reachable after $(($(date +%s) - t0))s"
 
-files=(/t/inside.sh /t/security.sh /t/reboot.sh /t/sites.sh /t/accept.sh /t/keep.sh /t/update.sh /t/forward.sh /t/kernel.sh /t/powercut.sh /f/ws.py)
+files=(/t/inside.sh /t/security.sh /t/reboot.sh /t/sites.sh /t/accept.sh /t/keep.sh /t/update.sh /t/forward.sh /t/kernel.sh /t/powercut.sh /t/published.sh /f/ws.py)
 [ "${SERVICES:-0}" = 1 ] && cp /work/tools/pebble-test/certs/pebble.minica.pem /work/minica.pem && files+=(/work/minica.pem)
 scp -q -P 2222 -i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "${files[@]}" tester@127.0.0.1:/tmp/
 status=0
-ssh "${ssh_opts[@]}" tester@127.0.0.1 "sudo TRUSTED_KEY='$TRUSTED_KEY' TSIG_SECRET='$tsig' bash /tmp/$SCRIPT" | tee /work/guest.log || status=$?
+ssh "${ssh_opts[@]}" tester@127.0.0.1 "sudo TRUSTED_KEY='$TRUSTED_KEY' TSIG_SECRET='$tsig' RELEASE='${RELEASE:-}' bash /tmp/$SCRIPT" | tee /work/guest.log || status=$?
 [ "$status" != 255 ] || lost
 # A script in parts says at the end of each what comes before the next:
 #   == NEXT probe <part> <port>...   connect from here, outside the VM, to
