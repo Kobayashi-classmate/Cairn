@@ -380,7 +380,7 @@ const jobErrorText = computed(() => {
         <div v-else-if="result">
           <SourceSlots v-model:selection="sources" :slots="result.slots" :repos="repos" :names="names" />
           <h3 class="mt-4 mb-2 text-section">{{ t('wizard.confirm.estimate') }}</h3>
-          <DownloadEstimate :result="result" :selection="sources" class="mb-3" />
+          <DownloadEstimate :result="result" :selection="sources" :repos="repos" class="mb-3" />
         </div>
         <Notice v-if="probeError && !probing" tone="warning" class="mb-3">
           {{ t('software.install.probeFailed') }} {{ errorMessage(probeError) }}

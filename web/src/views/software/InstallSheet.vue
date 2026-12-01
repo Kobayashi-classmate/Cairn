@@ -312,7 +312,9 @@ const steps = computed<string[]>(() => {
     )
     let text = t('software.steps.packages', { packages: join(packages) })
     const estimate = result.value?.packages
-    if (estimate?.known) {
+    // Only a full count: a partial one leaves out the packages of a
+    // repository added during the installation and would understate it.
+    if (estimate?.known && !estimate.partial) {
       text = `${text} ${t('software.steps.packageTotal', { count: estimate.packages, size: formatBytes(estimate.bytes) }, estimate.packages)}`
     }
     list.push(text)
@@ -412,7 +414,7 @@ async function submit() {
         </div>
         <template v-else-if="result">
           <SourceSlots v-model:selection="selection" :slots="result.slots" :repos="store.repos" :names="names" />
-          <DownloadEstimate :result="result" :selection="selection" />
+          <DownloadEstimate :result="result" :selection="selection" :repos="store.repos" />
         </template>
         <Notice v-else-if="probeError" tone="warning">
           {{ t('software.install.probeFailed') }} {{ errorMessage(probeError) }}

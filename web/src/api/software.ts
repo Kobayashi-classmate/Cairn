@@ -448,11 +448,15 @@ export interface SourceSlot {
 
 /** What the package manager would download for the probed package lines. */
 export interface PackageEstimate {
-  /** False when the package manager could not tell (bytes and packages are then 0). */
+  /**
+   * False when the package manager could not tell, and when lines were
+   * left out (`partial`) and nothing else was counted (bytes and packages
+   * are then 0).
+   */
   known: boolean
   bytes: number
   packages: number
-  /** Lines from repositories that are not added yet are left out. */
+  /** Lines from repositories that are not added yet are left out: a known estimate is a lower bound. */
   partial?: boolean
 }
 

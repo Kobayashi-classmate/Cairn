@@ -11,6 +11,7 @@ import (
 
 	"github.com/Kobayashi-classmate/Cairn/catalog"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
+	"github.com/Kobayashi-classmate/Cairn/internal/platform"
 )
 
 const trixieMadison = ` nginx | 1.26.3-3+deb13u10 | http://deb.debian.org/debian trixie/main amd64 Packages
@@ -193,6 +194,62 @@ func TestProbeEstimatesPackages(t *testing.T) {
 	}
 	if !f.ran("query apt-get install --print-uris -qq --no-install-recommends nginx") {
 		t.Fatalf("commands: %v", f.cmds)
+	}
+}
+
+// A line from a vendor repository that is not added yet is left out of the
+// estimate; when that leaves nothing counted, the download is unknown
+// rather than 0 B (Q-011), with apt and with dnf.
+func TestEstimateLeftOutLinesUnknown(t *testing.T) {
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendor := lineItem{sw: &cat.Software[0], o: catalog.Offer{Method: catalog.MethodVendor, Repo: "nginx", Line: "1.30", Packages: []string{"nginx"}}}
+	system := lineItem{sw: &cat.Software[0], o: catalog.Offer{Method: catalog.MethodSystem, Packages: []string{"nginx"}}}
+	for _, tc := range []struct {
+		name, manager, release string
+		osr                    platform.OSRelease
+		// out answers the package manager's estimate query.
+		out   string
+		items []lineItem
+		want  helperapi.PackageEstimate
+	}{
+		{name: "apt vendor only", manager: "apt", release: "debian-13", osr: trixie,
+			out: "'http://x/a.deb' a.deb 10 SHA256:ab\n", items: []lineItem{vendor},
+			want: helperapi.PackageEstimate{Partial: true}},
+		{name: "apt vendor and nothing else to download", manager: "apt", release: "debian-13", osr: trixie,
+			out: "", items: []lineItem{vendor, system},
+			want: helperapi.PackageEstimate{Partial: true}},
+		{name: "apt vendor and a system line", manager: "apt", release: "debian-13", osr: trixie,
+			out: "'http://x/a.deb' a.deb 10 SHA256:ab\n", items: []lineItem{vendor, system},
+			want: helperapi.PackageEstimate{Known: true, Bytes: 10, Packages: 1, Partial: true}},
+		{name: "apt nothing left out, nothing to download", manager: "apt", release: "debian-13", osr: trixie,
+			out: "", items: []lineItem{system},
+			want: helperapi.PackageEstimate{Known: true}},
+		{name: "dnf vendor only", manager: "dnf", release: "el-9", osr: platform.OSRelease{ID: "rocky", VersionID: "9.7"},
+			out: "Install  1 Package\n\nTotal download size: 1 M\n", items: []lineItem{vendor},
+			want: helperapi.PackageEstimate{Partial: true}},
+		{name: "dnf vendor and nothing else to download", manager: "dnf", release: "el-9", osr: platform.OSRelease{ID: "rocky", VersionID: "9.7"},
+			out: "Dependencies resolved.\nNothing to do.\nComplete!\n", items: []lineItem{vendor, system},
+			want: helperapi.PackageEstimate{Partial: true}},
+		{name: "dnf vendor and a system line", manager: "dnf", release: "el-9", osr: platform.OSRelease{ID: "rocky", VersionID: "9.7"},
+			out: "Install  2 Packages\n\nTotal download size: 1 M\n", items: []lineItem{vendor, system},
+			want: helperapi.PackageEstimate{Known: true, Bytes: 1 << 20, Packages: 2, Partial: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSystem{printURIs: tc.out, repoquery: tc.out}
+			f.use(t)
+			s, _, _ := softwareFor(t, cat, tc.release, tc.osr, tc.manager)
+			est := s.estimate(context.Background(), tc.items, nil)
+			if *est != tc.want {
+				t.Fatalf("estimate: %+v, want %+v", *est, tc.want)
+			}
+			// With only left-out lines there is nothing to ask the package manager.
+			if len(tc.items) == 1 && tc.items[0].o.Method == catalog.MethodVendor && (f.ran("query apt-get install") || f.ran("query dnf install")) {
+				t.Fatalf("commands: %v", f.cmds)
+			}
+		})
 	}
 }
 

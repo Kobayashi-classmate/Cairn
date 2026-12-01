@@ -143,7 +143,9 @@
   "estimate": {
     "packages": "Packages",
     "packageValue": "{size} ({count} package) | {size} ({count} packages)",
-    "partial": "Lines from repositories that are not added yet are not included.",
+    "packageValueAtLeast": "At least {size} ({count} package counted) | At least {size} ({count} packages counted)",
+    "partial": "Packages from repositories added during the installation are not counted.",
+    "partialRepos": "{repos} is added during the installation; its packages are not counted. | {repos} are added during the installation; their packages are not counted.",
     "runtimes": "Runtimes",
     "total": "Total download",
     "time": "Estimated time",

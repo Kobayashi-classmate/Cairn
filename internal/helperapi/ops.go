@@ -360,12 +360,13 @@ type SourceSlot struct {
 // probed lines, from its current indexes.
 type PackageEstimate struct {
 	// Known is false when the package manager could not tell (no indexes
-	// yet); Bytes and Packages are then 0.
+	// yet), and when lines were left out (Partial) and nothing else was
+	// counted; Bytes and Packages are then 0.
 	Known    bool  `json:"known"`
 	Bytes    int64 `json:"bytes"`
 	Packages int   `json:"packages"`
 	// Partial is true when lines from repositories not added yet are left
-	// out of the estimate.
+	// out of the estimate: a known estimate is then a lower bound.
 	Partial bool `json:"partial,omitempty"`
 }
 

@@ -579,7 +579,9 @@ func candidateIndex(cands []sources.Candidate, id string) int {
 
 // estimate asks the package manager, from its current indexes and without
 // changing anything, how much the lines would download. Lines whose vendor
-// repository is not added yet are left out.
+// repository is not added yet are left out (the indexes do not have their
+// packages yet, at most other builds from the system's repositories); when
+// that leaves nothing counted, the download is unknown, not nothing.
 func (s *Software) estimate(ctx context.Context, items []lineItem, libs []string) *helperapi.PackageEstimate {
 	est := &helperapi.PackageEstimate{}
 	var names []string
@@ -591,23 +593,25 @@ func (s *Software) estimate(ctx context.Context, items []lineItem, libs []string
 		names = append(names, it.o.Packages...)
 	}
 	names = append(names, s.missing(ctx, libs)...)
-	if len(names) == 0 {
+	switch {
+	case len(names) == 0:
 		est.Known = true
-		return est
-	}
-	if s.Manager == "apt" {
+	case s.Manager == "apt":
 		out, err := queryCommand(ctx, "apt-get", append([]string{"install", "--print-uris", "-qq", "--no-install-recommends"}, names...)...)
 		if err == nil {
 			est.Bytes, est.Packages = parsePrintURIs(out)
 			est.Known = true
 		}
-		return est
+	default:
+		// Cache only: the probe must not refresh the metadata. dnf exits
+		// non-zero after --assumeno; the summary is still printed.
+		out, _ := queryCommand(ctx, "dnf", append([]string{"install", "--assumeno", "-C"}, names...)...)
+		if bytes, pkgs, ok := parseDNFSummary(out); ok {
+			est.Bytes, est.Packages, est.Known = bytes, pkgs, true
+		}
 	}
-	// Cache only: the probe must not refresh the metadata. dnf exits
-	// non-zero after --assumeno; the summary is still printed.
-	out, _ := queryCommand(ctx, "dnf", append([]string{"install", "--assumeno", "-C"}, names...)...)
-	if bytes, pkgs, ok := parseDNFSummary(out); ok {
-		est.Bytes, est.Packages, est.Known = bytes, pkgs, true
+	if est.Partial && est.Bytes == 0 && est.Packages == 0 {
+		est.Known = false
 	}
 	return est
 }

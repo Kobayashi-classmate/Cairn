@@ -143,7 +143,9 @@
   "estimate": {
     "packages": "软件包",
     "packageValue": "{size}（{count} 个软件包）",
-    "partial": "尚未添加的软件源中的版本不在统计范围内。",
+    "packageValueAtLeast": "至少 {size}（已统计 {count} 个软件包）",
+    "partial": "安装时才添加的软件源中的软件包未计入。",
+    "partialRepos": "{repos} 在安装时才添加，其中的软件包未计入。",
     "runtimes": "运行环境",
     "total": "总下载量",
     "time": "预计耗时",

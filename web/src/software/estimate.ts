@@ -3,16 +3,26 @@
 // Download size and time estimates from a source probe, for the install
 // dialog and the wizard. Parts that cannot be estimated are reported as
 // unknown rather than guessed.
-import { SYSTEM_MAIN_SLOT, type ProbeResult, type SourceSlot } from '@/api/software'
+import { SYSTEM_MAIN_SLOT, type PackageEstimate, type ProbeResult, type SourceSlot } from '@/api/software'
 
 export interface DownloadEstimate {
   /** Some of the lines use the package manager. */
   hasPackages: boolean
-  /** Package download in bytes; null when the package manager could not tell. */
+  /**
+   * Package download in bytes; null when it cannot be told: the package
+   * manager could not, or every package line comes from a repository that
+   * is only added during the installation.
+   */
   packageBytes: number | null
   packageCount: number
-  /** Lines from repositories that are not added yet are not included. */
+  /**
+   * Lines from repositories that are not added yet (they are added during
+   * the installation) are not included: a known `packageBytes` is a lower
+   * bound.
+   */
   partial: boolean
+  /** Catalog ids of those repositories, when the probe's plan names them. */
+  pendingRepos: string[]
   /** Some lines are prebuilt runtime downloads. */
   hasRuntimes: boolean
   /** Sum of the runtime sizes that are known. */
@@ -21,9 +31,12 @@ export interface DownloadEstimate {
   runtimeUnknown: boolean
   /** Sum of all known parts. */
   totalBytes: number
-  /** Every part is known, so `totalBytes` is the full download. */
+  /** Every part is known and nothing is left out, so `totalBytes` is the full download. */
   complete: boolean
-  /** Estimated download time; null when a size or speed is missing. */
+  /**
+   * Estimated download time of the counted parts; null when a size or
+   * speed is missing. A lower bound unless `complete`.
+   */
   seconds: number | null
 }
 
@@ -33,6 +46,17 @@ function selectedSpeedAndSize(slot: SourceSlot, selection: Record<string, string
   return { speed: candidate?.speed ?? 0, size: candidate?.size || slot.size || 0 }
 }
 
+/**
+ * The package download in bytes, null when unknown. An estimate that left
+ * lines out and counted nothing says nothing about the download: unknown,
+ * not 0 B (the helper reports it so; this holds whatever it sends).
+ */
+export function knownPackageBytes(pkg: PackageEstimate | undefined): number | null {
+  if (!pkg?.known) return null
+  if (pkg.partial && pkg.bytes === 0 && pkg.packages === 0) return null
+  return pkg.bytes
+}
+
 export function estimateDownload(
   result: ProbeResult,
   selection: Record<string, string>,
@@ -40,7 +64,8 @@ export function estimateDownload(
   let seconds: number | null = 0
   const pkg = result.packages
   const hasPackages = pkg !== undefined
-  const packageBytes = pkg && pkg.known ? pkg.bytes : null
+  const partial = pkg?.partial === true
+  const packageBytes = knownPackageBytes(pkg)
   if (hasPackages) {
     if (packageBytes === null) {
       seconds = null
@@ -51,6 +76,15 @@ export function estimateDownload(
       const chosen = main?.candidates.find((c) => c.id === selection[SYSTEM_MAIN_SLOT])
       const speed = (chosen ?? main?.candidates.find((c) => c.inUse))?.speed ?? 0
       seconds = speed > 0 ? packageBytes / speed : null
+    }
+  }
+
+  const pendingRepos: string[] = []
+  if (partial) {
+    for (const plan of result.plan ?? []) {
+      if (plan.method === 'vendor' && !plan.repoReady && plan.repo && !pendingRepos.includes(plan.repo)) {
+        pendingRepos.push(plan.repo)
+      }
     }
   }
 
@@ -67,13 +101,14 @@ export function estimateDownload(
   return {
     hasPackages,
     packageBytes,
-    packageCount: pkg?.packages ?? 0,
-    partial: pkg?.partial === true,
+    packageCount: packageBytes === null ? 0 : (pkg?.packages ?? 0),
+    partial,
+    pendingRepos,
     hasRuntimes: runtimes.length > 0,
     runtimeBytes,
     runtimeUnknown,
     totalBytes: (packageBytes ?? 0) + runtimeBytes,
-    complete: (!hasPackages || packageBytes !== null) && !runtimeUnknown,
+    complete: (!hasPackages || (packageBytes !== null && !partial)) && !runtimeUnknown,
     seconds,
   }
 }
