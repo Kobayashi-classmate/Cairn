@@ -8,6 +8,87 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ## [Unreleased]
 
+### Added
+
+- SSH sign-ins can be filtered by result, sign-in method and user or source
+  address; the filters apply to the whole log, and the list loads 50
+  sign-ins at a time.
+- The overview and the SSH page point out Match blocks in the SSH server's
+  configuration that let password sign-in back in while it is off.
+- The overview shows a notice while the firewall is off, with a link to the
+  firewall page.
+- Signing in from a browser the account has not signed in from before sends
+  a warning notification (security.login_new_device) with the address and
+  the browser, which notification channels receive at their default minimum
+  level. Other sign-ins are still sent at info level.
+- Each failed panel sign-in writes one line to cairn-web's log in the system
+  journal, `level=WARN msg="sign-in failed" remote=<address>
+  reason=<credentials|code|locked> user=<name>`, for tools such as fail2ban.
+- The file manager's path bar can be typed into: its edit button, or a click
+  on its empty part, turns it into a box for a full path; Enter opens the
+  folder (or a file in its folder) in the location it belongs to.
+- "Download from URL" takes an optional SHA-256, SHA-1 or MD5 checksum; a
+  download that does not match is not saved, and the task log always shows
+  the file's SHA-256.
+- The terminal's colour scheme menu shows a sample of a prompt, `ls` output
+  and an error in the scheme under the pointer or the keyboard focus.
+
+### Changed
+
+- The software list shows the installed release of each version, such as
+  nginx 1.30.8 rather than 1.30; the full package version is shown on hover.
+- SSH access from other hosts has its own tab, Access, on the SSH page.
+- The root sign-in choices on the SSH page say they are about root, and the
+  password switch says it applies to every user.
+- The re-authentication dialog names the two-step code when the account uses
+  two-step sign-in.
+- The system updates list says that it shows only installed packages with a
+  newer version, leaving out the panel's own package and updates the package
+  manager holds back; its columns read Current version and New version, and
+  an empty list says the system is up to date.
+- The sidebar's server card masks the server's addresses until shown with
+  its eye button; the choice is remembered in the browser. Copying still
+  copies the full address.
+- The cloud service settings show "Official (default)" instead of the
+  official address, which stays available behind a button.
+- When apt cannot resolve the dependencies of an installation, the error
+  names the package, the dependency and the version apt was going to
+  install.
+
+### Fixed
+
+- Installing a version from a vendor repository when the system has the same
+  version line no longer fails with "held broken packages" or mixes builds:
+  PHP 8.2 from sury on Debian 12, PHP 8.4 on Debian 13, PHP 8.3 from
+  ppa:ondrej/php on Ubuntu 24.04 (8.1 on 22.04), MariaDB 10.6 from the
+  MariaDB repository on Ubuntu 22.04, and PostgreSQL from PGDG, whose client
+  came from the system. Such a version now takes its packages, the
+  extensions added later and its updates from the vendor, while the system's
+  version of the same software stays the system's.
+- The download estimate when installing software from a repository that is
+  not added yet says the size and time are unknown, instead of "about 0 B"
+  and "about 1 second"; when other packages are counted, it shows them as a
+  lower bound.
+- SSH: sign-in through keyboard-interactive and PAM counts as password
+  sign-in on the SSH page, in the overview and in the check after turning
+  passwords off, which now fails if another file keeps it on. A
+  configuration that does not read sshd_config.d gets its own error message.
+- After Restart now on the Host page, the panel waits for the server to
+  really restart (it compares the boot ID) and shows how long it has been
+  waiting. When the same boot still answers after two minutes, it says the
+  restart has not happened yet and keeps checking; after ten minutes without
+  an answer, it stops waiting and says what to check.
+- The switch for automatic security updates stays disabled, showing the new
+  value, until the change is done and the page shows the server's state, so
+  it can no longer send the same change twice.
+- The file manager's path read "/ /boot" on the whole disk; it now reads "/
+  boot".
+- The actions for selected rows stay at the bottom of the window, above the
+  task dock, instead of only after the last row of a long list.
+- In the Cairn terminal colours, text on a coloured background (such as `ls`
+  marking folders others may write to) is kept at a contrast of at least
+  4.5:1; it was 1.09:1 in the light mode.
+
 ## [0.1.0-rc.1] - 2026-12-01
 
 ### Added
