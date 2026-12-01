@@ -261,6 +261,46 @@ func (m *Module) attempt(r *http.Request, keys ...string) error {
 	return nil
 }
 
+// signInAttempt is attempt for a sign-in as username: one refused because
+// a key is locked is a failed sign-in for the log (logFailedSignIn).
+func (m *Module) signInAttempt(r *http.Request, username string, keys ...string) error {
+	err := m.attempt(r, keys...)
+	var ae *api.Error
+	if errors.As(err, &ae) && ae.Status == http.StatusTooManyRequests {
+		m.logFailedSignIn(r, username, signInLocked)
+	}
+	return err
+}
+
+// Why a sign-in failed, in its log line.
+const (
+	// signInCredentials: a wrong password or no such (enabled) account,
+	// which the panel does not tell apart.
+	signInCredentials = "credentials"
+	// signInCode: a wrong two-step or recovery code.
+	signInCode = "code"
+	// signInLocked: refused unchecked, the address or the account being
+	// locked after too many failures.
+	signInLocked = "locked"
+)
+
+// FailedSignInMessage is the message of the log line of a failed sign-in.
+const FailedSignInMessage = "sign-in failed"
+
+// logFailedSignIn writes one line to cairn-web's log (the system journal
+// under systemd) for each failed sign-in, for tools that block addresses,
+// such as fail2ban. The line keeps this form, with the address before
+// anything the client chose:
+//
+//	level=WARN msg="sign-in failed" remote=<address> reason=<credentials|code|locked> user=<name>
+//
+// The name is the one tried, cut short and cleaned like in the audit log,
+// and quoted when it holds spaces, quotes or "=". Passwords and codes are
+// never logged.
+func (m *Module) logFailedSignIn(r *http.Request, username, reason string) {
+	m.Log.Warn(FailedSignInMessage, "remote", api.ClientIP(r), "reason", reason, "user", logName(username))
+}
+
 // failed announces a lockout when the failed check (counted by attempt)
 // locked one of the keys. One notice per address: the name tried is the
 // sender's to choose, and a new one for every attempt must not make each
@@ -283,20 +323,26 @@ const maxLogName = 64
 // lockout notice: any text an anonymous client sent, so cut short and
 // without control characters (line breaks, terminal escapes).
 func logName(name string) string {
-	name = strings.Map(func(r rune) rune {
+	return clip(name, maxLogName)
+}
+
+// clip makes text a client sent fit for a record or a message: valid
+// UTF-8 without control characters, at most limit bytes.
+func clip(s string, limit int) string {
+	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
-	}, strings.ToValidUTF8(name, "\uFFFD"))
-	if len(name) <= maxLogName {
-		return name
+	}, strings.ToValidUTF8(s, "\uFFFD"))
+	if len(s) <= limit {
+		return s
 	}
-	cut := maxLogName
-	for cut > 0 && !utf8.RuneStart(name[cut]) {
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return name[:cut]
+	return s[:cut]
 }
 
 // finishTimeout bounds what a sign-in still does once its credentials are
@@ -339,9 +385,30 @@ func (m *Module) signInKeys(r *http.Request, username string) ([]string, error) 
 	return keys, nil
 }
 
+// maxDeviceText bounds the browser's description (its User-Agent) in a
+// sign-in notice, as the session list keeps it.
+const maxDeviceText = 256
+
+// announceLogin publishes a completed sign-in, before signIn records the
+// browser as a known device of the account: from a known one at info
+// level, from any other at warning level with the browser's description,
+// so that a channel with the default minimum level hears of it. First-run
+// setup announces nothing and makes its browser known, so the first
+// sign-in after it from there is not a new device.
 func (m *Module) announceLogin(r *http.Request, u *auth.User) {
-	m.Events.Publish(events.Event{Type: events.SecurityLogin, Level: events.Info,
-		Params: map[string]any{"username": u.Username, "ip": api.ClientIP(r)}})
+	ip := api.ClientIP(r)
+	known, err := m.knownDevice(r, u.Username)
+	if err != nil {
+		// Rather a warning too many than a new device unannounced.
+		m.Log.Error("checking for a known device failed", "user", u.Username, "remote", ip, "err", err)
+	}
+	if known {
+		m.Events.Publish(events.Event{Type: events.SecurityLogin, Level: events.Info,
+			Params: map[string]any{"username": u.Username, "ip": ip}})
+		return
+	}
+	m.Events.Publish(events.Event{Type: events.SecurityLoginNewDevice, Level: events.Warning,
+		Params: map[string]any{"username": u.Username, "ip": ip, "device": clip(r.UserAgent(), maxDeviceText)}})
 }
 
 func (m *Module) audit(r *http.Request, who modutil.Actor, action, result string, params map[string]any) {
@@ -487,7 +554,7 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	if err := m.attempt(r, keys...); err != nil {
+	if err := m.signInAttempt(r, req.Username, keys...); err != nil {
 		return err
 	}
 	// The password check waits for a hashing slot only as long as the
@@ -497,6 +564,7 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) error {
 	defer cancel()
 	ctx := r.Context()
 	if errors.Is(err, auth.ErrInvalidCredentials) {
+		m.logFailedSignIn(r, req.Username, signInCredentials)
 		m.failed(r, req.Username, keys...)
 		m.audit(r, modutil.Actor{Username: logName(req.Username)}, "auth.login", "auth.invalid_credentials", nil)
 		return api.NewError(http.StatusUnauthorized, "auth.invalid_credentials", nil)
@@ -546,7 +614,7 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := m.attempt(r, keys...); err != nil {
+	if err := m.signInAttempt(r, u.Username, keys...); err != nil {
 		return err
 	}
 	// Claiming spends one of the challenge's attempts before the code is
@@ -563,6 +631,7 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) error {
 	}
 	err = auth.VerifySecondFactor(ctx, m.DB, m.Box, u.ID, req.Code, req.RecoveryCode)
 	if errors.Is(err, auth.ErrMFAInvalidCode) || errors.Is(err, auth.ErrMFARequired) {
+		m.logFailedSignIn(r, u.Username, signInCode)
 		m.failed(r, u.Username, keys...)
 		m.audit(r, modutil.Actor{UserID: u.ID, Username: u.Username}, "auth.login_mfa", modutil.ErrorCode(err), map[string]any{"method": method})
 		return modutil.MapError(err, nil)

@@ -43,12 +43,17 @@ func ValidLevel(s string) bool {
 // Event types published in P0. Notification rules match on prefixes such as
 // "security." or "users.".
 const (
-	SecurityLockout      = "security.lockout"
-	SecurityLogin        = "security.login"
-	SecurityTOTPDisabled = "security.totp_disabled"
-	UsersChange          = "users.change"
-	SystemTest           = "system.test"
-	CloudAnnouncement    = "cloud.announcement"
+	SecurityLockout = "security.lockout"
+	// SecurityLogin: a panel sign-in from a browser the account signed in
+	// from before; SecurityLoginNewDevice: from one it did not (or whose
+	// record expired), published at warning level so that channels with
+	// the default minimum level receive it.
+	SecurityLogin          = "security.login"
+	SecurityLoginNewDevice = "security.login_new_device"
+	SecurityTOTPDisabled   = "security.totp_disabled"
+	UsersChange            = "users.change"
+	SystemTest             = "system.test"
+	CloudAnnouncement      = "cloud.announcement"
 	// CertRenewFailed: an automatic renewal failed; CertExpiring: a
 	// certificate in use expires within a week.
 	CertRenewFailed = "cert.renew_failed"
@@ -77,7 +82,7 @@ const (
 )
 
 // Types lists every event type; each has a notification text.
-var Types = []string{SecurityLockout, SecurityLogin, SecurityTOTPDisabled, UsersChange, SystemTest, CloudAnnouncement,
+var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityTOTPDisabled, UsersChange, SystemTest, CloudAnnouncement,
 	CertRenewFailed, CertExpiring, AppUnhealthy, CronFailed, BackupFailed, JobFailed, SSHLogin, FirewallRolledBack,
 	FirewallRollbackFailed, FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened}
 

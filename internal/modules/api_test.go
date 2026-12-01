@@ -179,6 +179,26 @@ type env struct {
 	modules  *module.Registry
 	jobs     *jobs.Manager
 	resolver *testResolver
+	// coreLog holds what the core module (sign-in, setup) logged.
+	coreLog *syncBuffer
+}
+
+// syncBuffer is a log destination tests read while the server writes.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // newEnv wires the panel like cmd/cairn-web; extra modules are added last.
@@ -233,6 +253,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	router := api.NewRouter(core.Authenticator(db), log)
 	router.SetStepUpRequired(settings.StepUpRequired)
 	registry := module.NewRegistry(db)
+	coreLog := &syncBuffer{}
 	certsMod := &certsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, Log: log}
 	filesMod := &filesmod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log, DataDir: dataDir}
 	termMod := &terminal.Module{Helper: h, DB: db, Log: log}
@@ -248,7 +269,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	softwareMod := &softwaremod.Module{Catalog: software, Jobs: jobManager, Helper: h, DB: db, Log: log,
 		Release: "debian-13", Chain: []string{"debian-13", "debian"}, Arch: "amd64"}
 	registry.Add(
-		&core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: log, Modules: registry},
+		&core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry},
 		&system.Module{Metrics: metrics.NewCollector(time.Second, 10, log)},
 		softwareMod,
 		sitesMod,
@@ -282,7 +303,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, sites: sitesMod,
 		files: filesMod, terminal: termMod, cron: cronMod, backups: backupsMod, firewall: firewallMod, ssh: sshMod, dataDir: dataDir, modules: registry, jobs: jobManager,
-		resolver: resolver}
+		resolver: resolver, coreLog: coreLog}
 }
 
 // client is one browser tab: its own cookie jar and, once signed in, the

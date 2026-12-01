@@ -23,7 +23,7 @@
   "category": {
     "security": {
       "label": "Security",
-      "description": "Sign-in lockouts, sign-ins, and two-step sign-in being turned off."
+      "description": "Sign-in lockouts, sign-ins, and two-step sign-in being turned off. Sign-ins from a browser the account has not used before are warnings; other sign-ins are info."
     },
     "users": {
       "label": "Users",
@@ -66,6 +66,7 @@
     "security": {
       "lockout": "Sign-in locked out",
       "login": "Sign-in",
+      "login_new_device": "Sign-in from a new browser",
       "totp_disabled": "Two-step sign-in turned off"
     },
     "users": {

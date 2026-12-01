@@ -23,7 +23,7 @@
   "category": {
     "security": {
       "label": "安全",
-      "description": "登录锁定、登录，以及两步验证被关闭。"
+      "description": "登录锁定、登录，以及两步验证被关闭。从账号没用过的浏览器登录属于“警告”，其他登录属于“信息”。"
     },
     "users": {
       "label": "用户",
@@ -66,6 +66,7 @@
     "security": {
       "lockout": "登录被锁定",
       "login": "登录",
+      "login_new_device": "从新浏览器登录",
       "totp_disabled": "两步验证被关闭"
     },
     "users": {

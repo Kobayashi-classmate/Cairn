@@ -18,6 +18,8 @@
 "notify.security.lockout.body" = "账号 {{.username}} 从 {{.ip}} 多次登录失败，接下来 {{.minutes}} 分钟内的登录尝试将被拒绝。"
 "notify.security.login.title" = "[Cairn] {{.host}} 有新的登录"
 "notify.security.login.body" = "{{.username}} 从 {{.ip}} 登录。"
+"notify.security.login_new_device.title" = "[Cairn] {{.host}} 有来自新浏览器的登录"
+"notify.security.login_new_device.body" = "{{.username}} 从 {{.ip}} 登录，用的是这个账号以前没有登录过的浏览器{{if .device}}（{{.device}}）{{end}}。如果不是本人操作，请修改密码，并在面板中退出其他会话。"
 "notify.security.totp_disabled.title" = "[Cairn] {{.host}} 上有账号关闭了两步验证"
 "notify.security.totp_disabled.body" = "{{.actor}} 关闭了 {{.username}} 的两步验证。"
 "notify.users.change.title" = "[Cairn] {{.host}} 的账号有变更"
