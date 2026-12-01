@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Runs as root inside the test VM (see run.sh) to check P1 batch 9 with the
-# real systemd, firewall and sshd: the firewall switched on by install.sh
+# real systemd, firewall and sshd: the secret entry path of a fresh install
+# (changed in the panel and from the command line, and turned off and on
+# again there); the firewall switched on by install.sh
 # (run over SSH with nobody at a terminal: the connection it runs in stays
 # open), changes confirmed over a new connection, one rolled back by its
 # timer, one whose timer was lost taken over the way a boot does, a rollback
@@ -130,6 +132,18 @@ step "install.sh switched the firewall on ($backend): SSH, the panel port $port,
 base="https://127.0.0.1:${port}"
 for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 1; done
 jar=/root/jar elevated=/root/elevated-at
+# A fresh install hides the panel behind a secret entry path: a request
+# without the cookie that path sets gets a plain 404 (enough for the loop
+# above, which only waits for an answer). enter visits the path once for a
+# jar, and again once the jar was removed for a new sign-in; without an
+# entry it does nothing. The entry's own checks below change the path and
+# visit the new one themselves (a jar with an old cookie passes the grep).
+entry_conf() { sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml; }
+entry=$(entry_conf)
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "${1:-$jar}" || curl -sk -c "${1:-$jar}" -b "${1:-$jar}" -o /dev/null "$base/$entry" || true
+}
 # A browser session is the cookie in the jar and the session key that setup
 # and sign-in answer with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -143,6 +157,7 @@ keep_key() (
 # is over 100 KB) does not fit in one command-line argument.
 req() {
 	local a=() body=""
+	enter
 	while [ $# -gt 0 ]; do
 		if [ "$1" = -d ] && [ $# -gt 1 ]; then
 			body=$(mktemp)
@@ -242,6 +257,148 @@ restart_helper() {
 }
 fwstate=/var/lib/cairn-helper/firewall/state.json
 urlq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+
+# The secret entry path. A fresh install sets a random one: without its
+# cookie the pages and the API answer a plain 404 that does not give the
+# panel away; the path sets the cookie and sends the browser on to "/". An
+# API token passes without it, a wrong or revoked one gets the same 404.
+# Changing the path takes a step-up and turns every older cookie away at
+# once; neither the audit nor the journal holds a path. The command line
+# shows the address, sets a new path or none, and cairn-web follows the
+# configuration within seconds, without a restart. The checks end behind a
+# new path, with the jar's cookie for it, for the rest of the script.
+seen=""
+# hidden CURL-ARGS...: without the entry's cookie the plain 404 (text, not
+# JSON, no word of Cairn); what came is in $seen.
+hidden() {
+	local r
+	r=$(curl -sk -o /root/gate.out -w '%{http_code} %{content_type}' "$@" || true)
+	seen="$r: $(head -c 200 /root/gate.out)"
+	case "$r" in "404 text/plain"*) ;; *) return 1 ;; esac
+	! grep -qi cairn /root/gate.out && ! python3 -c 'import json, sys; json.load(open(sys.argv[1]))' /root/gate.out 2>/dev/null
+}
+# let_in PATH JAR: PATH answers 303 to "/" and sets the entry's cookie in
+# JAR (made anew), with which the API answers; what came is in $seen.
+let_in() {
+	local r
+	rm -f "$2"
+	r=$(curl -sk -c "$2" -D /root/gate.h -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$1" || true)
+	seen="/$1: $r"
+	case "$r" in "303 "*/) ;; *) return 1 ;; esac
+	grep -qs cairn_entry "$2" || return 1
+	r=$(curl -sk -b "$2" -o /root/gate.out -w '%{http_code}' "$base/api/v1/meta" || true)
+	seen="$seen; then /api/v1/meta: $r $(head -c 200 /root/gate.out)"
+	[ "$r" = 200 ] && grep_q '"version":"' /root/gate.out
+}
+# within CHECK...: CHECK holds within 15 seconds (cairn-web reads the
+# changed configuration by itself); the seconds it took in $took.
+within() {
+	local t0
+	t0=$(date +%s)
+	until "$@"; do
+		[ $(($(date +%s) - t0)) -lt 15 ] || return 1
+		sleep 0.5
+	done
+	took=$(($(date +%s) - t0))
+}
+cookie() { awk -F'\t' '$6 == "__Host-cairn_entry" {print $7}' "$1" 2>/dev/null || true; }
+bearer() { curl -sk -o /root/gate.out -w '%{http_code}' -H "Authorization: Bearer $1" "$base/api/v1/system/overview" || true; }
+first=$entry
+printf '%s\n' "$first" | grep_q -xE '[abcdefghjkmnpqrstuvwxyz23456789]{12}' || fail "the entry of a fresh install: '$first'"
+for p in / /login /api/v1/meta /api/v1/auth/me; do
+	hidden "$base$p" || fail "$p without the entry's cookie: $seen"
+done
+let_in "$first" /root/gate-jar || fail "the entry: $seen"
+sc=$(tr -d '\r' </root/gate.h | grep -i '^set-cookie: *__Host-cairn_entry=' || true)
+for a in 'Path=/' HttpOnly Secure 'SameSite=Lax'; do
+	printf '%s\n' "$sc" | grep -qi -- "; *$a\(;\|\$\)" || fail "the entry's cookie without $a: $sc"
+done
+# The setup link brings its token through the entry.
+r=$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$first?token=vm-kept" || true)
+case "$r" in "303 "*"/?token=vm-kept") ;; *) fail "the entry with a query: $r, want 303 to /?token=vm-kept" ;; esac
+r=$(api -X POST "$base/api/v1/me/tokens" -d '{"name":"vm entry","permissions":["system.read"],"expiresInDays":1}')
+etok=$(printf '%s' "$r" | json 'd["token"]') || fail "API token: $r"
+etid=$(printf '%s' "$r" | json 'd["info"]["id"]')
+[ "$(bearer "$etok")" = 200 ] || fail "an API token without the entry's cookie: $(head -c 200 /root/gate.out)"
+hidden -H "Authorization: Bearer ${etok}x" "$base/api/v1/system/overview" || fail "a wrong API token: $seen"
+hidden -H "Authorization: Bearer vm-not-a-token" "$base/api/v1/system/overview" || fail "a made-up API token: $seen"
+hidden -H "Authorization: Bearer $etok" "$base/" || fail "an API token outside the API: $seen"
+# Without a step-up: a session of its own, signed in only.
+jar0=$jar
+jar=/root/jar-plain
+rm -f "$jar" "$jar.key"
+req -X POST "$base/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key | grep_q '"username":"admin"' || { jar=$jar0; fail "login without a step-up"; }
+code=$(req -o /root/gate.out -w '%{http_code}' -X PUT "$base/api/v1/settings/entry" -d '{"entry":"vmentry-plain"}')
+jar=$jar0
+rm -f /root/jar-plain /root/jar-plain.key
+[ "$code" = 403 ] && grep_q '"auth.step_up_required"' /root/gate.out || fail "changing the entry without a step-up: $code $(cat /root/gate.out)"
+# Bad values: the format (6-64 of A-Z a-z 0-9 _ -) or a page's name in any
+# case; "API" is both, either rule will do.
+for spec in ab:entry 'has space:entry' settings:entry_reserved Messages:entry_reserved API:any; do
+	v=${spec%:*} want=${spec##*:}
+	code=$(api -o /root/gate.out -w '%{http_code}' -X PUT "$base/api/v1/settings/entry" -d "{\"entry\":\"$v\"}")
+	got=$(json 'd["error"]["code"] + " " + d["error"]["params"]["field"] + " " + d["error"]["params"]["rule"]' </root/gate.out 2>/dev/null || true)
+	[ "$want" != any ] || got="${got% *} any"
+	[ "$code $got" = "400 validation.invalid entry $want" ] || fail "the entry '$v': $code $(cat /root/gate.out)"
+done
+[ "$(entry_conf)" = "$first" ] || fail "a refused change reached the configuration"
+# With a step-up: the answer brings the new path's cookie, and the old
+# path and cookie are turned away at once.
+elevate
+cp "$jar" /root/jar-old
+new=vmentry-Gate_9x
+code=$(api -o /root/gate.out -w '%{http_code}' -X PUT "$base/api/v1/settings/entry" -d "{\"entry\":\"$new\"}")
+[ "$code" = 200 ] && [ "$(json 'd["entry"]' </root/gate.out)" = "$new" ] || fail "changing the entry: $code $(cat /root/gate.out)"
+[ -n "$(cookie "$jar")" ] && [ "$(cookie "$jar")" != "$(cookie /root/jar-old)" ] || fail "the change did not set a new cookie in the jar"
+hidden "$base/$first" || fail "the old path after the change: $seen"
+hidden -b /root/jar-old "$base/api/v1/meta" || fail "the old cookie after the change: $seen"
+entry=$new
+[ "$(req -o /root/gate.out -w '%{http_code}' "$base/api/v1/meta")" = 200 ] || fail "the new cookie from the change: $(head -c 200 /root/gate.out)"
+[ "$(api "$base/api/v1/settings/entry" | json 'd["entry"]')" = "$new" ] || fail "the entry setting: $(api "$base/api/v1/settings/entry")"
+[ "$(entry_conf)" = "$new" ] || fail "the configuration after the change: '$(entry_conf)'"
+api "$base/api/v1/audit?action=settings.entry&limit=20" >/root/audit-entry.json
+python3 -c '
+import json, sys
+e = json.load(open(sys.argv[1]))["entries"]
+sys.exit(0 if any(x["action"] == "settings.entry" and x["result"] == "ok" and x["params"] == {"enabled": True} for x in e) else 1)' /root/audit-entry.json ||
+	fail "the change is not audited as settings.entry {enabled: true}: $(cat /root/audit-entry.json)"
+! grep -F -e "$first" -e "$new" /root/audit-entry.json >/dev/null || fail "the audit holds an entry path: $(cat /root/audit-entry.json)"
+[ "$(bearer "$etok")" = 200 ] || fail "the API token after the change: $(head -c 200 /root/gate.out)"
+api -X DELETE "$base/api/v1/me/tokens/$etid" >/dev/null
+hidden -H "Authorization: Bearer $etok" "$base/api/v1/system/overview" || fail "a revoked API token: $seen"
+# The command line.
+cairn panel-url >/root/panel-url.txt 2>&1 || fail "cairn panel-url: $(cat /root/panel-url.txt)"
+grep_q -E "https://[^ ]+:$port/$new\$" /root/panel-url.txt || fail "cairn panel-url: $(cat /root/panel-url.txt)"
+cairn reset-entry >/root/reset-entry.txt 2>&1 || fail "cairn reset-entry: $(cat /root/reset-entry.txt)"
+e2=$(entry_conf)
+[ -n "$e2" ] && [ "$e2" != "$new" ] || fail "cairn reset-entry wrote '$e2'"
+grep_q -F "/$e2" /root/reset-entry.txt || fail "cairn reset-entry did not print the new address: $(cat /root/reset-entry.txt)"
+moved() { hidden "$base/$1" && let_in "$2" /root/gate-jar; }
+within moved "$new" "$e2" || fail "cairn-web did not follow cairn reset-entry within 15 s: $seen"
+t1=$took
+cairn reset-entry --off >/root/reset-entry.txt 2>&1 || fail "cairn reset-entry --off: $(cat /root/reset-entry.txt)"
+[ -z "$(entry_conf)" ] || fail "cairn reset-entry --off left '$(entry_conf)'"
+open_meta() { [ "$(curl -sk -o /root/gate.out -w '%{http_code}' "$base/api/v1/meta" || true)" = 200 ]; }
+within open_meta || fail "the API without a cookie 15 s after cairn reset-entry --off: $(head -c 200 /root/gate.out)"
+t2=$took
+api "$base/api/v1/overview" | grep_q '"code":"panel.entry_off"' || fail "the overview does not warn of the panel without an entry: $(api "$base/api/v1/overview")"
+# Behind a new path again. The jar's cookie is the path set before (the
+# grep in enter would take it): the new path is visited with it.
+cairn reset-entry >/root/reset-entry.txt 2>&1 || fail "cairn reset-entry after --off: $(cat /root/reset-entry.txt)"
+entry=$(entry_conf)
+[ -n "$entry" ] || fail "cairn reset-entry after --off set no entry"
+gated() { hidden "$base/api/v1/meta" && let_in "$entry" /root/gate-jar; }
+within gated || fail "cairn-web not behind the new entry 15 s after cairn reset-entry: $seen"
+t3=$took
+curl -sk -c "$jar" -b "$jar" -o /dev/null "$base/$entry" || true
+[ "$(req -o /root/gate.out -w '%{http_code}' "$base/api/v1/auth/me")" = 200 ] || fail "the session behind the new entry: $(head -c 200 /root/gate.out)"
+api "$base/api/v1/overview" | json '"panel.entry_off" not in [n["code"] for n in d.get("notices") or []]' | grep_q True ||
+	fail "the overview still warns of the panel without an entry: $(api "$base/api/v1/overview")"
+journalctl -u cairn-web -u cairn-helper --no-pager >/root/gate-journal.txt 2>&1 || true
+! grep -F -e "$first" -e "$new" -e "$e2" -e "$entry" /root/gate-journal.txt >/dev/null ||
+	fail "the journal holds an entry path: $(grep -F -e "$first" -e "$new" -e "$e2" -e "$entry" /root/gate-journal.txt | head -5)"
+rm -f /root/gate-jar /root/jar-old /root/gate-journal.txt
+step "secret entry: a fresh install's (12 characters); without its cookie /, /login and the API a plain 404 (an API token passes, a wrong, made-up or revoked one does not); the path: 303 to / (the query kept) with a __Host- cookie, HttpOnly, Secure, SameSite=Lax; changed only with a step-up (bad and reserved values refused), the old path and cookie turned away at once, audited without the path; cairn panel-url, reset-entry (followed in ${t1}s), --off (${t2}s, the overview warns) and on again (${t3}s); no path in the journal"
 
 # Firewall: a change is kept when confirmed over a new connection, and
 # rolled back by its timer when not.
@@ -957,8 +1114,12 @@ pending=$(access closed) || exit 1
 confirm "$pending"
 access_is closed
 reaches
-[ "$(ip netns exec cairn-probe curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://10.99.0.1:$port/api/v1/meta")" = 200 ] ||
+# Through the entry, in a jar of its own: the jar's cookie is 127.0.0.1's.
+rm -f /root/probe-jar
+[ -z "$entry" ] || ip netns exec cairn-probe curl -sk -m 10 -c /root/probe-jar -o /dev/null "https://10.99.0.1:$port/$entry" || true
+[ "$(ip netns exec cairn-probe curl -sk -m 10 -b /root/probe-jar -o /dev/null -w '%{http_code}' "https://10.99.0.1:$port/api/v1/meta")" = 200 ] ||
 	fail "the panel does not answer from another host with SSH closed"
+rm -f /root/probe-jar
 [ "$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/22 && head -c 4 <&3')" = SSH- ] || fail "SSH from this host itself with SSH closed"
 api "$base/api/v1/firewall" | json '"ssh" not in [r.get("owner") for r in d["rules"]]' | grep_q True || fail "the SSH rule is still listed"
 notified firewall.ssh_closed 60 || { cat "$hooklog" >&2; fail "no firewall.ssh_closed notification"; }

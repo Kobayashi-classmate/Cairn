@@ -103,9 +103,18 @@ keep_key() (
 	printf '%s' "$out" | sed -n 's/.*"sessionKey":"\([A-Za-z0-9_-]*\)".*/\1/p' >"$jar.key"
 	printf '%s\n' "$out"
 )
+# A fresh install hides the panel behind a secret entry path (panel reads
+# it): a request without the cookie that path sets gets a plain 404. enter
+# visits the path once for a jar, and again once sign_in removed the jar;
+# without an entry it does nothing.
+enter() {
+	[ -n "${entry:-}" ] || return 0
+	grep -qs cairn_entry "${1:-$jar}" || curl -sk -c "${1:-$jar}" -b "${1:-$jar}" -o /dev/null "$base/$entry" || true
+}
 # A body (-d) goes to curl through a file.
 req() {
 	local a=() body=""
+	enter
 	while [ $# -gt 0 ]; do
 		if [ "$1" = -d ] && [ $# -gt 1 ]; then
 			body=$(mktemp)
@@ -135,10 +144,11 @@ api() {
 }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 # The panel's address, once it answers (after a boot it may come up after
-# sshd).
+# sshd), and its entry path, read again in every part.
 panel() {
 	port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 	base="https://127.0.0.1:${port}"
+	entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
 	for _ in $(seq 300); do curl -sk -o /dev/null "$base/api/v1/meta" && return 0; sleep 1; done
 	fail "the panel does not answer on $base"
 }

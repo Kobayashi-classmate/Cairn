@@ -42,15 +42,26 @@ step "install.sh of v$RELEASE from GitHub: package $pkg-1 installed, no reposito
 port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
 for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 1; done
-meta=$(curl -sk "$base/api/v1/meta") || fail "web did not answer"
+jar=/root/jar
+# A release that sets a secret entry path at its first install hides the
+# panel behind it: a request without the cookie that path sets gets a
+# plain 404. enter visits the path once for the jar. 0.1.0-rc.1 and the
+# other releases before it set none: then it does nothing.
+entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "$jar" || curl -sk -c "$jar" -b "$jar" -o /dev/null "$base/$entry" || true
+}
+enter
+meta=$(curl -sk -b "$jar" "$base/api/v1/meta") || fail "web did not answer"
 printf '%s' "$meta" | grep_q "\"version\":\"$RELEASE\"" || fail "meta: $meta"
 nft list table inet cairn_appguard >/dev/null 2>&1 || fail "the port guard's table is missing"
 fw=off
 nft list tables 2>/dev/null | grep_q -E '^table inet cairn$' && fw=on
 step "panel answers on port $port as $RELEASE; port guard in place; firewall $fw after a run with nobody to ask"
 
-jar=/root/jar
 req() {
+	enter
 	curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(cat "$jar.key" 2>/dev/null || true)" \
 		-H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"
 }

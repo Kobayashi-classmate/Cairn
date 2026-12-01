@@ -62,6 +62,16 @@ port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
 for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 1; done
 jar=/root/jar elevated=/root/elevated-at
+# A fresh install hides the panel behind a secret entry path: a request
+# without the cookie that path sets gets a plain 404 (enough for the loop
+# above, which only waits for an answer). enter visits the path once for a
+# jar, and again once the jar was removed for a new sign-in; without an
+# entry it does nothing.
+entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "${1:-$jar}" || curl -sk -c "${1:-$jar}" -b "${1:-$jar}" -o /dev/null "$base/$entry" || true
+}
 # A browser session is the cookie in the jar and the session key that setup
 # and sign-in answer with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -75,6 +85,7 @@ keep_key() (
 # is over 100 KB) does not fit in one command-line argument.
 req() {
 	local a=() body=""
+	enter
 	while [ $# -gt 0 ]; do
 		if [ "$1" = -d ] && [ $# -gt 1 ]; then
 			body=$(mktemp)
@@ -185,8 +196,9 @@ newest_cert() { api "$base/api/v1/certs" | json 'sorted(d["certs"], key=lambda c
 step "installed (firewall on), first-run setup done, the ACME resolver points at the test zone"
 # A session takes both halves: the cookie alone, or with a wrong key, is
 # refused, and so is the cookie with the header that stands in for a key
-# before sign-in (it only passes the CSRF check).
-status_of() { curl -sk -o /dev/null -w '%{http_code}' -b "$jar" "$@" || true; }
+# before sign-in (it only passes the CSRF check). The jar's entry cookie
+# goes along, so that these reach the API's own check, not the entry's 404.
+status_of() { enter; curl -sk -o /dev/null -w '%{http_code}' -b "$jar" "$@" || true; }
 s=$(status_of "$base/api/v1/auth/me")
 s="$s $(status_of -H 'X-Cairn-Session: not-the-session-key' "$base/api/v1/auth/me")"
 s="$s $(status_of -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' -X POST --data-binary "{\"password\":\"$pw\"}" "$base/api/v1/auth/elevate")"

@@ -258,6 +258,12 @@ fi
 if [ "${KEEP:-0}" = 1 ]; then
 	[ $status = 0 ] || exit $status
 	port=$(ssh "${ssh_opts[@]}" tester@127.0.0.1 "sudo sed -n 's/^listen = \"0.0.0.0:\([0-9]*\)\"/\1/p' /etc/cairn/config.toml")
+	# The panel's secret entry path (empty when it has none), in double or
+	# single quotes: the script goes on stdin to keep the quoting plain.
+	entry=$(ssh "${ssh_opts[@]}" tester@127.0.0.1 sudo sh -s <<'GUEST'
+sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml
+GUEST
+	)
 	python3 - "$port" <<'PY'
 import socket, sys
 s = socket.socket(socket.AF_UNIX)
@@ -268,7 +274,7 @@ s.close()
 PY
 	echo "== READY"
 	sed -n '/^-- setup$/,$p' /work/guest.log | sed '1d'
-	[ "$SCRIPT" = accept.sh ] && echo "Panel: https://127.0.0.1:28443/ (the acceptance's admin account, see accept.sh)"
+	[ "$SCRIPT" = accept.sh ] && echo "Panel: https://127.0.0.1:28443/$entry (the acceptance's admin account, see accept.sh)"
 	echo "TSIG key \"cairn.\" (hmac-sha256): $tsig"
 	exec sleep infinity
 fi

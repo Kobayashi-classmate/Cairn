@@ -21,10 +21,20 @@ fail() {
 	systemctl list-timers --all --no-pager >&2 || true
 	exit 1
 }
-port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
+# security.sh changed the secret entry path, and the helper wrote the
+# configuration anew: its strings may be in single quotes now. The entry
+# is the one security.sh left, read again in each part.
+port=$(sed -n "s/^listen = [\"']0\.0\.0\.0:\([0-9]*\)[\"'].*/\1/p" /etc/cairn/config.toml)
+entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
 jar=/root/reboot-jar
 pw=vm-test-password-1
+# Without the cookie the entry path sets, every request gets a plain 404:
+# enter visits the path once for the jar (again after sign_in removed it).
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "$jar" || curl -sk -c "$jar" -b "$jar" -o /dev/null "$base/$entry" || true
+}
 # A browser session is the cookie in the jar and the session key that
 # signing in answers with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -34,7 +44,7 @@ keep_key() (
 	printf '%s' "$out" | sed -n 's/.*"sessionKey":"\([A-Za-z0-9_-]*\)".*/\1/p' >"$jar.key"
 	printf '%s\n' "$out"
 )
-req() { curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
+req() { enter; curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 sign_in() {
 	for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 1; done

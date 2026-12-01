@@ -80,6 +80,16 @@ port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
 for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 1; done
 jar=/root/jar elevated=/root/elevated-at
+# A fresh install hides the panel behind a secret entry path: a request
+# without the cookie that path sets gets a plain 404 (enough for the loop
+# above, which only waits for an answer). enter visits the path once for a
+# jar, and again once the jar was removed for a new sign-in; without an
+# entry it does nothing. The raw curl runs below send the jar's cookies.
+entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "${1:-$jar}" || curl -sk -c "${1:-$jar}" -b "${1:-$jar}" -o /dev/null "$base/$entry" || true
+}
 # A browser session is the cookie in the jar and the session key that setup
 # and sign-in answer with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -93,6 +103,7 @@ keep_key() (
 # is over 100 KB) does not fit in one command-line argument.
 req() {
 	local a=() body=""
+	enter
 	while [ $# -gt 0 ]; do
 		if [ "$1" = -d ] && [ $# -gt 1 ]; then
 			body=$(mktemp)
