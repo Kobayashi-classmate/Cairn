@@ -113,7 +113,9 @@ function onOpenAutoFocus(event: Event) {
       <form class="flex flex-col gap-4" novalidate @submit.prevent="submit">
         <div class="flex flex-col gap-2">
           <AlertDialogTitle class="text-title">{{ t('auth.stepUp.title') }}</AlertDialogTitle>
-          <AlertDialogDescription class="m-0 text-muted-foreground">{{ t('auth.stepUp.intro') }}</AlertDialogDescription>
+          <AlertDialogDescription class="m-0 text-muted-foreground">
+            {{ askCode ? t('auth.stepUp.introCode') : t('auth.stepUp.intro') }}
+          </AlertDialogDescription>
         </div>
         <Notice v-if="errorText" tone="destructive" role="alert">{{ errorText }}</Notice>
         <FormField id="step-up-password" :label="t('common.field.password')" :error="errors.password">
