@@ -126,10 +126,14 @@ test('updates: checked; automatic security updates off and on again', async ({ p
   if (original.autoUpdates.available) {
     const auto = page.getByRole('switch', { name: t(lang, 'host.updates.auto') })
     await auto.click()
+    // The switch shows the new value at once and stays disabled until the
+    // page has the server's state again: a quick second click cannot send
+    // the same change twice (a first run did, see NOTES).
+    await expect(auto).toBeDisabled()
+    await expect(auto).toHaveAttribute('aria-checked', String(!original.autoUpdates.enabled))
     await expect.poll(async () => (await s.call('GET', '/host')).body.autoUpdates.enabled, { timeout: 120_000, intervals: [3000] }).toBe(!original.autoUpdates.enabled)
-    // The switch shows the new state once the task is done (a first run
-    // clicked a switch that still showed the old state, see NOTES).
-    await expect(auto).toHaveAttribute('aria-checked', String(!original.autoUpdates.enabled), { timeout: 30_000 })
+    await expect(auto).toBeEnabled({ timeout: 30_000 })
+    await expect(auto).toHaveAttribute('aria-checked', String(!original.autoUpdates.enabled))
     await auto.click()
     await expect.poll(async () => (await s.call('GET', '/host')).body.autoUpdates.enabled, { timeout: 120_000, intervals: [3000] }).toBe(original.autoUpdates.enabled)
   }

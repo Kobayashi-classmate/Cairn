@@ -3,7 +3,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { Download, RefreshCw, ShieldCheck } from '@lucide/vue'
+import { Download, LoaderCircle, RefreshCw, ShieldCheck } from '@lucide/vue'
 import { checkUpdates, installUpdates, setAutoUpdates, type HostUpdate, type HostView } from '@/api/host'
 import type { Job } from '@/api/jobs'
 import Card from '@/components/common/Card.vue'
@@ -18,14 +18,17 @@ import { confirmAction } from '@/composables/useConfirmDialog'
 import { launchJob } from '@/jobs/dock'
 
 // Package updates of the system: check, install (all or security only) and
-// automatic security updates. Each is a job in the job dock.
-const props = defineProps<{ view: HostView; canManage: boolean }>()
-const emit = defineEmits<{ changed: [] }>()
+// automatic security updates. Each is a job in the job dock; afterwards the
+// page reloads its view (`reload`).
+const props = defineProps<{ view: HostView; canManage: boolean; reload: () => Promise<void> }>()
 
 const { t } = useI18n()
 const search = ref('')
-/** An update job runs; the buttons wait for it. */
+/** An update job runs, or the page reloads after it; the buttons and the switch wait. */
 const busy = ref(false)
+/** The automatic updates value being saved, shown until the page has the server's state again. */
+const autoSaving = ref<boolean | null>(null)
+const autoEnabled = computed(() => autoSaving.value ?? props.view.autoUpdates.enabled)
 
 const updates = computed(() => props.view.updates)
 const securityCount = computed(() => updates.value.packages.filter((pkg) => pkg.security).length)
@@ -34,17 +37,20 @@ const sourceWarnings = computed(() => updates.value.sources.filter((source) => s
 
 async function run(start: () => Promise<Job>, rethrow = false) {
   busy.value = true
+  const done = () => {
+    busy.value = false
+    autoSaving.value = null
+  }
   try {
     const job = await launchJob(start, {
       rethrow,
-      onFinished: () => {
-        busy.value = false
-        emit('changed')
-      },
+      // Free the controls only once the page shows the outcome, so a stale
+      // view does not invite the same change again.
+      onFinished: () => void props.reload().finally(done),
     })
-    if (!job) busy.value = false
+    if (!job) done()
   } catch (err) {
-    busy.value = false
+    done()
     throw err
   }
 }
@@ -65,6 +71,8 @@ function install(securityOnly: boolean) {
 }
 
 function toggleAuto(enabled: boolean) {
+  if (busy.value) return
+  autoSaving.value = enabled
   void run(() => setAutoUpdates(enabled))
 }
 
@@ -86,7 +94,7 @@ const columns = computed<ColumnDef<HostUpdate>[]>(() => [
       </template>
     </Notice>
 
-    <Card flush>
+    <Card flush :description="t('host.updates.intro')">
       <template #title>
         <span class="font-normal">
           <template v-if="updates.checkedAt">
@@ -113,12 +121,15 @@ const columns = computed<ColumnDef<HostUpdate>[]>(() => [
         <div class="flex flex-wrap items-center gap-3">
           <Switch
             id="host-auto-updates"
-            :model-value="view.autoUpdates.enabled"
+            :model-value="autoEnabled"
             :disabled="!canManage || !view.autoUpdates.available || busy"
             aria-describedby="host-auto-updates-hint"
             @update:model-value="toggleAuto"
           />
-          <label for="host-auto-updates" class="cursor-pointer text-detail font-medium">{{ t('host.updates.auto') }}</label>
+          <label for="host-auto-updates" class="flex cursor-pointer items-center gap-2 text-detail font-medium">
+            {{ t('host.updates.auto') }}
+            <LoaderCircle v-if="autoSaving !== null" class="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
+          </label>
         </div>
         <p id="host-auto-updates-hint" class="m-0 text-xs text-muted-foreground">
           {{ view.autoUpdates.available ? t('host.updates.autoHint', { tool: view.autoUpdates.tool }) : t('errors.host.updates_unavailable') }}
@@ -135,7 +146,7 @@ const columns = computed<ColumnDef<HostUpdate>[]>(() => [
       :search-placeholder="t('host.updates.search')"
       :search-text="(pkg) => [pkg.name, pkg.from, pkg.to].join(' ')"
       :empty-title="updates.checkedAt ? t('host.updates.none') : t('host.updates.never')"
-      :empty-text="updates.checkedAt ? undefined : t('host.updates.neverText')"
+      :empty-text="updates.checkedAt ? t('host.updates.noneText') : t('host.updates.neverText')"
       :min-width="600"
       :initial-sort="[{ id: 'name', desc: false }]"
     >

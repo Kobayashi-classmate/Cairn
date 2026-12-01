@@ -236,7 +236,7 @@ onBeforeUnmount(() => {
 
         <GeneralPanel v-if="tab === 'general'" :view="view" :can-manage="canManage" :rebooting="rebooting" @changed="load" @reboot="reboot" />
         <SwapPanel v-else-if="tab === 'swap'" :view="view" :can-manage="canManage" @changed="load" />
-        <UpdatesPanel v-else-if="tab === 'updates'" :view="view" :can-manage="canManage" @changed="load" />
+        <UpdatesPanel v-else-if="tab === 'updates'" :view="view" :can-manage="canManage" :reload="load" />
       </template>
 
       <div v-else-if="tab !== 'sources'" class="grid gap-4 lg:grid-cols-2" aria-hidden="true">

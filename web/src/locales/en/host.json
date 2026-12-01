@@ -77,7 +77,8 @@
   "updates": {
     "checked": "Last checked",
     "never": "Not checked yet",
-    "neverText": "Check for updates to see what can be installed.",
+    "neverText": "Check for updates to list the installed packages that have a newer version.",
+    "intro": "Only installed packages with a newer version are listed. The panel's own package (updated from Settings) and updates the package manager holds back are left out.",
     "check": "Check now",
     "installSecurity": "Install security updates ({count})",
     "installAll": "Install all ({count})",
@@ -88,11 +89,12 @@
     "installAllShort": "Install all updates",
     "auto": "Install security updates automatically",
     "autoHint": "Uses {tool} with the distribution's defaults.",
-    "none": "Everything is up to date",
+    "none": "The system is up to date",
+    "noneText": "There are no updates to install for the installed packages.",
     "search": "Search packages",
     "security": "Security",
-    "from": "Installed",
-    "to": "Available",
+    "from": "Current version",
+    "to": "New version",
     "sourceWarning": {
       "in_use_behind": "The {role} source in use is behind the official one, so not every update may show.",
       "in_use_unusable": "The {role} source in use did not answer or has no package index."

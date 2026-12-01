@@ -77,7 +77,8 @@
   "updates": {
     "checked": "上次检查：",
     "never": "尚未检查",
-    "neverText": "检查更新后，这里会列出可以安装的软件包。",
+    "neverText": "检查更新后，这里会列出有新版本的已安装软件包。",
+    "intro": "只列出有新版本的已安装软件包。面板自己的软件包（在“设置”中更新）和包管理器保留不升级的软件包不在其中。",
     "check": "立即检查",
     "installSecurity": "安装安全更新（{count}）",
     "installAll": "全部安装（{count}）",
@@ -88,11 +89,12 @@
     "installAllShort": "安装全部更新",
     "auto": "自动安装安全更新",
     "autoHint": "使用 {tool} 和发行版的默认设置。",
-    "none": "所有软件包都是最新的",
+    "none": "系统已是最新",
+    "noneText": "已安装的软件包没有可以安装的更新。",
     "search": "搜索软件包",
     "security": "安全",
-    "from": "已安装",
-    "to": "可更新到",
+    "from": "当前版本",
+    "to": "新版本",
     "sourceWarning": {
       "in_use_behind": "当前使用的{role}软件源落后于官方源，可能看不到全部更新。",
       "in_use_unusable": "当前使用的{role}软件源没有响应，或没有软件包索引。"
