@@ -65,6 +65,7 @@
     "label": "Terminal colour scheme",
     "cairn": "Cairn (default)",
     "darkOnly": "Dark only",
+    "preview": "Preview: {name}",
     "note": "Schemes with a light and a dark version follow the panel's mode. Only Cairn's colours are checked to stay readable; the others keep their authors' colours.",
     "saveFailed": "Could not save the terminal colour scheme to your account."
   },
