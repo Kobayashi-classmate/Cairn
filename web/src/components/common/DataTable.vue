@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
+import { useJobDockStore } from '@/stores/jobDock'
 import EmptyState from './EmptyState.vue'
 import ErrorState from './ErrorState.vue'
 import Notice from './Notice.vue'
@@ -24,9 +25,10 @@ import './dataTable'
 
 // A list page's table (interface spec, sections 6, 7 and 9): a search box
 // and the page's filters on top, sortable headers, optional row selection
-// with a bulk-action bar that appears only while rows are selected, its own
-// horizontal scroll container, skeleton rows while loading, and the empty
-// and error states in place of the rows.
+// with a bulk-action bar that appears only while rows are selected (it
+// sticks to the bottom of the window, or of the drawer, while the end of
+// the table is out of view), its own horizontal scroll container, skeleton
+// rows while loading, and the empty and error states in place of the rows.
 //
 // Cells render through `cell-<column id>` slots (with { row, value }) or the
 // column's own `cell` function.
@@ -193,6 +195,12 @@ function clearSelection() {
   selection.value = []
 }
 
+// The bulk bar stays clear of the job dock in the bottom corner: above it,
+// as the toasts are (on phones the dock spans the width). While an overlay
+// is open the dock moves aside, and a bar in a drawer keeps the drawer's bottom.
+const dock = useJobDockStore()
+const bulkBottom = computed(() => (dock.height > 0 && !dock.aside ? `${dock.height + 24}px` : '0px'))
+
 function ariaSort(column: Column<T, unknown>): 'ascending' | 'descending' | 'none' | undefined {
   if (!column.getCanSort()) return undefined
   const sorted = column.getIsSorted()
@@ -223,7 +231,7 @@ function rowLabel(row: T): string {
 
 <template>
   <div
-    :class="cn('flex min-w-0 flex-col', !flat && 'overflow-hidden rounded-lg border bg-card', props.class)"
+    :class="cn('flex min-w-0 flex-col', !flat && 'overflow-clip rounded-lg border bg-card', props.class)"
   >
     <div
       v-if="showToolbar || $slots.toolbar"
@@ -398,13 +406,18 @@ function rowLabel(row: T): string {
       </table>
     </div>
 
+    <!-- Sticky, so a long list need not be scrolled to its end; the
+         ancestors clip with overflow-clip, which (unlike overflow-hidden)
+         leaves the window as the box it sticks in. On phones the actions
+         scroll sideways in one row instead of filling the screen. -->
     <div
       v-if="selectable && selection.length > 0"
       role="region"
       :aria-label="t('common.table.bulkLabel')"
-      class="flex flex-wrap items-center gap-2 border-t bg-muted/60 px-4 py-2.5"
+      class="sticky z-10 flex items-center gap-2 border-t bg-muted px-4 py-2.5 max-sm:overflow-x-auto sm:flex-wrap [&>*]:shrink-0"
+      :style="{ bottom: bulkBottom }"
     >
-      <span class="me-auto text-detail font-medium" role="status">
+      <span class="me-auto text-detail font-medium whitespace-nowrap" role="status">
         {{ t('common.table.selected', { count: selection.length }, selection.length) }}
       </span>
       <slot name="bulk" :rows="selectedRows" :keys="selection" :clear="clearSelection" />

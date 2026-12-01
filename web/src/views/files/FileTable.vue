@@ -210,7 +210,7 @@ const toolButton = 'max-md:size-11'
 
 <template>
   <section
-    class="relative min-w-0 overflow-hidden rounded-lg border bg-card"
+    class="relative min-w-0 overflow-clip rounded-lg border bg-card"
     :aria-label="t('files.folderLabel', { path: absolutePath(root, path) })"
     @dragenter="onDragEnter"
     @dragover="onDragOver"

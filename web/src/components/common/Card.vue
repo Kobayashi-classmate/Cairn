@@ -23,7 +23,7 @@ const heading = computed(() => `h${props.level}`)
 </script>
 
 <template>
-  <section :class="cn('min-w-0 overflow-hidden rounded-lg border bg-card text-card-foreground', props.class)">
+  <section :class="cn('min-w-0 overflow-clip rounded-lg border bg-card text-card-foreground', props.class)">
     <header
       v-if="title || $slots.title || $slots.actions"
       class="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b px-4 py-2.5 md:px-[18px]"
