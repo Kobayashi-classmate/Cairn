@@ -7,7 +7,7 @@ An open-source control panel for Linux servers.
 > A *cairn* is a pile of stones raised by passing hikers, one stone at a time. Each one stands on its own, and together they mark the trail.
 > Cairn works the same way: every server runs its own complete, independent panel. Linking the panels to manage them together is planned.
 
-**Status: not released yet.** The features of the first two milestones (P0, the platform, and P1, web hosting) are implemented, and the interface has been rebuilt. No version has been released; a full acceptance test on real machines is being prepared. Until then, build the packages yourself (see [Installation](#installation)) and use them on test servers only.
+**Status: release candidate.** The features of the first two milestones (P0, the platform, and P1, web hosting) are implemented and have passed a full acceptance test on real machines. The first release candidate, 0.1.0-rc.1, is published as a pre-release: try it on test servers and report what you find (see [Installation](#installation)).
 
 ## Available now
 
@@ -36,7 +36,17 @@ Designed, not implemented:
 
 ## Installation
 
-No version has been released, so there is nothing to download yet. To try Cairn now, build the packages on a machine with Docker (every build step runs in a container):
+Each release comes with an installer script, `install.sh`. Release candidates are pre-releases, so name the version:
+
+```sh
+curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.1.0-rc.1/install.sh | sudo sh -s -- --version 0.1.0-rc.1
+```
+
+Once a stable version is out, `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` installs the newest one without `--version`.
+
+The script checks the release's signed checksum list, installs the package with apt-get or dnf without adding a package repository (`--with-repo` adds Cairn's signed repository instead), asks for the panel's default language (`--lang en|zh-CN`), and switches the firewall on after showing which ports stay open and which listening ones close (`--no-firewall` skips this). At a terminal it asks first and switches the firewall off again unless you confirm from a new SSH connection that you can still log in. It ends with the one-time link that creates the first administrator. Later versions are installed through the panel's online update; to be offered the next release candidates rather than stable versions only, set the update channel to beta under Settings › Cloud.
+
+To build the packages yourself instead, use a machine with Docker (every build step runs in a container):
 
 ```sh
 make build package                # amd64; add ARCH=arm64 for arm64
@@ -51,8 +61,6 @@ sudo cairn setup-link                         # prints the one-time link that cr
 ```
 
 The panel listens on HTTPS on a port picked at installation. Installing the package by hand leaves the firewall alone; the panel's Firewall page switches it on.
-
-Releases will come with an installer script, `install.sh`. It checks the release's signed checksum list, installs the package with apt-get or dnf without adding a package repository (`--with-repo` adds Cairn's signed repository instead), asks for the panel's default language (`--lang en|zh-CN`), and switches the firewall on after showing which ports stay open and which listening ones close (`--no-firewall` skips this). At a terminal it asks first and switches the firewall off again unless you confirm from a new SSH connection that you can still log in. Later versions are installed through the panel's online update.
 
 ## Security
 
