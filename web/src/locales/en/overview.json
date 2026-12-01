@@ -88,6 +88,9 @@
     },
     "sites": {
       "failed": "{count} site failed to apply its last change. | {count} sites failed to apply their last change."
+    },
+    "firewall": {
+      "off": "The firewall is off, so incoming connections are not filtered."
     }
   },
   "noticeAction": {
@@ -95,6 +98,7 @@
     "certs": "View certificates",
     "backups": "View backups",
     "sites": "View sites",
+    "firewall": "View firewall",
     "default": "Open"
   }
 }

@@ -88,6 +88,9 @@
     },
     "sites": {
       "failed": "有 {count} 个网站最近一次修改没有生效。"
+    },
+    "firewall": {
+      "off": "防火墙未启用，入站连接不受限制。"
     }
   },
   "noticeAction": {
@@ -95,6 +98,7 @@
     "certs": "查看证书",
     "backups": "查看备份",
     "sites": "查看网站",
+    "firewall": "查看防火墙",
     "default": "打开"
   }
 }

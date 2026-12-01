@@ -577,7 +577,9 @@ func (m *Module) syncSSH(ctx context.Context, missing []int) {
 	}
 }
 
-// Summarize implements module.Summarizer: whether the firewall is on.
+// Summarize implements module.Summarizer: whether the firewall is on. While
+// it is off, and no change of it waits for confirmation, a notice at the
+// top of the overview says so as well.
 func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (module.Summary, error) {
 	if !can(Read) {
 		return module.Summary{}, nil
@@ -602,5 +604,9 @@ func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (mo
 	default:
 		c.Code, c.Status, c.Params = "firewall.off", module.StatusWarn, map[string]any{"backend": st.Backend}
 	}
-	return module.Summary{Checks: []module.Check{c}}, nil
+	sum := module.Summary{Checks: []module.Check{c}}
+	if c.Code == "firewall.off" && st.Pending == nil {
+		sum.Notices = []module.Check{c}
+	}
+	return sum, nil
 }

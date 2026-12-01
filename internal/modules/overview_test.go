@@ -201,3 +201,56 @@ func TestOverviewAndSiteSummaries(t *testing.T) {
 		t.Fatal("notice of a module that is off")
 	}
 }
+
+// While the firewall is off, a notice at the top of the overview says so,
+// besides the security card's row; not while a change of the firewall
+// waits for confirmation, and only to those who may read the firewall.
+func TestOverviewNoticeFirewallOff(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	off := helperapi.FirewallStatus{Backend: "nftables", Installed: true, Systemd: true}
+	e.helper.respond(helperapi.ActionFirewallStatus, off)
+
+	ov := admin.expect(admin.do("GET", "/api/v1/overview", nil), 200, "")
+	n := findCode(ov.body["notices"], "firewall.off")
+	if n == nil || n["status"] != "warn" || n["route"] != "firewall" || n["params"].(map[string]any)["backend"] != "nftables" {
+		t.Fatalf("notice: %v", ov.body["notices"])
+	}
+	if c := findCode(ov.body["checks"], "firewall.off"); c == nil || c["status"] != "warn" {
+		t.Fatalf("check: %v", ov.body["checks"])
+	}
+
+	// A change waits for confirmation (turning it off, say): the row only.
+	pending := off
+	pending.Pending = &helperapi.FirewallPending{ID: "p1", Kind: "disable", Expires: time.Now().Add(time.Minute).Unix()}
+	e.helper.respond(helperapi.ActionFirewallStatus, pending)
+	ov = admin.expect(admin.do("GET", "/api/v1/overview", nil), 200, "")
+	if findCode(ov.body["notices"], "firewall.off") != nil || findCode(ov.body["checks"], "firewall.off") == nil {
+		t.Fatalf("pending change: %v", ov.body)
+	}
+
+	// On, or not manageable here: no notice.
+	for _, st := range []helperapi.FirewallStatus{
+		{Backend: "nftables", Installed: true, Systemd: true, Enabled: true, Loaded: true},
+		{Backend: "nftables", Installed: true, Systemd: true, Enabled: true},
+		{Backend: "nftables", Installed: true, Systemd: true, Conflict: "ufw"},
+		{Installed: true, Systemd: true},
+	} {
+		e.helper.respond(helperapi.ActionFirewallStatus, st)
+		ov = admin.expect(admin.do("GET", "/api/v1/overview", nil), 200, "")
+		if slices.ContainsFunc(codesOf(ov.body["notices"]), func(c string) bool { return strings.HasPrefix(c, "firewall.") }) {
+			t.Errorf("%+v: notices %v", st, ov.body["notices"])
+		}
+	}
+
+	// A token sees it with firewall.read only.
+	e.helper.respond(helperapi.ActionFirewallStatus, off)
+	admin.elevate("")
+	for perm, want := range map[string]bool{"firewall.read": true, "sites.read": false} {
+		tok := admin.expect(admin.do("POST", "/api/v1/me/tokens", map[string]any{"name": perm, "permissions": []string{perm}, "expiresInDays": 1}), 201, "")
+		r := e.bearer(tok.body["token"].(string), "GET", "/api/v1/overview", nil)
+		if r.status != 200 || (findCode(r.body["notices"], "firewall.off") != nil) != want {
+			t.Errorf("token with %s: %d %v", perm, r.status, r.body["notices"])
+		}
+	}
+}
