@@ -13,10 +13,11 @@ import (
 // The firewall: Cairn keeps its own rules (port rules, trusted and blocked
 // addresses, ping, port forwards) and renders them into the backend the
 // system uses: firewalld (policies of its own), ufw (rules tagged with a
-// comment) or nftables (a table of its own). The panel port is always
-// allowed, and the SSH ports are too unless an administrator limited or
-// closed SSH access (FirewallSSHAccess). A change from the panel is rolled
-// back after 60 seconds unless it is confirmed over a new connection.
+// comment) or nftables (a table of its own). The panel's port and the SSH
+// ports are always allowed, unless an administrator limited or closed
+// access to them (FirewallPanelAccess, FirewallSSHAccess). A change from
+// the panel is rolled back after 60 seconds unless it is confirmed over a
+// new connection.
 const (
 	ActionFirewallStatus        = "firewall.status"         // synchronous
 	ActionFirewallRuleSet       = "firewall.rule.set"       // synchronous: add (no id) or change a rule
@@ -30,6 +31,7 @@ const (
 	ActionFirewallRollback      = "firewall.rollback"       // synchronous: undo a pending change now
 	ActionFirewallSSHSync       = "firewall.ssh.sync"       // synchronous: let through SSH ports the rules miss
 	ActionFirewallSSHAccess     = "firewall.ssh.access"     // synchronous: who may reach the SSH ports
+	ActionFirewallPanelAccess   = "firewall.panel.access"   // synchronous: who may reach the panel's port
 	ActionFirewallEnable        = "firewall.enable"         // operation: may install the backend
 	ActionFirewallDisable       = "firewall.disable"        // operation
 	ActionFirewallPlan          = "firewall.plan"           // synchronous: what switching it on would open and close
@@ -77,6 +79,11 @@ const (
 	// hosts reach SSH, so limiting SSH access would not hold; they are
 	// listed ("rules") for the administrator to remove first.
 	CodeFirewallSSHElsewhere = "firewall.ssh_elsewhere"
+	// CodeFirewallPanelElsewhere is the same for the panel's port.
+	CodeFirewallPanelElsewhere = "firewall.panel_elsewhere"
+	// CodeFirewallPanelSelf: with panel access limited this way, the
+	// caller's own address ("address") could no longer reach the panel.
+	CodeFirewallPanelSelf = "firewall.panel_self_block"
 )
 
 // Limits.
@@ -220,6 +227,12 @@ type FirewallStatus struct {
 	SSHMissing []int `json:"sshMissing,omitempty"`
 	// SSHAccess is who may reach the SSH ports from other hosts.
 	SSHAccess FirewallSSHAccess `json:"sshAccess"`
+	// PanelAccess is who may reach the panel's port from other hosts.
+	PanelAccess FirewallPanelAccess `json:"panelAccess"`
+	// PanelPorts are the ports the panel's rule covers: PanelPort, and
+	// while a change of the panel's port waits for confirmation, the one
+	// it moves from as well.
+	PanelPorts []int `json:"panelPorts"`
 }
 
 // FirewallSSHAccess limits who may reach the SSH ports from other hosts:
@@ -253,6 +266,17 @@ func (a FirewallSSHAccess) Validate() error {
 	}
 	return nil
 }
+
+// FirewallPanelAccess limits who may reach the panel's port from other
+// hosts, the way FirewallSSHAccess does for SSH and with the same modes:
+// every host, only Sources, or no other host (the panel is then reached
+// from this host itself, through an SSH tunnel). This host and trusted
+// addresses always may. It goes with the panel to a new port, and is set
+// only while the firewall is on.
+type FirewallPanelAccess FirewallSSHAccess
+
+// Validate implements the helper's request validation hook.
+func (a FirewallPanelAccess) Validate() error { return FirewallSSHAccess(a).Validate() }
 
 // FirewallSSHSync is the answer to ActionFirewallSSHSync: the SSH ports it
 // let through (none when nothing was missing).

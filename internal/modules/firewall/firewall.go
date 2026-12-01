@@ -136,6 +136,8 @@ func (m *Module) Routes(r *api.Router) {
 		doc("Block or allow ping (confirm within 60 s)"), change)
 	r.Handle("PUT /api/v1/firewall/ssh-access", m.sshAccess, api.Require(Manage), api.StepUp(), api.Body(helperapi.FirewallSSHAccess{}),
 		doc("Let every host, only some sources or no other host reach SSH; only while the firewall is on (confirm within 60 s)"), change)
+	r.Handle("PUT /api/v1/firewall/panel-access", m.panelAccess, api.Require(Manage), api.StepUp(), api.Body(helperapi.FirewallPanelAccess{}),
+		doc("Let every host, only some sources or no other host reach the panel; only while the firewall is on (confirm within 60 s)"), change)
 	r.Handle("POST /api/v1/firewall/confirm", m.confirm, api.Require(Manage), api.Body(confirmRequest{}),
 		doc("Keep a pending change; must arrive over a connection opened after the change"), api.Returns(200, struct{}{}))
 	r.Handle("POST /api/v1/firewall/rollback", m.rollback, api.Require(Manage), api.Body(confirmRequest{}),
@@ -163,7 +165,8 @@ func helperError(err error) error {
 	switch he.Code {
 	case helperapi.CodeFirewallNotFound:
 		return api.NewError(http.StatusNotFound, he.Code, he.Params)
-	case "validation.invalid", helperapi.CodeFirewallDenyNeedsSrc, helperapi.CodeFirewallOverlap, helperapi.CodeFirewallSelfBlock:
+	case "validation.invalid", helperapi.CodeFirewallDenyNeedsSrc, helperapi.CodeFirewallOverlap, helperapi.CodeFirewallSelfBlock,
+		helperapi.CodeFirewallPanelSelf:
 		return api.NewError(http.StatusBadRequest, he.Code, he.Params)
 	}
 	return api.NewError(http.StatusConflict, he.Code, he.Params)
@@ -378,6 +381,58 @@ func (m *Module) sshAccess(w http.ResponseWriter, r *http.Request) error {
 	return m.apply(w, r, helperapi.ActionFirewallSSHAccess, "firewall.ssh_access", q, params)
 }
 
+// panelAccess limits who may reach the panel's port from other hosts, or
+// lifts the limit. Kept only once confirmed over a new connection: one the
+// browser that asked for it could open under the new rules. The helper
+// refuses a setting under which this browser's address could not.
+func (m *Module) panelAccess(w http.ResponseWriter, r *http.Request) error {
+	var q helperapi.FirewallPanelAccess
+	if err := api.DecodeJSON(r, &q); err != nil {
+		return err
+	}
+	for i, s := range q.Sources {
+		q.Sources[i] = strings.TrimSpace(s)
+	}
+	if err := q.Validate(); err != nil {
+		return validation(err)
+	}
+	params := map[string]any{"mode": q.Mode}
+	if len(q.Sources) > 0 {
+		params["sources"] = strings.Join(q.Sources, ", ")
+	}
+	return m.apply(w, r, helperapi.ActionFirewallPanelAccess, "firewall.panel_access", q, params)
+}
+
+// panelAccessEvents are the notifications of a confirmed change of panel
+// access.
+var panelAccessEvents = map[string]string{
+	helperapi.SSHAccessClosed:  events.FirewallPanelClosed,
+	helperapi.SSHAccessSources: events.FirewallPanelLimited,
+	helperapi.SSHAccessOpen:    events.FirewallPanelOpened,
+}
+
+// announcePanelAccess tells every administrator who may reach the panel
+// now, once a change of it was kept: closing it changes how everyone gets
+// in.
+func (m *Module) announcePanelAccess(r *http.Request, st helperapi.FirewallStatus, tx string) {
+	typ, ok := panelAccessEvents[st.PanelAccess.Mode]
+	if !ok {
+		return
+	}
+	ports := make([]string, len(st.PanelPorts))
+	for i, p := range st.PanelPorts {
+		ports[i] = strconv.Itoa(p)
+	}
+	if len(ports) == 0 {
+		ports = []string{strconv.Itoa(st.PanelPort)}
+	}
+	params := map[string]any{"user": modutil.ActorOf(r).Username, "ports": strings.Join(ports, ", ")}
+	if len(st.PanelAccess.Sources) > 0 {
+		params["sources"] = strings.Join(st.PanelAccess.Sources, ", ")
+	}
+	m.Events.Publish(events.Event{Type: typ, Level: events.Warning, Params: params, DedupeKey: "firewall.panel_access:" + tx})
+}
+
 // sshAccessEvents are the notifications of a confirmed change of SSH access.
 var sshAccessEvents = map[string]string{
 	helperapi.SSHAccessClosed:  events.FirewallSSHClosed,
@@ -434,9 +489,12 @@ func (m *Module) confirm(w http.ResponseWriter, r *http.Request) error {
 		return helperError(err)
 	}
 	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "firewall.confirm", "ok", map[string]any{"pending": q.ID, "kind": st.Pending.Kind})
-	if st.Pending.Kind == "ssh.access" {
-		// The status read above already has the change in place.
+	// The status read above already has the change in place.
+	switch st.Pending.Kind {
+	case "ssh.access":
 		m.announceSSHAccess(r, st, q.ID)
+	case "panel.access":
+		m.announcePanelAccess(r, st, q.ID)
 	}
 	return api.WriteJSON(w, http.StatusOK, struct{}{})
 }

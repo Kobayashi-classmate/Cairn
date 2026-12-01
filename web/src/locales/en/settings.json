@@ -73,6 +73,86 @@
     "readOnly": "Your role can view these settings but not change them.",
     "saved": "Settings saved."
   },
+  "panelPort": {
+    "title": "The panel's port",
+    "intro": "The panel listens on one port. After a move it listens on the new port only, and the old one stops working.",
+    "current": "The panel listens on port {port}:",
+    "new": "New port",
+    "random": "Random",
+    "randomLabel": "Suggest a free port",
+    "randomHint": "Any free port from 1024 up; Random picks one from {min} to {max} that nothing else uses.",
+    "invalid": "Enter a port from {min} to 65535.",
+    "samePort": "The panel already listens on port {port}.",
+    "securityGroup": "Open the new port in your cloud provider's security group (and any firewall in front of this server) before you move the panel.",
+    "submit": "Move the panel",
+    "confirmTitle": "Move the panel to port {port}?",
+    "confirmText": "The panel restarts and listens only at the address below; port {old} stops working. Open TCP port {port} in your cloud provider's security group first. This page then opens the new address, which must load within {minutes} minutes, or the panel goes back to port {old} by itself. You sign in again there.",
+    "confirmTunnel": "You reach the panel through a tunnel: forward port {port} the same way before you continue.",
+    "movingTitle": "Moving the panel to port {port}",
+    "movingText": "The panel restarts on port {port}. This page opens the new address in a moment; if it does not load, wait a few seconds and reload it, or accept the certificate warning your browser may show again.",
+    "movingUntil": "Unless the new address is opened by {time}, the panel goes back to port {old}",
+    "openNow": "Open the new address",
+    "step": {
+      "moved": "Moved",
+      "open": "Open the new address",
+      "kept": "Kept"
+    },
+    "pending": "The panel is moving to port {port}. Unless the move is confirmed from the new address by {time}, it goes back to port {old}.",
+    "rolledBack": "The move to port {port} was not confirmed from the new address in time, so the panel went back to port {old}. If a security group blocks port {port}, open it there before you try again."
+  },
+  "panelAccess": {
+    "title": "Who may reach the panel",
+    "intro": "Which hosts the firewall lets open the panel. This server itself and the firewall's trusted addresses always can.",
+    "mode": {
+      "open": "Every host",
+      "openHint": "The default: the panel can be reached from anywhere.",
+      "sources": "Only these addresses",
+      "sourcesHint": "Other hosts cannot open the panel. The list stays with the panel when it moves to another port.",
+      "closed": "No other host",
+      "closedHint": "Open the panel through an SSH tunnel to this server, for example: ssh -L {port}:127.0.0.1:{port} root@server, then https://localhost:{port}/"
+    },
+    "state": {
+      "open": "Every host can reach the panel",
+      "sources": "Only {sources} can reach the panel",
+      "closed": "Closed to other hosts"
+    },
+    "sources": "Allowed addresses",
+    "sourcesHint": "IP addresses or CIDR ranges, up to {max}. Your address, as the panel sees it, is {ip}: keep it among them.",
+    "firewallOff": "The firewall is off, so every host can reach the panel. Turn the firewall on to limit who can.",
+    "firewallOffKept": "The firewall is off, so every host can reach the panel. When it is turned on again, the earlier setting applies again: {state}.",
+    "openFirewall": "Go to the firewall",
+    "noPermission": "Changing this needs the permission to manage the firewall.",
+    "warningTitle": "Before you limit the panel",
+    "warning": {
+      "cut": "Other hosts can no longer open the panel (port {ports}). Connections already open stay up.",
+      "kept": "This server (127.0.0.1, ::1) and the firewall's trusted addresses are not affected. Your address is {ip}: a setting that would keep it out is refused.",
+      "tunnel": "From then on, open the panel through an SSH tunnel: ssh -L {port}:127.0.0.1:{port} root@server, then https://localhost:{port}/",
+      "console": "If the panel cannot be reached any more, log in through your cloud provider's console (VNC) and run as root: {command}",
+      "confirm": "After the change the browser checks over a new connection that the panel can still be reached; without that confirmation within 60 seconds, the previous setting comes back on its own."
+    },
+    "submit": "Apply",
+    "discard": "Discard",
+    "closeTitle": "Close the panel to other hosts?",
+    "closeText": "Other hosts can no longer open the panel (port {ports}); open connections stay up. Reach it through an SSH tunnel to this server (ssh -L {port}:127.0.0.1:{port}). If it cannot be reached at all, run the command below as root on your cloud provider's console. Unless this browser confirms the change within 60 seconds, the panel is opened again.",
+    "closeSubmit": "Close the panel",
+    "limitTitle": "Limit the panel to these addresses?",
+    "limitText": "Only {sources} can open the panel (port {ports}) from other hosts; open connections stay up. If it cannot be reached any more, run the command below as root on your cloud provider's console. Unless this browser confirms the change within 60 seconds, the previous setting comes back.",
+    "limitSubmit": "Limit the panel",
+    "summary": {
+      "open": "Panel open to every host",
+      "sources": "Panel limited to {sources}",
+      "closed": "Panel closed to other hosts"
+    }
+  },
+  "panelMoved": {
+    "title": "The panel moved",
+    "confirming": "Confirming the new address…",
+    "kept": "The panel now listens on port {port}; port {old} is closed. Sign in again on this address.",
+    "gone": "There is no move to confirm here any more: it was confirmed already, or it was not confirmed in time and the panel went back to port {old}.",
+    "failed": "The move could not be confirmed: {error}. Unless it is confirmed in time, the panel goes back to port {old}.",
+    "none": "There is nothing to confirm on this page.",
+    "signIn": "Sign in"
+  },
   "stepUp": {
     "title": "Re-authenticate for sensitive operations",
     "description": "Opening a terminal, managing users, downloading backups and other sensitive operations ask you to confirm your identity again: with the code from your authenticator app when two-step verification is on, otherwise with your password. One confirmation lasts 10 minutes. API tokens can never perform them.",

@@ -10,6 +10,7 @@ import KeyValueRow from '@/components/common/KeyValueRow.vue'
 import StatusDot from '@/components/common/StatusDot.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
 import type { Tone } from '@/lib/tone'
+import { alwaysOpenText } from './labels'
 
 // Basic settings: how the firewall stands, ping, IPv4 forwarding and the
 // rules on the system that the panel did not make.
@@ -32,17 +33,8 @@ const state = computed<{ tone: Tone; text: string }>(() => {
   return view.loaded ? { tone: 'success', text: t('firewall.state.enabled') } : { tone: 'warning', text: t('firewall.state.notLoaded') }
 })
 
-const alwaysOpen = computed(() => {
-  const named = {
-    ssh: props.view.sshPorts.map((port) => `${port}/tcp`).join(', '),
-    panel: `${props.view.panelPort}/tcp`,
-    sources: (props.view.sshAccess.sources ?? []).join(', '),
-  }
-  // Limited on the SSH page: SSH is no longer open to everyone.
-  if (props.view.sshAccess.mode === 'closed') return t('firewall.basic.alwaysOpenPanel', named)
-  if (props.view.sshAccess.mode === 'sources') return t('firewall.basic.alwaysOpenLimited', named)
-  return t('firewall.basic.alwaysOpenValue', named)
-})
+// Limited on the SSH page or in the panel settings: no longer open to everyone.
+const alwaysOpen = computed(() => alwaysOpenText(props.view))
 
 const blockPing = computed({
   get: () => props.view.blockPing,

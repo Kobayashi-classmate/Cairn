@@ -75,7 +75,9 @@
     },
     "system": {
       "test": "Test message",
-      "job_failed": "Task failed"
+      "job_failed": "Task failed",
+      "panel_port": "Panel moved to another port",
+      "panel_port_rolled_back": "Panel moved back to its old port"
     },
     "cloud": {
       "announcement": "Official message"
@@ -101,7 +103,10 @@
       "rollback_failed": "Firewall rollback failed",
       "ssh_closed": "SSH closed to other hosts",
       "ssh_limited": "SSH limited to some addresses",
-      "ssh_opened": "SSH open to every host again"
+      "ssh_opened": "SSH open to every host again",
+      "panel_closed": "Panel closed to other hosts",
+      "panel_limited": "Panel limited to some addresses",
+      "panel_opened": "Panel open to every host again"
     }
   },
   "channel": {

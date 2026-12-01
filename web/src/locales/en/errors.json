@@ -375,7 +375,15 @@
       "protected": "Port {port} is kept for SSH or the panel, which always stay reachable, so it cannot be used here.",
       "forward_taken": "Another forward already listens on port {port}.",
       "rollback_failed": "The change could not be rolled back: {detail}. Its rules are still in force.",
-      "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first: {rules}"
+      "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first: {rules}",
+      "panel_elsewhere": "Rules not made by the panel let other hosts reach the panel's port, so limiting it here would not hold. Remove them first: {rules}",
+      "panel_self_block": "Your address {address} could no longer reach the panel. Add it to the allowed addresses or to the trusted addresses first, or make this change from the server itself (through an SSH tunnel)."
+    },
+    "panel": {
+      "port_invalid": "Port {port} cannot be the panel's port.",
+      "port_in_use": "Port {port} is already in use.",
+      "port_no_free": "No free port is left from {min} to {max}; enter one yourself.",
+      "port_elsewhere": "The move can only be confirmed from the new address, on port {port}."
     },
     "ssh": {
       "config_invalid": "The SSH configuration is not valid: {output}",
@@ -590,7 +598,28 @@
     "no_pending": "There is no change waiting for confirmation (it was rolled back or has expired).",
     "forward_taken": "Another forward already listens on this port.",
     "rollback_failed": "The change could not be rolled back; its rules are still in force.",
-    "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first."
+    "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first.",
+    "panel_elsewhere": "Rules not made by the panel let other hosts reach the panel's port, so limiting it here would not hold. Remove them first.",
+    "panel_self_block": "Your own address could no longer reach the panel."
+  },
+  "panel": {
+    "port_invalid": "This port cannot be the panel's port.",
+    "port_in_use": "This port is already in use.",
+    "port_pending": "The panel is moving to another port already; wait until the move is confirmed or rolled back.",
+    "port_no_pending": "There is no move of the panel to confirm (it was confirmed already, or rolled back).",
+    "port_no_free": "No free port is left to suggest; enter one yourself.",
+    "port_elsewhere": "The move can only be confirmed from the new address.",
+    "portInvalid": {
+      "privileged": "Port {port} is below 1024, which the panel cannot listen on.",
+      "current": "The panel already listens on port {port}.",
+      "web": "Port {port} is the web server's."
+    },
+    "portInUse": {
+      "listener": "Another program listens on port {port}.",
+      "ssh": "Port {port} is an SSH port.",
+      "app": "An app or a layer-4 proxy uses port {port}.",
+      "forward": "A port forward takes port {port}."
+    }
   },
   "ssh": {
     "not_installed": "The SSH server is not installed.",

@@ -84,8 +84,11 @@ type Sites struct {
 	Family string
 	// Root prefixes every path ("" means /; tests).
 	Root string
-	// PanelPort is the panel's own port, never given to apps or streams.
-	PanelPort int
+	// PanelPort is the panel's own port, never given to apps or streams;
+	// PanelPorts, when set, tells the panel's ports at the moment instead
+	// (two while a move of the panel waits for confirmation).
+	PanelPort  int
+	PanelPorts func() []int
 	// Firewall opens a stream's port while it is enabled (nil: leave the
 	// firewall alone).
 	Firewall *Firewall
@@ -145,6 +148,27 @@ func RegisterSites(r *Registry, o *Ops, st *Sites) {
 }
 
 func (st *Sites) path(p string) string { return filepath.Join(st.Root, p) }
+
+// panelPorts are the panel's ports now, the one cairn-web listens on first.
+func (st *Sites) panelPorts() []int {
+	if st.PanelPorts != nil {
+		if ports := st.PanelPorts(); len(ports) > 0 {
+			return ports
+		}
+	}
+	if validPort(st.PanelPort) {
+		return []int{st.PanelPort}
+	}
+	return nil
+}
+
+// panelPort is the port cairn-web listens on (0: unknown).
+func (st *Sites) panelPort() int {
+	if ports := st.panelPorts(); len(ports) > 0 {
+		return ports[0]
+	}
+	return 0
+}
 
 func siteErr(code string, params map[string]any) error {
 	return &helperapi.Error{Code: code, Params: params}

@@ -146,7 +146,7 @@ func TestSSHRandomPortNoneFree(t *testing.T) {
 
 func TestSelinuxOtherPorts(t *testing.T) {
 	list := "http_port_t tcp 80, 10080-10082\nssh_port_t tcp 10081\nfoo_port_t udp 10090\nunreserved_port_t tcp 1024-32767\nbar_port_t tcp 9999-10000\n"
-	got := selinuxOtherPorts(list, 10000, 10100)
+	got := selinuxOtherPorts(list, "ssh_port_t", 10000, 10100)
 	var ports []int
 	for p := range got {
 		ports = append(ports, p)

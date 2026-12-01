@@ -89,6 +89,9 @@
       "other": "一项防火墙修改",
       "ssh": {
         "access": "SSH 对外访问的修改"
+      },
+      "panel": {
+        "access": "一次面板访问的修改"
       }
     },
     "unconfirmedTitle": "变更未确认",
@@ -113,10 +116,14 @@
   },
   "enable": {
     "title": "开启防火墙？",
-    "text": "防火墙（{backend}）会拦截端口规则以外的所有入站连接。SSH {ssh} 和面板 {panel} 保持开放。",
     "submit": "开启",
-    "textClosed": "防火墙（{backend}）会拦截端口规则以外的所有入站连接。面板 {panel} 保持开放；SSH {ssh} 按 SSH 页面的设置，继续对其他主机关闭。",
-    "textSources": "防火墙（{backend}）会拦截端口规则以外的所有入站连接。面板 {panel} 保持开放；SSH {ssh} 按 SSH 页面的设置，只对 {sources} 开放。"
+    "lead": "防火墙（{backend}）会拦截端口规则以外的所有入站连接。",
+    "panelOpen": "面板 {panel} 保持开放。",
+    "panelSources": "面板 {panel} 按面板设置，只对 {panelSources} 开放。",
+    "panelClosed": "面板 {panel} 按面板设置，继续对其他主机关闭（经 SSH 隧道访问）。",
+    "sshOpen": "SSH {ssh} 保持开放。",
+    "sshSources": "SSH {ssh} 按 SSH 页面的设置，只对 {sshSources} 开放。",
+    "sshClosed": "SSH {ssh} 按 SSH 页面的设置，继续对其他主机关闭。"
   },
   "disable": {
     "title": "关闭防火墙？",
@@ -215,7 +222,19 @@
     "incoming": "入站连接",
     "incomingValue": "没有规则允许的一律拒绝",
     "alwaysOpen": "始终放行",
-    "alwaysOpenValue": "SSH {ssh} · 面板 {panel}",
+    "always": {
+      "ssh": "SSH {ssh}",
+      "sshSources": "SSH {ssh} 仅对 {sshSources}",
+      "panel": "面板 {panel}",
+      "panelSources": "面板 {panel} 仅对 {panelSources}",
+      "none": "无",
+      "closed": "{list}（{closed}）",
+      "closedWho": {
+        "ssh": "SSH 已对外关闭",
+        "panel": "面板已对外关闭",
+        "both": "SSH 和面板都已对外关闭"
+      }
+    },
     "clientIp": "你的地址",
     "ping": "Ping",
     "pingHint": "不回应 ICMP 回显请求。修改后同样需要确认。",
@@ -223,9 +242,7 @@
     "ipForward": "IPv4 转发",
     "on": "已开启",
     "off": "未开启",
-    "ipForwardHint": "转发到其他主机时需要开启。面板会为这些转发开启它；最后一条删除后，如果当初是面板开启的，就会再关闭。",
-    "alwaysOpenPanel": "面板 {panel}（SSH 已对外关闭）",
-    "alwaysOpenLimited": "面板 {panel} · SSH {ssh} 仅对 {sources}"
+    "ipForwardHint": "转发到其他主机时需要开启。面板会为这些转发开启它；最后一条删除后，如果当初是面板开启的，就会再关闭。"
   },
   "external": {
     "title": "不是面板创建的规则（{count}）",
@@ -241,5 +258,8 @@
   },
   "sshClosed": "SSH（{ports}）已对外关闭：只有本机和受信任的地址能连接。可以在 SSH 页面修改。",
   "sshLimited": "SSH（{ports}）只对 {sources} 开放。可以在 SSH 页面修改。",
-  "sshAccessLink": "SSH 对外访问"
+  "sshAccessLink": "SSH 对外访问",
+  "panelClosed": "面板（{ports}）已对外关闭：只有本机和受信任的地址能访问。可以在面板设置里修改。",
+  "panelLimited": "面板（{ports}）只对 {sources} 开放。可以在面板设置里修改。",
+  "panelAccessLink": "面板访问"
 }

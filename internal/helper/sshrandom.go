@@ -108,17 +108,17 @@ func (s *SSH) portsTaken(ctx context.Context) map[int]bool {
 	mark(sshDetect(ctx, s.Root).Ports...)
 	mark(sshStatePorts(s.StateDir)...)
 	if s.Firewall != nil {
-		mark(s.Firewall.PanelPort)
+		mark(s.Firewall.panelPorts()...)
 		forwarded, _ := s.Firewall.portsClaimed(sshRandomMin, sshRandomMax)
 		for p := range forwarded {
 			taken[p] = true
 		}
 	}
 	if s.Sites != nil {
-		mark(s.Sites.PanelPort)
+		mark(s.Sites.panelPorts()...)
 		mark(s.Sites.appAndStreamPorts()...)
 	}
-	for p := range s.selinuxTaken(ctx) {
+	for p := range selinuxTaken(ctx, s.Root, "ssh_port_t", sshRandomMin, sshRandomMax) {
 		taken[p] = true
 	}
 	return taken
@@ -201,26 +201,27 @@ func localPortRange(root string) (lo, hi int, ok bool) {
 	return lo, hi, err1 == nil && err2 == nil && lo <= hi
 }
 
-// selinuxTaken are the ports of the random range SELinux gives another
-// service than SSH: sshd could not bind them, and a move there is refused
-// (labelPort). Without SELinux, or without semanage to ask, it is empty;
-// the move then checks the port once semanage is installed.
-func (s *SSH) selinuxTaken(ctx context.Context) map[int]bool {
+// selinuxTaken are the ports in lo-hi that SELinux gives a service of its
+// own, other than the one of the port type own (with "ssh_port_t", the
+// ports sshd could not bind: a move there is refused, see labelPort).
+// Without SELinux, or without semanage to ask, it is empty; an SSH move
+// then checks the port once semanage is installed.
+func selinuxTaken(ctx context.Context, root, own string, lo, hi int) map[int]bool {
 	mode, err := queryCommand(ctx, "getenforce")
-	if err != nil || strings.TrimSpace(mode) == "Disabled" || !fileExists(s.path("/usr/sbin/semanage")) {
+	if err != nil || strings.TrimSpace(mode) == "Disabled" || !fileExists(filepath.Join(root, "/usr/sbin/semanage")) {
 		return nil
 	}
 	list, err := queryCommand(ctx, "/usr/sbin/semanage", "port", "-l", "-n")
 	if err != nil {
 		return nil
 	}
-	return selinuxOtherPorts(list, sshRandomMin, sshRandomMax)
+	return selinuxOtherPorts(list, own, lo, hi)
 }
 
 // selinuxOtherPorts reads "semanage port -l" as selinuxPortType does: the
-// TCP ports in lo-hi with a type of their own other than ssh_port_t (a port
-// that also has ssh_port_t is sshd's).
-func selinuxOtherPorts(list string, lo, hi int) map[int]bool {
+// TCP ports in lo-hi with a type of their own other than own (a port that
+// also has own is its service's; own "" counts every type).
+func selinuxOtherPorts(list, own string, lo, hi int) map[int]bool {
 	other, ssh := map[int]bool{}, map[int]bool{}
 	for _, line := range strings.Split(list, "\n") {
 		f := strings.Fields(strings.ReplaceAll(line, ",", " "))
@@ -233,7 +234,7 @@ func selinuxOtherPorts(list string, lo, hi int) map[int]bool {
 				continue
 			}
 			for p := max(a, lo); p <= min(b, hi); p++ {
-				if f[0] == "ssh_port_t" {
+				if own != "" && f[0] == own {
 					ssh[p] = true
 				} else {
 					other[p] = true

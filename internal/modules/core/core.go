@@ -163,6 +163,7 @@ func (m *Module) Routes(r *api.Router) {
 		api.Returns(200, modulesResponse{}))
 	r.Handle("PUT /api/v1/modules/{id}", m.setModule, api.Require(authz.SettingsManage), api.StepUp(),
 		settingsDoc("Turn an optional module on or off"), api.Body(moduleRequest{}), api.Returns(200, moduleResponse{}))
+	m.panelPortRoutes(r)
 }
 
 // loginResponse documents both shapes of a successful POST /auth/login.

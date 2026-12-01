@@ -34,9 +34,10 @@ import (
 // (firewalld on EL, ufw on Ubuntu, a table of Cairn's own in nftables on
 // Debian).
 //
-// The panel port is always allowed, and so are the SSH ports (see sshDetect)
-// unless an administrator limited SSH access to some sources or closed it
-// to other hosts (fwConfig.SSHAccess). A change from the panel is rolled
+// The panel's port and the SSH ports (see sshDetect) are always allowed,
+// unless an administrator limited access to them to some sources or closed
+// them to other hosts (fwConfig.PanelAccess, fwConfig.SSHAccess). A change
+// from the panel is rolled
 // back after 60 seconds unless it is confirmed. The change is written down
 // as pending and its rollback timer started before the first rule changes,
 // and the timer is a unit of its own: the rollback happens even if the
@@ -48,8 +49,11 @@ type Firewall struct {
 	// Software installs the backend when it is missing (nil: never).
 	Software *Software
 	// Default is the platform profile's firewall: none | ufw | firewalld.
-	Default    string
+	Default string
+	// PanelPort is the panel's port; PanelPorts, when set, tells the
+	// panel's ports at the moment instead (see PanelPort.Ports).
 	PanelPort  int
+	PanelPorts func() []int
 	Executable string
 	// Root prefixes system paths (tests).
 	Root string
@@ -86,6 +90,10 @@ type fwConfig struct {
 	// goes with the SSH ports wherever they move. See sshAccess.
 	SSHAccess  string   `json:"sshAccess,omitempty"`
 	SSHSources []string `json:"sshSources,omitempty"`
+	// PanelAccess and PanelSources are the same for the panel's port: they
+	// go with the panel to a new port. See panelAccess.
+	PanelAccess  string   `json:"panelAccess,omitempty"`
+	PanelSources []string `json:"panelSources,omitempty"`
 	// Lost is set when the state file was found empty: the rules and
 	// addresses on record are gone, so the panel leaves a running ufw or
 	// firewalld alone (its rules Cairn wrote are not on record either, and
@@ -122,6 +130,8 @@ type fwRender struct {
 	// a backend that lets through what its own rules do not drop (the
 	// zones of firewalld) drops them for every source not let in before.
 	SSHLimited []string
+	// PanelLimited are the panel's ports, the same way.
+	PanelLimited []string
 }
 
 // fwBackend is one way of enforcing the configuration.
@@ -197,6 +207,7 @@ func RegisterFirewall(r *Registry, o *Ops, f *Firewall) {
 	})
 	Register(r, helperapi.ActionFirewallSSHAccess, f.setSSHAccess)
 	Register(r, helperapi.ActionFirewallPlan, f.planFor)
+	Register(r, helperapi.ActionFirewallPanelAccess, f.setPanelAccess)
 	locks := func(helperapi.FirewallEnableRequest) []string { return []string{"firewall", LockPkg} }
 	RegisterOp(r, o, helperapi.ActionFirewallEnable, OpSpec[helperapi.FirewallEnableRequest]{Locks: locks,
 		Run: func(ctx context.Context, c helperapi.Caller, q helperapi.FirewallEnableRequest, log io.Writer) (any, error) {
@@ -300,6 +311,7 @@ func (cfg fwConfig) clone() fwConfig {
 	out.SSHSeen = slices.Clone(cfg.SSHSeen)
 	out.SSHKeep = slices.Clone(cfg.SSHKeep)
 	out.SSHSources = slices.Clone(cfg.SSHSources)
+	out.PanelSources = slices.Clone(cfg.PanelSources)
 	return out
 }
 
@@ -321,6 +333,38 @@ func (cfg fwConfig) sshAccess() helperapi.FirewallSSHAccess {
 
 // openSSH lets every host reach the SSH ports.
 func (cfg *fwConfig) openSSH() { cfg.SSHAccess, cfg.SSHSources = "", nil }
+
+// panelAccess is who may reach the panel's port from other hosts, read as
+// sshAccess reads SSH's.
+func (cfg fwConfig) panelAccess() helperapi.FirewallPanelAccess {
+	return helperapi.FirewallPanelAccess(fwConfig{SSHAccess: cfg.PanelAccess, SSHSources: cfg.PanelSources}.sshAccess())
+}
+
+// openPanel lets every host reach the panel's port.
+func (cfg *fwConfig) openPanel() { cfg.PanelAccess, cfg.PanelSources = "", nil }
+
+// panelPorts are the ports the panel takes connections on now: the one
+// cairn-web listens on first, then, while a move of the panel waits for
+// confirmation, the other one.
+func (f *Firewall) panelPorts() []int {
+	if f.PanelPorts != nil {
+		if ports := f.PanelPorts(); len(ports) > 0 {
+			return ports
+		}
+	}
+	if f.PanelPort > 0 {
+		return []int{f.PanelPort}
+	}
+	return nil
+}
+
+// panelPort is the port cairn-web listens on (0: unknown).
+func (f *Firewall) panelPort() int {
+	if ports := f.panelPorts(); len(ports) > 0 {
+		return ports[0]
+	}
+	return 0
+}
 
 // Backends ----------------------------------------------------------------
 
@@ -465,29 +509,33 @@ func portStrings(ports []int) []string {
 	return out
 }
 
-// protected returns the rules that are always there: the panel port, and
-// the SSH ports for whoever SSH access lets in. While SSH access is closed
-// there is no SSH rule at all, and the firewall's default (deny) holds for
-// the SSH ports as for any port nothing opens: only this host (loopback)
-// and trusted addresses reach them, and connections already made stay up.
-func (f *Firewall) protected(ssh []int, access helperapi.FirewallSSHAccess) []helperapi.FirewallRule {
+// protected returns the rules that are always there: the panel's ports for
+// whoever panel access lets in, and the SSH ports for whoever SSH access
+// lets in. While access to either is closed there is no rule for it at all,
+// and the firewall's default (deny) holds for its ports as for any port
+// nothing opens: only this host (loopback) and trusted addresses reach
+// them, and connections already made stay up.
+func (f *Firewall) protected(ssh []int, access helperapi.FirewallSSHAccess, panel helperapi.FirewallPanelAccess) []helperapi.FirewallRule {
 	var rules []helperapi.FirewallRule
 	if len(ssh) > 0 && access.Mode != helperapi.SSHAccessClosed {
 		rules = append(rules, helperapi.FirewallRule{ID: helperapi.OwnerSSH, Action: helperapi.FirewallAllow, Protocol: helperapi.ProtoTCP,
 			Ports: portStrings(ssh), Sources: slices.Clone(access.Sources), Owner: helperapi.OwnerSSH})
 	}
-	if f.PanelPort > 0 {
+	if ports := f.panelPorts(); len(ports) > 0 && panel.Mode != helperapi.SSHAccessClosed {
 		rules = append(rules, helperapi.FirewallRule{ID: helperapi.OwnerPanel, Action: helperapi.FirewallAllow, Protocol: helperapi.ProtoTCP,
-			Ports: []string{strconv.Itoa(f.PanelPort)}, Owner: helperapi.OwnerPanel})
+			Ports: portStrings(ports), Sources: slices.Clone(panel.Sources), Owner: helperapi.OwnerPanel})
 	}
 	return rules
 }
 
 func (f *Firewall) render(cfg fwConfig, ssh []int) fwRender {
-	access := cfg.sshAccess()
-	r := fwRender{Rules: append(f.protected(ssh, access), cfg.Rules...), Addresses: cfg.Addresses, BlockPing: cfg.BlockPing, Forwards: cfg.Forwards}
+	access, panel := cfg.sshAccess(), cfg.panelAccess()
+	r := fwRender{Rules: append(f.protected(ssh, access, panel), cfg.Rules...), Addresses: cfg.Addresses, BlockPing: cfg.BlockPing, Forwards: cfg.Forwards}
 	if access.Mode != helperapi.SSHAccessOpen && len(ssh) > 0 {
 		r.SSHLimited = portStrings(ssh)
+	}
+	if ports := f.panelPorts(); panel.Mode != helperapi.SSHAccessOpen && len(ports) > 0 {
+		r.PanelLimited = portStrings(ports)
 	}
 	return r
 }
@@ -510,6 +558,11 @@ func coversPort(r helperapi.FirewallRule, port int) bool {
 // from the panel or SSH, and trusted addresses overlapping blocked ones:
 // backends order rules differently, so the result must not depend on it.
 func (f *Firewall) check(cfg fwConfig, remote string, ssh []int) error {
+	return f.checkFor(cfg, remote, ssh, f.panelPorts())
+}
+
+// checkFor is check with the panel on the ports panel.
+func (f *Firewall) checkFor(cfg fwConfig, remote string, ssh, panel []int) error {
 	type entry struct {
 		p    netip.Prefix
 		text string
@@ -554,7 +607,7 @@ func (f *Firewall) check(cfg fwConfig, remote string, ssh []int) error {
 	if len(cfg.Rules) > helperapi.FirewallMaxRules || len(cfg.Addresses) > helperapi.FirewallMaxRules {
 		return fwErr("validation.invalid", map[string]any{"field": "rules", "rule": "count"})
 	}
-	if err := checkForwards(cfg.Forwards, append(slices.Clone(ssh), f.PanelPort)); err != nil {
+	if err := checkForwards(cfg.Forwards, append(slices.Clone(ssh), panel...)); err != nil {
 		return err
 	}
 	ip, err := netip.ParseAddr(remote)
@@ -567,7 +620,10 @@ func (f *Firewall) check(cfg fwConfig, remote string, ssh []int) error {
 			return fwErr(helperapi.CodeFirewallSelfBlock, map[string]any{"address": remote})
 		}
 	}
-	keep := append(portStrings(ssh), strconv.Itoa(f.PanelPort))
+	if err := panelReaches(cfg, ip, remote); err != nil {
+		return err
+	}
+	keep := append(portStrings(ssh), portStrings(panel)...)
 	for _, r := range denyRules {
 		hit := false
 		for _, s := range r.Sources {
@@ -1031,8 +1087,11 @@ type fwEnable struct {
 	keepSSH []int
 	// openSSH lets every host reach SSH again where an administrator had
 	// limited or closed SSH access (install time: whoever installs works
-	// over SSH and must be able to log in again afterwards).
-	openSSH bool
+	// over SSH and must be able to log in again afterwards), and openPanel
+	// the panel (whoever installs opens the setup link from their own
+	// computer).
+	openSSH   bool
+	openPanel bool
 }
 
 // Enable switches the firewall on (installing the backend when needed)
@@ -1053,7 +1112,7 @@ func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, l
 	// 80 and 443 opened on an empty rule set (the first-run wizard): what
 	// adding that rule would do.
 	if !c.PeerRoot {
-		o.confirm, o.window, o.keepSSH, o.openSSH = true, 0, nil, false
+		o.confirm, o.window, o.keepSSH, o.openSSH, o.openPanel = true, 0, nil, false, false
 	}
 	if o.window == 0 {
 		o.window = fwConfirm
@@ -1100,6 +1159,10 @@ func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, l
 		_, _ = fmt.Fprintln(log, "SSH access was limited in the panel before; every host may reach SSH again.")
 		cfg.openSSH()
 	}
+	if o.openPanel && cfg.panelAccess().Mode != helperapi.SSHAccessOpen {
+		_, _ = fmt.Fprintln(log, "Access to the panel was limited before; every host may reach the panel again.")
+		cfg.openPanel()
+	}
 	ssh := f.sshRemember(ctx, &cfg, o.keepSSH...)
 	cfg.Enabled, cfg.Backend = true, sys.backend
 	if err := f.check(cfg, c.Remote, ssh.ports); err != nil {
@@ -1119,6 +1182,13 @@ func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, l
 	case access.Mode == helperapi.SSHAccessSources:
 		_, _ = fmt.Fprintf(log, "SSH (%s) is open only to %s, as set in the panel.\n", strings.Join(portStrings(ssh.ports), ","),
 			strings.Join(access.Sources, ", "))
+	}
+	switch access, ports := cfg.panelAccess(), strings.Join(portStrings(f.panelPorts()), ","); {
+	case ports == "":
+	case access.Mode == helperapi.SSHAccessClosed:
+		_, _ = fmt.Fprintf(log, "The panel (%s) stays closed to other hosts, as set in the panel: it is reached from this server itself.\n", ports)
+	case access.Mode == helperapi.SSHAccessSources:
+		_, _ = fmt.Fprintf(log, "The panel (%s) is open only to %s, as set in the panel.\n", ports, strings.Join(access.Sources, ", "))
 	}
 	switch {
 	case ssh.unread != "":
@@ -1349,7 +1419,7 @@ func (f *Firewall) Status(ctx context.Context) helperapi.FirewallStatus {
 		f.Log.Warn("reading the firewall state failed", "err", err)
 	}
 	ssh := f.sshKept(ctx, cfg)
-	st := helperapi.FirewallStatus{Systemd: systemdRunning(), BlockPing: cfg.BlockPing, PanelPort: f.PanelPort, StateLost: cfg.Lost,
+	st := helperapi.FirewallStatus{Systemd: systemdRunning(), BlockPing: cfg.BlockPing, PanelPort: f.panelPort(), StateLost: cfg.Lost,
 		SSHPorts: ssh.ports, SSHUnread: ssh.unread != "", Rules: []helperapi.FirewallRule{}, Addresses: []helperapi.FirewallAddress{},
 		External: []string{}, LastRollback: cfg.LastRollback}
 	if st.SSHPorts == nil {
@@ -1357,8 +1427,9 @@ func (f *Firewall) Status(ctx context.Context) helperapi.FirewallStatus {
 	}
 	sys := f.detect(ctx, cfg)
 	st.Conflict = sys.conflict
-	st.SSHAccess = cfg.sshAccess()
-	st.Rules = append(append(st.Rules, f.protected(ssh.ports, st.SSHAccess)...), cfg.Rules...)
+	st.SSHAccess, st.PanelAccess = cfg.sshAccess(), cfg.panelAccess()
+	st.PanelPorts = append([]int{}, f.panelPorts()...)
+	st.Rules = append(append(st.Rules, f.protected(ssh.ports, st.SSHAccess, st.PanelAccess)...), cfg.Rules...)
 	st.Addresses = append(st.Addresses, cfg.Addresses...)
 	st.Forwards = append([]helperapi.FirewallForward{}, cfg.Forwards...)
 	st.IPForward = f.ipForwardOn()
@@ -1464,7 +1535,7 @@ func opens(r helperapi.FirewallRule, port int, udp bool) bool {
 // Plan describes the install-time setup; sshPorts are the SSH ports the
 // installer knows it is connected through.
 func (f *Firewall) Plan(ctx context.Context, sshPorts []int) (FirewallPlan, error) {
-	return f.plan(ctx, fwEnable{seedWeb: true, keepSSH: f.sessionPorts(sshPorts), openSSH: true})
+	return f.plan(ctx, fwEnable{seedWeb: true, keepSSH: f.sessionPorts(sshPorts), openSSH: true, openPanel: true})
 }
 
 // planFor answers ActionFirewallPlan: what switching the firewall on from
@@ -1500,11 +1571,14 @@ func (f *Firewall) plan(ctx context.Context, o fwEnable) (FirewallPlan, error) {
 	}
 	ssh := f.sshView(d, cfg)
 	plan.SSH, plan.SSHUnread = ssh.ports, ssh.unread != ""
-	access := cfg.sshAccess()
+	access, panel := cfg.sshAccess(), cfg.panelAccess()
 	if o.openSSH {
 		access = helperapi.FirewallSSHAccess{Mode: helperapi.SSHAccessOpen}
 	}
-	rules := f.protected(ssh.ports, access)
+	if o.openPanel {
+		panel = helperapi.FirewallPanelAccess{Mode: helperapi.SSHAccessOpen}
+	}
+	rules := f.protected(ssh.ports, access, panel)
 	if o.seedWeb && len(cfg.Rules) == 0 {
 		rules = append(rules, webRule(""))
 	}
@@ -1569,13 +1643,14 @@ func plainName(s string) string {
 // Setup enables the firewall at install time: the protected ports plus 80
 // and 443 (rules Cairn already has are left as they are). The SSH
 // connections the installer runs in stay possible whatever the detection
-// of the SSH ports finds, and SSH access limited in the panel before (a
-// state directory kept from an earlier installation) is lifted. Without
+// of the SSH ports finds, and SSH and panel access limited in the panel
+// before (a state directory kept from an earlier installation) are lifted.
+// Without
 // o.Confirm the firewall stays on at once (nil is returned); with it, the
 // pending change is returned and rolled back unless Confirm is called in
 // time.
 func (f *Firewall) Setup(ctx context.Context, log io.Writer, o FirewallSetup) (*helperapi.FirewallPending, error) {
-	e := fwEnable{confirm: o.Confirm, seedWeb: true, keepSSH: f.sessionPorts(o.SSHPorts), openSSH: true}
+	e := fwEnable{confirm: o.Confirm, seedWeb: true, keepSSH: f.sessionPorts(o.SSHPorts), openSSH: true, openPanel: true}
 	if o.Confirm {
 		e.window = fwSetupConfirm
 	}
@@ -1608,6 +1683,15 @@ func (f *Firewall) ActiveBackend(ctx context.Context) string {
 // Refresh re-applies the configuration while the firewall is on, after
 // the protected ports changed (the SSH port).
 func (f *Firewall) Refresh(ctx context.Context, log io.Writer) error {
+	return f.refresh(ctx, log, "the SSH ports")
+}
+
+// RefreshPanel is Refresh after the panel's ports changed.
+func (f *Firewall) RefreshPanel(ctx context.Context, log io.Writer) error {
+	return f.refresh(ctx, log, "the panel's port")
+}
+
+func (f *Firewall) refresh(ctx context.Context, log io.Writer, what string) error {
 	ctx = context.WithoutCancel(ctx)
 	unlock, err := f.lock()
 	if err != nil {
@@ -1630,7 +1714,7 @@ func (f *Firewall) Refresh(ctx context.Context, log io.Writer) error {
 	}
 	seen, keep := cfg.SSHSeen, cfg.SSHKeep
 	ssh := f.sshRemember(ctx, &cfg)
-	_, _ = fmt.Fprintf(log, "Updating the firewall (%s) for the SSH ports.\n", sys.backend)
+	_, _ = fmt.Fprintf(log, "Updating the firewall (%s) for %s.\n", sys.backend, what)
 	var out bytes.Buffer
 	actx, cancel := detached(ctx, fwApplyLimit)
 	defer cancel()

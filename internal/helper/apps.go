@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -190,7 +191,7 @@ func (st *Sites) checkAppPort(spec helperapi.SiteSpec) error {
 			return siteErr(helperapi.CodeAppPortTaken, map[string]any{"port": spec.App.Port, "stream": code})
 		}
 	}
-	if st.PanelPort == spec.App.Port {
+	if slices.Contains(st.panelPorts(), spec.App.Port) {
 		return siteErr(helperapi.CodeAppPortTaken, map[string]any{"port": spec.App.Port, "panel": true})
 	}
 	return nil
@@ -207,25 +208,27 @@ func (st *Sites) checkAppPort(spec helperapi.SiteSpec) error {
 // framework; the port guard (appguard.go) holds either way.
 func siteBindDeny(st *Sites) []string {
 	var states map[string]helperapi.SiteState
-	panelPort := 0
+	var panelPorts []int
 	if st != nil {
 		// Without the sites' states, the range and the panel's port.
 		states, _ = st.states()
-		panelPort = st.PanelPort
+		panelPorts = st.panelPorts()
 	}
-	return appPortDenies(states, panelPort)
+	return appPortDenies(states, panelPorts...)
 }
 
 // appPortDenies are SocketBindDeny properties for the range the panel gives
 // apps their ports from, every app's port outside it and the panel's own.
-func appPortDenies(states map[string]helperapi.SiteState, panelPort int) []string {
+func appPortDenies(states map[string]helperapi.SiteState, panelPorts ...int) []string {
 	out := []string{fmt.Sprintf("SocketBindDeny=tcp:%d-%d", helperapi.AppPortMin, helperapi.AppPortMax)}
 	seen := map[int]bool{}
 	var ports []int
-	add := func(p int) {
-		if p > 0 && (p < helperapi.AppPortMin || p > helperapi.AppPortMax) && !seen[p] {
-			seen[p] = true
-			ports = append(ports, p)
+	add := func(more ...int) {
+		for _, p := range more {
+			if p > 0 && (p < helperapi.AppPortMin || p > helperapi.AppPortMax) && !seen[p] {
+				seen[p] = true
+				ports = append(ports, p)
+			}
 		}
 	}
 	for _, s := range states {
@@ -233,7 +236,7 @@ func appPortDenies(states map[string]helperapi.SiteState, panelPort int) []strin
 			add(s.Spec.App.Port)
 		}
 	}
-	add(panelPort)
+	add(panelPorts...)
 	sort.Ints(ports)
 	for _, p := range ports {
 		out = append(out, fmt.Sprintf("SocketBindDeny=tcp:%d", p))
@@ -256,7 +259,7 @@ func (st *Sites) fpmPortsConf(states map[string]helperapi.SiteState) []byte {
 		"# PHP (and what it starts) may not listen on the ports of the panel's apps\n" +
 		"# or of the panel. The panel's pools listen on Unix sockets, left alone.\n" +
 		"# systemd enforces this only when built with its BPF framework.\n[Service]\n")
-	for _, l := range appPortDenies(states, st.PanelPort) {
+	for _, l := range appPortDenies(states, st.panelPorts()...) {
 		b.WriteString(l + "\n")
 	}
 	return []byte(b.String())

@@ -44,6 +44,14 @@ const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'auth.login.title' },
   },
   {
+    // The new address after the panel moved to another port: confirms the
+    // move (a token in the fragment), then asks to sign in again.
+    path: '/port-moved',
+    name: 'port-moved',
+    component: () => import('@/views/PortMovedView.vue'),
+    meta: { titleKey: 'settings.panelMoved.title' },
+  },
+  {
     // First-login wizard: a full page outside the main layout.
     path: '/welcome',
     name: 'welcome',

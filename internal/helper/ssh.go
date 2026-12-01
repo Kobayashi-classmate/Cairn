@@ -1082,7 +1082,7 @@ func (s *SSH) addPort(ctx context.Context, _ helperapi.Caller, q helperapi.SSHPo
 	if slices.Contains(current, q.Port) {
 		return nil, sshErr(helperapi.CodeSSHPortInvalid, map[string]any{"port": q.Port, "reason": "current"})
 	}
-	if s.Firewall != nil && q.Port == s.Firewall.PanelPort || s.listeningPorts()[q.Port] {
+	if s.Firewall != nil && slices.Contains(s.Firewall.panelPorts(), q.Port) || s.listeningPorts()[q.Port] {
 		return nil, sshErr(helperapi.CodeSSHPortInUse, map[string]any{"port": q.Port})
 	}
 	// A port forward takes the connections before sshd sees them.

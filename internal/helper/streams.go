@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -160,7 +161,7 @@ func (st *Sites) applyStream(ctx context.Context, _ helperapi.Caller, spec helpe
 			return nil, siteErr(helperapi.CodeStreamPortTaken, map[string]any{"port": spec.Port, "stream": code})
 		}
 	}
-	if spec.Port == st.PanelPort {
+	if slices.Contains(st.panelPorts(), spec.Port) {
 		return nil, siteErr(helperapi.CodeStreamPortTaken, map[string]any{"port": spec.Port, "panel": true})
 	}
 	prev, hadPrev := streams[spec.Code]

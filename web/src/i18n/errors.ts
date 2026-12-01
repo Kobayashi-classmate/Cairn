@@ -95,6 +95,13 @@ export function errorText(code: string, params: ErrorParams = {}): string | null
   if (code === 'ssh.key_invalid' && typeof params.reason === 'string' && te(`errors.ssh.keyInvalid.${params.reason}`)) {
     return t(`errors.ssh.keyInvalid.${params.reason}`)
   }
+  // Why a port cannot be the panel's.
+  if (code === 'panel.port_invalid' && typeof params.reason === 'string' && te(`errors.panel.portInvalid.${params.reason}`)) {
+    return t(`errors.panel.portInvalid.${params.reason}`, decorate(params))
+  }
+  if (code === 'panel.port_in_use' && typeof params.by === 'string' && te(`errors.panel.portInUse.${params.by}`)) {
+    return t(`errors.panel.portInUse.${params.by}`, decorate(params))
+  }
   if (code === 'ssh.selinux_port' && (params.type === 'semanage_missing' || params.type === 'semanage_failed')) {
     return t(`errors.ssh.selinux_${params.type}`, decorate(params))
   }

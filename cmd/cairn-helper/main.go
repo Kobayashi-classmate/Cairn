@@ -56,6 +56,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "panel" {
+		if err := runPanel(os.Args[2:], log); err != nil {
+			fmt.Fprintln(os.Stderr, "cairn panel:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "ssh" {
 		if err := runSSH(os.Args[2:], log); err != nil {
 			fmt.Fprintln(os.Stderr, "cairn ssh:", err)
@@ -153,7 +160,7 @@ func run(cfgPath, account string, log *slog.Logger) error {
 	helper.RegisterOpActions(reg, ops)
 	format, manager := packageTools(log)
 	helper.RegisterPkg(reg, ops, manager)
-	e, err := newEngines(cfg, manager, log)
+	e, err := newEngines(cfgPath, cfg, manager, log)
 	if err != nil {
 		return err
 	}
@@ -167,6 +174,7 @@ func run(cfgPath, account string, log *slog.Logger) error {
 	helper.RegisterLogs(reg, &helper.Logs{Software: e.software, Sites: e.sites, Cron: e.cron})
 	helper.RegisterFirewall(reg, ops, e.firewall)
 	helper.RegisterSSH(reg, ops, e.ssh)
+	helper.RegisterPanelPort(reg, e.panel)
 	helper.RegisterHost(reg, ops, e.host)
 	updater := &helper.Updater{
 		ConfigPath: cfgPath, StateDir: stateDir, Version: buildinfo.Version,
@@ -194,6 +202,12 @@ func run(cfgPath, account string, log *slog.Logger) error {
 	// give way to this version's; a pending SSH port change waits for a
 	// connection from outside. Neither holds up the first request.
 	go e.firewall.Startup(ctx)
+	// A move of the panel's port left pending the same way.
+	go func() {
+		if err := e.panel.Recover(ctx); err != nil {
+			log.Error("taking over the pending move of the panel's port failed", "err", err)
+		}
+	}()
 	e.ssh.Resume()
 	// The MySQL snippet of earlier releases gets the name the server reads
 	// last (it takes effect when the server restarts next).
@@ -221,9 +235,10 @@ type engines struct {
 	firewall *helper.Firewall
 	ssh      *helper.SSH
 	host     *helper.Host
+	panel    *helper.PanelPort
 }
 
-func newEngines(cfg config.Config, manager string, log *slog.Logger) (*engines, error) {
+func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Logger) (*engines, error) {
 	software, err := softwareEngine(manager, log)
 	if err != nil {
 		return nil, err
@@ -251,6 +266,11 @@ func newEngines(cfg config.Config, manager string, log *slog.Logger) (*engines, 
 	e.host = &helper.Host{StateDir: stateDir, Software: software, Log: log}
 	e.ssh = &helper.SSH{StateDir: stateDir, Files: e.files, Firewall: e.firewall, Software: software, Sites: e.sites, Service: "ssh",
 		Executable: e.firewall.Executable, Log: log}
+	// The panel's ports as they are at each moment: a move of the panel
+	// changes them, also from a process of its own (its rollback timer).
+	e.panel = &helper.PanelPort{ConfigPath: cfgPath, StateDir: stateDir, Firewall: e.firewall, Sites: e.sites,
+		Executable: e.firewall.Executable, Log: log}
+	e.firewall.PanelPorts, e.sites.PanelPorts = e.panel.Ports, e.panel.Ports
 	if p, _, err := platform.Detect(); err == nil {
 		e.firewall.Default = p.Firewall
 		if unit := p.Services["ssh"]; unit != "" {
@@ -281,11 +301,33 @@ func runSSH(args []string, log *slog.Logger) error {
 		return err
 	}
 	_, manager := packageTools(slog.New(slog.DiscardHandler))
-	e, err := newEngines(cfg, manager, log)
+	e, err := newEngines(config.DefaultPath, cfg, manager, log)
 	if err != nil {
 		return err
 	}
 	return e.ssh.FinishPort(context.Background(), os.Stdout, true)
+}
+
+// runPanel is what the timer of a move of the panel's port runs:
+//
+//	cairn-helper panel port-rollback <tx>   (put the panel back on its old
+//	                                        port unless the move was confirmed)
+func runPanel(args []string, log *slog.Logger) error {
+	if os.Geteuid() != 0 || len(args) != 2 || args[0] != "port-rollback" || !helperapi.ValidPanelPortTxID(args[1]) {
+		return errors.New("usage (as root): cairn-helper panel port-rollback <tx>")
+	}
+	cfg, err := config.Load(config.DefaultPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	_, manager := packageTools(slog.New(slog.DiscardHandler))
+	e, err := newEngines(config.DefaultPath, cfg, manager, log)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return e.panel.Rollback(ctx, args[1])
 }
 
 // runFirewall is the firewall's command line, for the installer, the
@@ -298,16 +340,20 @@ func runSSH(args []string, log *slog.Logger) error {
 //	cairn-helper firewall confirm <tx>           (keep a change made with --confirm)
 //	cairn-helper firewall undo <tx>              (undo a pending change now)
 //	cairn-helper firewall rollback <tx>          (undo a change nobody confirmed in time)
-//	cairn-helper firewall recover                (take over a change left pending by a reboot)
+//	cairn-helper firewall recover                (take over a change left pending by a reboot,
+//	                                             and a move of the panel's port)
 //	cairn-helper firewall ssh-open               (let every host reach SSH again, at once;
 //	                                             from the console when SSH access was
 //	                                             limited and the panel cannot be reached)
+//	cairn-helper firewall panel-open             (let every host reach the panel again, at
+//	                                             once; from the console when access to the
+//	                                             panel was limited and it cannot be reached)
 //
 // --ssh-port is the server port of the SSH connection the installer runs
 // in (the fourth field of SSH_CONNECTION): it stays open whatever the
 // detection of the SSH ports finds.
 func runFirewall(args []string, log *slog.Logger) error {
-	const usage = "usage: cairn-helper firewall plan|setup [--ssh-port N] [--confirm] | confirm|undo|rollback <tx> | recover | ssh-open"
+	const usage = "usage: cairn-helper firewall plan|setup [--ssh-port N] [--confirm] | confirm|undo|rollback <tx> | recover | ssh-open | panel-open"
 	if os.Geteuid() != 0 {
 		return errors.New("the firewall commands run as root")
 	}
@@ -319,7 +365,7 @@ func runFirewall(args []string, log *slog.Logger) error {
 		return err
 	}
 	_, manager := packageTools(slog.New(slog.DiscardHandler))
-	e, err := newEngines(cfg, manager, log)
+	e, err := newEngines(config.DefaultPath, cfg, manager, log)
 	if err != nil {
 		return err
 	}
@@ -357,12 +403,18 @@ func runFirewall(args []string, log *slog.Logger) error {
 		if len(args) != 1 {
 			return errors.New(usage)
 		}
-		return e.firewall.Recover(ctx)
+		// The panel's first: rolled back, it brings the firewall along.
+		return errors.Join(e.panel.Recover(ctx), e.firewall.Recover(ctx))
 	case "ssh-open":
 		if len(args) != 1 {
 			return errors.New(usage)
 		}
 		return e.firewall.OpenSSH(ctx, os.Stdout)
+	case "panel-open":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		return e.firewall.OpenPanel(ctx, os.Stdout)
 	case "confirm", "undo", "rollback":
 		if len(args) != 2 || !helperapi.ValidFirewallTxID(args[1]) {
 			return errors.New(usage)
@@ -424,7 +476,7 @@ func runTask(args []string, log *slog.Logger) error {
 		return err
 	}
 	_, manager := packageTools(slog.New(slog.DiscardHandler))
-	e, err := newEngines(cfg, manager, log)
+	e, err := newEngines(config.DefaultPath, cfg, manager, log)
 	if err != nil {
 		return err
 	}

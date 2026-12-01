@@ -56,3 +56,68 @@ export function fetchCloudSettings(): Promise<CloudSettingsView> {
 export function saveCloudSettings(settings: CloudSettings): Promise<void> {
   return api.put<void>('/settings/cloud', settings)
 }
+
+/** A move of the panel to another port, waiting to be confirmed from the new address. */
+export interface PanelPortPending {
+  id: string
+  oldPort: number
+  newPort: number
+  /** Unix seconds; the panel goes back to the old port after this. */
+  expires: number
+  /** Who asked for the move. */
+  user?: string
+}
+
+/** The last move that was not confirmed in time and was rolled back. */
+export interface PanelPortRollback {
+  id: string
+  at: number
+  oldPort: number
+  newPort: number
+  user?: string
+}
+
+/** Where the panel listens. */
+export interface PanelPortStatus {
+  /** The port the panel listens on (the new one while a move waits). */
+  port: number
+  pending: PanelPortPending | null
+  lastRollback: PanelPortRollback | null
+}
+
+/** What a move answers: the move, and the token that confirms it from the new address. */
+export interface PanelMove {
+  pending: PanelPortPending
+  token: string
+}
+
+/** The lowest port the panel may listen on (it runs without the privilege for lower ones). */
+export const PANEL_PORT_MIN = 1024
+/** Where random ports are drawn from. */
+export const PANEL_RANDOM_MIN = 30000
+export const PANEL_RANDOM_MAX = 39999
+/** How long a move waits for its confirmation from the new address. */
+export const PANEL_MOVE_SECONDS = 120
+
+export function fetchPanelPort(): Promise<PanelPortStatus> {
+  return api.get<PanelPortStatus>('/settings/panel-port')
+}
+
+/** A free port to suggest; nothing changes. */
+export async function randomPanelPort(): Promise<number> {
+  return (await api.get<{ port: number }>('/settings/panel-port/random')).port
+}
+
+/**
+ * Moves the panel (`settings.manage`, step-up). It restarts on the new port
+ * right after answering; the move is rolled back unless confirmed from the
+ * new address in time (confirmPanelMove).
+ */
+export function movePanel(port: number): Promise<PanelMove> {
+  return api.put<PanelMove>('/settings/panel-port', { port })
+}
+
+/** Confirms a move from the new address; needs no session, only the move's token. */
+export function confirmPanelMove(id: string, token: string): Promise<void> {
+  return api.post<void>('/settings/panel-port/confirm', { id, token })
+}

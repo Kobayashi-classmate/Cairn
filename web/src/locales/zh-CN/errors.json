@@ -375,7 +375,15 @@
       "protected": "端口 {port} 留给 SSH 或面板使用，它们必须始终可以访问，因此这里不能使用。",
       "forward_taken": "已有转发在监听端口 {port}。",
       "rollback_failed": "这次修改未能回滚：{detail}。它的规则仍在生效。",
-      "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则：{rules}"
+      "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则：{rules}",
+      "panel_elsewhere": "有不是面板创建的规则放行了面板端口，在这里限制不会生效。请先删除这些规则：{rules}",
+      "panel_self_block": "你的地址 {address} 将无法再访问面板。请先把它加进允许的地址或受信任的地址，或者在服务器本机上（经 SSH 隧道）做这项修改。"
+    },
+    "panel": {
+      "port_invalid": "端口 {port} 不能用作面板端口。",
+      "port_in_use": "端口 {port} 已被占用。",
+      "port_no_free": "{min} 到 {max} 之间已经没有空闲端口，请自己填写一个。",
+      "port_elsewhere": "只能从新地址（端口 {port}）确认这次修改。"
     },
     "ssh": {
       "config_invalid": "SSH 配置无效：{output}",
@@ -590,7 +598,28 @@
     "no_pending": "没有等待确认的修改（已被撤销或已过期）。",
     "forward_taken": "已有转发在监听这个端口。",
     "rollback_failed": "这次修改未能回滚，它的规则仍在生效。",
-    "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则。"
+    "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则。",
+    "panel_elsewhere": "有不是面板创建的规则放行了面板端口，在这里限制不会生效。请先删除这些规则。",
+    "panel_self_block": "你自己的地址将无法再访问面板。"
+  },
+  "panel": {
+    "port_invalid": "这个端口不能用作面板端口。",
+    "port_in_use": "这个端口已被占用。",
+    "port_pending": "面板正在改端口，请等这次修改确认或退回之后再试。",
+    "port_no_pending": "没有需要确认的面板端口修改（可能已经确认过，或已经退回）。",
+    "port_no_free": "已经没有可推荐的空闲端口，请自己填写一个。",
+    "port_elsewhere": "只能从新地址确认这次修改。",
+    "portInvalid": {
+      "privileged": "端口 {port} 小于 1024，面板无法监听。",
+      "current": "面板已经在监听端口 {port}。",
+      "web": "端口 {port} 是网站服务器的端口。"
+    },
+    "portInUse": {
+      "listener": "已有其他程序在监听端口 {port}。",
+      "ssh": "端口 {port} 是 SSH 端口。",
+      "app": "有应用或四层代理在使用端口 {port}。",
+      "forward": "有端口转发占用了端口 {port}。"
+    }
   },
   "ssh": {
     "not_installed": "未安装 SSH 服务器。",

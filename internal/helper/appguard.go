@@ -61,7 +61,8 @@ import (
 // loads a slice made anew by its number. systemd's SocketBindDeny on the
 // panel's port (fpmPortsConf, siteBindDeny) only helps: after a
 // daemon-reload, systemd 257 no longer applies it to a running service
-// until that restarts.
+// until that restarts. While a move of the panel to another port waits for
+// confirmation, both ports are the panel's and both are guarded.
 
 const (
 	appGuardFile   = "/etc/cairn-firewall/appguard.nft"
@@ -189,7 +190,13 @@ func renderAppGuard(ports []guardedPort, nested bool) string {
 		b.WriteString("\t\ttcp flags & (fin | syn | rst | ack) == syn tcp dport " + strconv.Itoa(p.port) + " jump " + p.chain + "\n")
 	}
 	b.WriteString("\t}\n")
+	written := map[string]bool{}
 	for _, p := range ports {
+		// The panel's two ports while it moves share its chain.
+		if written[p.chain] {
+			continue
+		}
+		written[p.chain] = true
 		b.WriteString("\tchain " + p.chain + " {\n")
 		for _, l := range guardLevels(p.level, nested) {
 			b.WriteString("\t\tsocket cgroupv2 level " + strconv.Itoa(l) + " \"" + p.group + "\" return\n")
@@ -314,18 +321,20 @@ func validPort(p int) bool { return p >= 1 && p <= 65535 }
 // unit systemd has not loaded with its slice: the table would refuse its
 // own connections. The panel's port is left out while it is not known.
 func (st *Sites) portsToGuard(ctx context.Context, log io.Writer, states map[string]helperapi.SiteState, codes []string) ([]guardedPort, error) {
-	panel := validPort(st.PanelPort)
-	if !panel {
+	panel := st.panelPorts()
+	if len(panel) == 0 {
 		_, _ = fmt.Fprintf(log, "The panel's port is not guarded: the helper does not know it.\n")
 	}
-	if !panel && len(codes) == 0 {
+	if len(panel) == 0 && len(codes) == 0 {
 		return nil, nil
 	}
 	args := []string{"start"}
 	owners := map[int]int{}
-	if panel {
+	if len(panel) > 0 {
 		args = append(args, panelSlice)
-		owners[st.PanelPort]++
+		for _, p := range panel {
+			owners[p]++
+		}
 	}
 	for _, c := range codes {
 		args = append(args, appSlice(c))
@@ -335,15 +344,21 @@ func (st *Sites) portsToGuard(ctx context.Context, log io.Writer, states map[str
 		return nil, err
 	}
 	var ports []guardedPort
-	if panel {
-		why := "an app has the same port"
-		if owners[st.PanelPort] == 1 {
-			why = st.unguarded(ctx, panelUnit, panelSlice, panelSliceGroup)
-		}
-		if why == "" {
-			ports = append(ports, panelGuardPort(st.PanelPort))
-		} else {
-			_, _ = fmt.Fprintf(log, "The panel's port (%d) is not guarded: %s.\n", st.PanelPort, why)
+	if len(panel) > 0 {
+		placed, asked := "", false
+		for _, port := range panel {
+			why := "an app has the same port"
+			if owners[port] == 1 {
+				if !asked {
+					placed, asked = st.unguarded(ctx, panelUnit, panelSlice, panelSliceGroup), true
+				}
+				why = placed
+			}
+			if why == "" {
+				ports = append(ports, panelGuardPort(port))
+			} else {
+				_, _ = fmt.Fprintf(log, "The panel's port (%d) is not guarded: %s.\n", port, why)
+			}
 		}
 	}
 	for _, code := range codes {
@@ -498,10 +513,10 @@ func (st *Sites) portGuard(ctx context.Context, code, slice, group string) helpe
 // where systemd has cairn-web.
 func (st *Sites) PanelGuardStatus(ctx context.Context) helperapi.PanelGuardStatus {
 	s := helperapi.PanelGuardStatus{}
-	if !validPort(st.PanelPort) || !systemdRunning() {
+	if st.panelPort() == 0 || !systemdRunning() {
 		return s
 	}
-	s.Port = st.PanelPort
+	s.Port = st.panelPort()
 	if !fileExists(st.path(nftBinary)) {
 		s.Reason = helperapi.AppGuardNoNft
 		return s
@@ -518,7 +533,7 @@ func (st *Sites) PanelGuardStatus(ctx context.Context) helperapi.PanelGuardStatu
 	case slice != panelSlice:
 		return s
 	}
-	s.Guarded = guardJumps(ctx)[st.PanelPort] == panelChain
+	s.Guarded = guardJumps(ctx)[s.Port] == panelChain
 	return s
 }
 

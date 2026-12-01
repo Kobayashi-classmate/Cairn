@@ -99,7 +99,10 @@
     "settings": {
       "default_locale": "Changed the default language to {locale}",
       "cloud": "Changed the cloud service settings",
-      "step_up": "Changed re-authentication for sensitive operations"
+      "step_up": "Changed re-authentication for sensitive operations",
+      "panel_port": "Moved the panel to port {port}",
+      "panel_port_confirm": "Confirmed the move of the panel to port {port}",
+      "panel_port_rollback": "Put the panel back on port {port}: the move to port {unconfirmed} was not confirmed in time"
     },
     "notify": {
       "channel_create": "Added notification channel {name}",
@@ -242,7 +245,8 @@
       "forward_delete": "Deleted a port forward",
       "rollback": "Rolled back a firewall change",
       "ssh_ports": "Let SSH through the firewall on {ports} (moved outside the panel)",
-      "ssh_access": "Changed who can connect to SSH"
+      "ssh_access": "Changed who can connect to SSH",
+      "panel_access": "Changed who can reach the panel"
     },
     "ssh": {
       "key_add": "Authorized an SSH key for {user}",
@@ -358,6 +362,11 @@
         "open": "Let every host connect to SSH",
         "sources": "Limited SSH to {sources}",
         "closed": "Closed SSH to other hosts"
+      },
+      "panel_access": {
+        "open": "Let every host reach the panel",
+        "sources": "Limited the panel to {sources}",
+        "closed": "Closed the panel to other hosts"
       }
     },
     "ssh": {

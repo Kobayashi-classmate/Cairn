@@ -99,7 +99,10 @@
     "settings": {
       "default_locale": "将默认语言改为 {locale}",
       "cloud": "修改了云服务设置",
-      "step_up": "修改了敏感操作二次验证"
+      "step_up": "修改了敏感操作二次验证",
+      "panel_port": "把面板改到端口 {port}",
+      "panel_port_confirm": "确认把面板改到端口 {port}",
+      "panel_port_rollback": "面板退回端口 {port}：改到端口 {unconfirmed} 后没有及时确认"
     },
     "notify": {
       "channel_create": "添加了通知渠道 {name}",
@@ -242,7 +245,8 @@
       "forward_delete": "删除了端口转发",
       "rollback": "回滚了防火墙修改",
       "ssh_ports": "防火墙放行了在面板外改动的 SSH 端口 {ports}",
-      "ssh_access": "修改了 SSH 对外访问"
+      "ssh_access": "修改了 SSH 对外访问",
+      "panel_access": "修改了面板的对外访问"
     },
     "ssh": {
       "key_add": "为 {user} 授权了 SSH 密钥",
@@ -358,6 +362,11 @@
         "open": "允许所有主机连接 SSH",
         "sources": "把 SSH 限制为只允许 {sources}",
         "closed": "关闭了 SSH 对外访问"
+      },
+      "panel_access": {
+        "open": "面板对所有主机开放",
+        "sources": "面板只允许 {sources} 访问",
+        "closed": "面板对其他主机关闭"
       }
     },
     "ssh": {

@@ -172,8 +172,12 @@ func run(cfgPath string, log *slog.Logger) error {
 	// Administrators can turn re-authentication for sensitive operations
 	// off; the router asks the cached switch on every step-up route.
 	router.SetStepUpRequired(settings.StepUpRequired)
+	coreMod := &core.Module{DB: db, Settings: settings, Helper: helper, Box: box, Events: bus, Log: log, Modules: registry}
+	// A move of the panel's port that was not confirmed in time restarts
+	// this process on the old port: it is reported from here.
+	go coreMod.RunPanelPort(ctx)
 	registry.Add(
-		&core.Module{DB: db, Settings: settings, Helper: helper, Box: box, Events: bus, Log: log, Modules: registry},
+		coreMod,
 		&system.Module{Metrics: collector},
 		&softwaremod.Module{Catalog: software, Jobs: jobManager, Helper: helper, DB: db, Log: log, Release: plat.release, Chain: plat.chain, Arch: runtime.GOARCH},
 		sitesMod,

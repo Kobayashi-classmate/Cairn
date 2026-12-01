@@ -41,7 +41,7 @@ import AddressTable from './firewall/AddressTable.vue'
 import BasicPanel from './firewall/BasicPanel.vue'
 import ForwardSheet from './firewall/ForwardSheet.vue'
 import ForwardTable from './firewall/ForwardTable.vue'
-import { pendingKindLabel } from './firewall/labels'
+import { enableText, pendingKindLabel } from './firewall/labels'
 import RuleSheet from './firewall/RuleSheet.vue'
 import RuleTable from './firewall/RuleTable.vue'
 
@@ -211,17 +211,11 @@ async function startEnable(rethrow: boolean) {
 function enable() {
   const current = view.value
   if (!current) return
-  // SSH limited on the SSH page stays limited when the firewall comes on.
-  const text = { open: 'text', sources: 'textSources', closed: 'textClosed' }[current.sshAccess.mode]
+  // SSH and the panel limited on the SSH page or in the panel settings stay
+  // limited when the firewall comes on.
   void confirmAction({
     title: t('firewall.enable.title'),
-    description:
-      t(`firewall.enable.${text}`, {
-        backend: current.backend,
-        ssh: current.sshPorts.map((port) => `${port}/tcp`).join(', '),
-        panel: `${current.panelPort}/tcp`,
-        sources: (current.sshAccess.sources ?? []).join(', '),
-      }) + (current.sshUnread ? ` ${t('firewall.sshUnread')}` : ''),
+    description: enableText(current) + (current.sshUnread ? ` ${t('firewall.sshUnread')}` : ''),
     confirmLabel: t('firewall.enable.submit'),
     // Step-up protected: the client asks for the password and retries.
     run: () => startEnable(true),
@@ -269,7 +263,8 @@ function openForward(forward: FirewallForward | null) {
   showForward.value = true
 }
 
-const keptPorts = computed(() => (view.value ? [...view.value.sshPorts, view.value.panelPort] : []))
+const keptPorts = computed(() => (view.value ? [...view.value.sshPorts, ...view.value.panelPorts] : []))
+const panelPortList = computed(() => (view.value?.panelPorts ?? []).map((port) => `${port}/tcp`).join(', '))
 const sshPortList = computed(() => (view.value?.sshPorts ?? []).map((port) => `${port}/tcp`).join(', '))
 
 const tabs = computed<PageTab<Tab>[]>(() => [
@@ -380,6 +375,18 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
             <template #action>
               <RouterLink :to="{ name: 'ssh', query: { tab: 'access' } }" class="underline underline-offset-2 hover:no-underline">
                 {{ t('firewall.sshAccessLink') }}
+              </RouterLink>
+            </template>
+          </Notice>
+          <Notice v-if="view.enabled && view.panelAccess.mode !== 'open'" tone="info">
+            {{
+              view.panelAccess.mode === 'closed'
+                ? t('firewall.panelClosed', { ports: panelPortList })
+                : t('firewall.panelLimited', { ports: panelPortList, sources: (view.panelAccess.sources ?? []).join(', ') })
+            }}
+            <template #action>
+              <RouterLink :to="{ name: 'settings-panel' }" class="underline underline-offset-2 hover:no-underline">
+                {{ t('firewall.panelAccessLink') }}
               </RouterLink>
             </template>
           </Notice>

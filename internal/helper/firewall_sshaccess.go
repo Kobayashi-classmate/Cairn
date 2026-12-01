@@ -60,9 +60,10 @@ func (f *Firewall) setSSHAccess(ctx context.Context, c helperapi.Caller, q helpe
 }
 
 // fwSSHOpeners is a backend that can list the rules it holds, besides
-// Cairn's, that let other hosts reach the SSH ports (ufw: an
-// administrator's own rules). firewalld's zones need no such list: Cairn's
-// policy drops the SSH ports itself while SSH access is limited.
+// Cairn's, that let other hosts reach the given ports (ufw: an
+// administrator's own rules): the SSH ports, or the panel's. firewalld's
+// zones need no such list: Cairn's policy drops those ports itself while
+// access to them is limited.
 type fwSSHOpeners interface {
 	sshOpeners(ssh []int) []string
 }

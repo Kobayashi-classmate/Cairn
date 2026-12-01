@@ -5,13 +5,16 @@
 # would have undone are on disk and loaded again at boot. This unit runs
 # once at every boot (the package links it into multi-user.target; it needs
 # no "systemctl enable"): a change that has expired is rolled back at once,
-# one with time left gets its timer again. The helper does the same when it
-# starts, but it only starts when something connects to it.
+# one with time left gets its timer again. A move of the panel to another
+# port that waits for confirmation is taken over the same way. The helper
+# does the same when it starts, but it only starts when something connects
+# to it.
 [Unit]
 Description=Cairn firewall: roll back a change left unconfirmed by a reboot
 Documentation=https://github.com/Kobayashi-classmate/Cairn
 After=cairn-firewall.service cairn-forward.service nftables.service firewalld.service ufw.service
-ConditionPathExists=/var/lib/cairn-helper/firewall/state.json
+ConditionPathExists=|/var/lib/cairn-helper/firewall/state.json
+ConditionPathExists=|/var/lib/cairn-helper/panel-port.json
 
 [Service]
 # Not a oneshot: a rollback that has to be tried again must not hold up

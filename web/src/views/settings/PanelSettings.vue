@@ -16,14 +16,17 @@ import { notifyError, notifySuccess } from '@/lib/notify'
 import { useNavStore } from '@/stores/nav'
 import { useSessionStore } from '@/stores/session'
 import DownloadPolicySettings from './DownloadPolicySettings.vue'
+import PanelAccessSettings from './PanelAccessSettings.vue'
 import PanelCertSettings from './PanelCertSettings.vue'
+import PanelPortSettings from './PanelPortSettings.vue'
 import SettingRow from './SettingRow.vue'
 import SettingRows from './SettingRows.vue'
 import StepUpSettings from './StepUpSettings.vue'
 
 // Panel-wide settings: the default language, re-authentication for
-// sensitive operations, the certificate the panel serves and where runtimes
-// are downloaded from. Quick changes save at once.
+// sensitive operations, how the panel is reached (its port, who may reach
+// it, the certificate it serves) and where runtimes are downloaded from.
+// Quick changes save at once.
 const { t } = useI18n()
 const session = useSessionStore()
 const nav = useNavStore()
@@ -36,6 +39,9 @@ const showPanelCert = computed(() => certsAvailable())
 const showDownloadPolicy = computed(
   () => session.can('software.read') && nav.entries.some((entry) => entry.route === 'software'),
 )
+// Who may reach the panel is the firewall's: shown while its module is on
+// and the user may read it.
+const showPanelAccess = computed(() => session.can('firewall.read') && nav.entries.some((entry) => entry.route === 'firewall'))
 
 const defaultLocale = ref<string | null>(null)
 const loadError = ref<unknown>(null)
@@ -100,6 +106,8 @@ async function changeLocale(value: string) {
   </Card>
 
   <StepUpSettings />
+  <PanelPortSettings />
+  <PanelAccessSettings v-if="showPanelAccess" />
   <PanelCertSettings v-if="showPanelCert" />
   <DownloadPolicySettings v-if="showDownloadPolicy" />
 </template>

@@ -576,8 +576,9 @@ func (u *ufwBackend) disable(ctx context.Context, log io.Writer) error {
 }
 
 // sshOpeners lists the rules Cairn did not make that let other hosts reach
-// one of the SSH ports: limiting SSH access in the panel would not stop
-// them (Cairn's own rules only ever add to ufw's).
+// one of the ports (the SSH ports, or the panel's): limiting access to them
+// in the panel would not stop them (Cairn's own rules only ever add to
+// ufw's).
 func (u *ufwBackend) sshOpeners(ssh []int) []string {
 	var out []string
 	for _, t := range u.tuples() {
@@ -696,9 +697,11 @@ type fwdRichXML struct {
 
 // Rich rule priorities: blocked addresses, then trusted ones, then deny
 // rules; allow rules with sources sit with the ports. After them, while SSH
-// access is limited or closed, the SSH ports are dropped for every source
-// not let in before: the policy's target is CONTINUE, and the zones behind
-// it (the default zone has the ssh service) would let them through.
+// or panel access is limited or closed, the SSH or the panel's ports are
+// dropped for every source not let in before: the policy's target is
+// CONTINUE, and the zones behind it (the default zone has the ssh service,
+// and an administrator may have opened the panel's port in one) would let
+// them through.
 const (
 	fwdPrioDenyAddr  = -300
 	fwdPrioAllowAddr = -200
@@ -757,7 +760,7 @@ func renderFirewalld(r fwRender) ([]byte, error) {
 			}
 		}
 	}
-	for _, p := range r.SSHLimited {
+	for _, p := range append(slices.Clone(r.SSHLimited), r.PanelLimited...) {
 		pol.Rules = append(pol.Rules, fwdRichXML{Priority: fwdPrioSSHLimit, Port: &fwdPort{fwdPortString(p), helperapi.ProtoTCP}, Drop: &struct{}{}})
 	}
 	// firewalld refuses duplicate entries (the panel port may also be in a

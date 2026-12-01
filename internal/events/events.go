@@ -84,12 +84,23 @@ const (
 	FirewallSSHClosed  = "firewall.ssh_closed"
 	FirewallSSHLimited = "firewall.ssh_limited"
 	FirewallSSHOpened  = "firewall.ssh_opened"
+	// FirewallPanelClosed, FirewallPanelLimited, FirewallPanelOpened: the
+	// same for who may reach the panel's port.
+	FirewallPanelClosed  = "firewall.panel_closed"
+	FirewallPanelLimited = "firewall.panel_limited"
+	FirewallPanelOpened  = "firewall.panel_opened"
+	// SystemPanelPort: the panel moved to another port and the move was
+	// confirmed from the new address; SystemPanelPortRolledBack: a move
+	// was not confirmed in time and the panel went back to its old port.
+	SystemPanelPort           = "system.panel_port"
+	SystemPanelPortRolledBack = "system.panel_port_rolled_back"
 )
 
 // Types lists every event type; each has a notification text.
 var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityLoginNewNetwork, SecurityTOTPDisabled, UsersChange, SystemTest, CloudAnnouncement,
 	CertRenewFailed, CertExpiring, AppUnhealthy, CronFailed, BackupFailed, JobFailed, SSHLogin, FirewallRolledBack,
-	FirewallRollbackFailed, FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened}
+	FirewallRollbackFailed, FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened, FirewallPanelClosed, FirewallPanelLimited,
+	FirewallPanelOpened, SystemPanelPort, SystemPanelPortRolledBack}
 
 // Categories are the prefixes a notification channel can subscribe to.
 var Categories = []string{"security.", "users.", "system.", "cloud.", "cert.", "app.", "cron.", "backup.", "ssh.", "firewall."}

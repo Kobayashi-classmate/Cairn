@@ -75,7 +75,9 @@
     },
     "system": {
       "test": "测试消息",
-      "job_failed": "任务失败"
+      "job_failed": "任务失败",
+      "panel_port": "面板已改端口",
+      "panel_port_rolled_back": "面板已退回原端口"
     },
     "cloud": {
       "announcement": "官方消息"
@@ -101,7 +103,10 @@
       "rollback_failed": "防火墙回滚失败",
       "ssh_closed": "SSH 已对外关闭",
       "ssh_limited": "SSH 仅限部分地址",
-      "ssh_opened": "SSH 重新对所有主机开放"
+      "ssh_opened": "SSH 重新对所有主机开放",
+      "panel_closed": "面板已对外关闭",
+      "panel_limited": "面板仅限部分地址",
+      "panel_opened": "面板重新对所有主机开放"
     }
   },
   "channel": {

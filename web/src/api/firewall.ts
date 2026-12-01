@@ -48,6 +48,14 @@ export interface SshAccess {
   sources?: string[]
 }
 
+/**
+ * Who may reach the panel's port from other hosts, with the same modes as
+ * SSH access: every host, only the listed sources, or no other host (the
+ * panel is then reached through an SSH tunnel). This server itself and
+ * trusted addresses always can. It follows the panel to another port.
+ */
+export type PanelAccess = SshAccess
+
 export interface FirewallAddress {
   id: string
   /** An address or a CIDR range. */
@@ -129,7 +137,12 @@ export interface FirewallView {
   sshMissing?: number[]
   /** Who may connect to SSH from other hosts; the SSH page changes it. */
   sshAccess: SshAccess
+  /** Who may reach the panel from other hosts; the panel settings change it. */
+  panelAccess: PanelAccess
+  /** The port the panel listens on. */
   panelPort: number
+  /** The ports the panel's rule covers: two while a move of the panel waits for confirmation. */
+  panelPorts: number[]
   rules: FirewallRule[]
   addresses: FirewallAddress[]
   forwards: FirewallForward[]
@@ -202,6 +215,9 @@ export async function fetchFirewall(signal?: AbortSignal): Promise<FirewallView>
   }
   for (const entry of view.addresses ?? []) entry.note ??= ''
   view.forwards ??= []
+  // Older servers did not tell.
+  view.panelAccess ??= { mode: 'open' }
+  if (!view.panelPorts?.length) view.panelPorts = [view.panelPort]
   return view
 }
 
@@ -245,6 +261,11 @@ export function setPingBlocked(block: boolean): Promise<ChangeResult> {
 /** Limits who may connect to SSH, or lifts the limit; only while the firewall is on. */
 export function setSshAccess(body: SshAccess): Promise<ChangeResult> {
   return api.put('/firewall/ssh-access', body)
+}
+
+/** Limits who may reach the panel, or lifts the limit; only while the firewall is on. */
+export function setPanelAccess(body: PanelAccess): Promise<ChangeResult> {
+  return api.put('/firewall/panel-access', body)
 }
 
 /**

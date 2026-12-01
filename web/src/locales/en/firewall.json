@@ -89,6 +89,9 @@
       "other": "A firewall change",
       "ssh": {
         "access": "A change of SSH access"
+      },
+      "panel": {
+        "access": "A change of panel access"
       }
     },
     "unconfirmedTitle": "Change not confirmed",
@@ -113,10 +116,14 @@
   },
   "enable": {
     "title": "Turn on the firewall?",
-    "text": "The firewall ({backend}) blocks all incoming connections except the port rules. SSH {ssh} and the panel {panel} stay open.",
     "submit": "Turn on",
-    "textClosed": "The firewall ({backend}) blocks all incoming connections except the port rules. The panel {panel} stays open; SSH {ssh} stays closed to other hosts, as set on the SSH page.",
-    "textSources": "The firewall ({backend}) blocks all incoming connections except the port rules. The panel {panel} stays open; SSH {ssh} is open only to {sources}, as set on the SSH page."
+    "lead": "The firewall ({backend}) blocks all incoming connections except the port rules.",
+    "panelOpen": "The panel {panel} stays open.",
+    "panelSources": "The panel {panel} is open only to {panelSources}, as set in the panel settings.",
+    "panelClosed": "The panel {panel} stays closed to other hosts, as set in the panel settings (reach it through an SSH tunnel).",
+    "sshOpen": "SSH {ssh} stays open.",
+    "sshSources": "SSH {ssh} is open only to {sshSources}, as set on the SSH page.",
+    "sshClosed": "SSH {ssh} stays closed to other hosts, as set on the SSH page."
   },
   "disable": {
     "title": "Turn off the firewall?",
@@ -215,7 +222,19 @@
     "incoming": "Incoming connections",
     "incomingValue": "Refused unless a rule allows them",
     "alwaysOpen": "Always open",
-    "alwaysOpenValue": "SSH {ssh} · panel {panel}",
+    "always": {
+      "ssh": "SSH {ssh}",
+      "sshSources": "SSH {ssh} only to {sshSources}",
+      "panel": "panel {panel}",
+      "panelSources": "panel {panel} only to {panelSources}",
+      "none": "None",
+      "closed": "{list} ({closed})",
+      "closedWho": {
+        "ssh": "SSH is closed to other hosts",
+        "panel": "the panel is closed to other hosts",
+        "both": "SSH and the panel are closed to other hosts"
+      }
+    },
     "clientIp": "Your address",
     "ping": "Ping",
     "pingHint": "Do not answer ICMP echo requests. The change is confirmed like any other.",
@@ -223,9 +242,7 @@
     "ipForward": "IPv4 forwarding",
     "on": "On",
     "off": "Off",
-    "ipForwardHint": "Forwards to other hosts need it. The panel switches it on for them, and off again when the last one goes if it was the panel that switched it on.",
-    "alwaysOpenPanel": "Panel {panel} (SSH is closed to other hosts)",
-    "alwaysOpenLimited": "Panel {panel} · SSH {ssh} only to {sources}"
+    "ipForwardHint": "Forwards to other hosts need it. The panel switches it on for them, and off again when the last one goes if it was the panel that switched it on."
   },
   "external": {
     "title": "Rules not made by the panel ({count})",
@@ -241,5 +258,8 @@
   },
   "sshClosed": "SSH ({ports}) is closed to other hosts: only this server and trusted addresses can connect to it. Change this on the SSH page.",
   "sshLimited": "SSH ({ports}) is open only to {sources}. Change this on the SSH page.",
-  "sshAccessLink": "SSH access"
+  "sshAccessLink": "SSH access",
+  "panelClosed": "The panel ({ports}) is closed to other hosts: only this server and trusted addresses can reach it. Change this in the panel settings.",
+  "panelLimited": "The panel ({ports}) is open only to {sources}. Change this in the panel settings.",
+  "panelAccessLink": "Panel access"
 }
