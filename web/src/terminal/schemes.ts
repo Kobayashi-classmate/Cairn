@@ -227,3 +227,17 @@ export function schemeTheme(id: TerminalSchemeId, dark: boolean): ITheme {
   })
   return theme
 }
+
+/**
+ * The contrast xterm.js keeps between each character and its background,
+ * making the text lighter or darker where it falls short. Cairn's 16
+ * colours reach 4.5:1 on the terminal's own background (theme.ts), so this
+ * changes only text on a coloured one, such as `ls` marking folders others
+ * may write to in blue or black on green (1.09:1 and 2.88:1 in the light
+ * mode, 4.61:1 and 4.62:1 with it). 4.5 is WCAG AA, also VS Code's
+ * terminal default. The other schemes keep their authors' colours (1, no
+ * change).
+ */
+export function schemeMinimumContrast(id: TerminalSchemeId): number {
+  return id === 'cairn' ? 4.5 : 1
+}

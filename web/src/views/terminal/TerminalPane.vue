@@ -20,7 +20,7 @@ import { isApiError } from '@/api/client'
 import { fetchTermSessions, termSocketUrl, type TermConnection } from '@/api/terminal'
 import { useSessionStore } from '@/stores/session'
 import { useThemeStore } from '@/stores/theme'
-import { schemeTheme } from '@/terminal/schemes'
+import { schemeMinimumContrast, schemeTheme } from '@/terminal/schemes'
 import { TERMINAL_FONT } from '@/terminal/theme'
 
 const props = defineProps<{ sessionId: string; active: boolean }>()
@@ -33,6 +33,8 @@ const theme = useThemeStore()
 const session = useSessionStore()
 /** The terminal's colours now; the margin around it takes the same background. */
 const colors = computed(() => schemeTheme(session.terminalScheme, theme.isDark))
+/** Text on a coloured background stays readable in the Cairn scheme. */
+const minimumContrast = computed(() => schemeMinimumContrast(session.terminalScheme))
 const host = ref<HTMLElement | null>(null)
 const status = ref<TermConnection>('connecting')
 
@@ -211,6 +213,7 @@ onMounted(async () => {
     lineHeight: 1.15,
     scrollback: 5000,
     theme: colors.value,
+    minimumContrastRatio: minimumContrast.value,
   })
   fit = new FitAddon()
   term.loadAddon(fit)
@@ -250,6 +253,9 @@ onMounted(async () => {
 // switched when this runs (theme store), so the Cairn scheme reads the new ones.
 watch(colors, (next) => {
   if (term) term.options.theme = next
+})
+watch(minimumContrast, (next) => {
+  if (term) term.options.minimumContrastRatio = next
 })
 
 watch(

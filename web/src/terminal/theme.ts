@@ -7,7 +7,8 @@
 // a dark set. Every one of them, as text on the terminal's background (the
 // `--card` token), has a contrast of at least 4.5:1 (WCAG 2.2, computed
 // 2026-11-21): on white the lowest is bright red at 4.83, on #141417 black
-// at 4.58.
+// at 4.58. Text on a coloured background is held at 4.5:1 by the terminal
+// (schemeMinimumContrast in schemes.ts).
 import type { ITheme } from '@xterm/xterm'
 
 type Ansi = Pick<
