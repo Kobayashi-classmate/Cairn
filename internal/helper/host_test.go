@@ -323,12 +323,15 @@ func TestRebootWaitsForThePackageManager(t *testing.T) {
 	h := &Host{StateDir: t.TempDir(), Root: root, Software: &Software{Manager: "apt"}, Log: slog.New(slog.DiscardHandler)}
 	o, r := newTestOps(t)
 	RegisterHost(r, o, h)
+	var res helperapi.RebootResult
 	reboot := func() error {
 		t.Helper()
 		started = nil
-		_, err := call[helperapi.RebootResult](t, r, helperapi.ActionHostReboot, helperapi.Empty{})
+		var err error
+		res, err = call[helperapi.RebootResult](t, r, helperapi.ActionHostReboot, helperapi.Empty{})
 		return err
 	}
+	writeSystemFile(t, root, bootIDFile, "0d6a3b57-4c2e-4f39-9e0a-6b1f2a7c8d90\n")
 
 	// An operation of the panel holds the package manager.
 	release, ok := o.TryLock(LockPkg, "a test")
@@ -360,9 +363,30 @@ func TestRebootWaitsForThePackageManager(t *testing.T) {
 		t.Fatalf("dpkg locked: %v %v", err, started)
 	}
 	_ = lf.Close()
-	// Otherwise the reboot is scheduled.
+	// Otherwise the reboot is scheduled; the answer names the boot it ends.
 	if err := reboot(); err != nil || len(started) != 1 || !strings.HasPrefix(started[0], "systemd-run --unit=cairn-reboot") ||
 		!strings.Contains(started[0], " --timer-property=AccuracySec=1s ") {
 		t.Fatalf("reboot: %v %v", err, started)
+	}
+	if res.BootID != "0d6a3b57-4c2e-4f39-9e0a-6b1f2a7c8d90" || res.At == 0 {
+		t.Fatalf("reboot result: %+v", res)
+	}
+}
+
+// The page tells a restart from a panel that only stopped answering for a
+// while by the boot id in the status, before and after.
+func TestStatusBootID(t *testing.T) {
+	oldSystemd, oldQuery := systemdRunning, queryCommand
+	t.Cleanup(func() { systemdRunning, queryCommand = oldSystemd, oldQuery })
+	systemdRunning = func() bool { return false }
+	queryCommand = func(context.Context, string, ...string) (string, error) { return "", errors.New("not in a test") }
+	root := t.TempDir()
+	h := &Host{StateDir: t.TempDir(), Root: root}
+	if st := h.Status(context.Background()); st.BootID != "" {
+		t.Fatalf("unreadable boot id: %q", st.BootID)
+	}
+	writeSystemFile(t, root, bootIDFile, "6f1e2d3c-0b9a-4876-a5b4-c3d2e1f0a9b8\n")
+	if st := h.Status(context.Background()); st.BootID != "6f1e2d3c-0b9a-4876-a5b4-c3d2e1f0a9b8" {
+		t.Fatalf("boot id: %q", st.BootID)
 	}
 }

@@ -44,6 +44,7 @@ const (
 	dnfAutoConf     = "/etc/dnf/automatic.conf"
 	dnfAutoTimer    = "dnf-automatic.timer"
 	selfPackage     = "cairn" // updated by the panel's own update, never here
+	bootIDFile      = "/proc/sys/kernel/random/boot_id"
 	updatesFile     = "updates.json"
 	btrfsSuperMagic = 0x9123683E
 	xfsSuperMagic   = 0x58465342
@@ -105,7 +106,18 @@ func (h *Host) Status(ctx context.Context) helperapi.HostStatus {
 	st.RebootRequired = st.Kernel.Latest != "" && st.Kernel.Latest != st.Kernel.Running || fileExists(h.path("/run/reboot-required"))
 	st.AutoUpdates = h.autoUpdates(ctx)
 	st.Updates = h.loadUpdates()
+	st.BootID = h.bootID()
 	return st
+}
+
+// bootID identifies the running start of the system; the kernel makes a
+// new one at every boot. "" when it cannot be read.
+func (h *Host) bootID() string {
+	data, err := os.ReadFile(h.path(bootIDFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 // Host name ---------------------------------------------------------------
@@ -516,7 +528,7 @@ func (h *Host) reboot(ctx context.Context, _ helperapi.Caller, _ helperapi.Empty
 	if h.Log != nil {
 		h.Log.Warn("reboot requested from the panel")
 	}
-	return helperapi.RebootResult{At: at.Unix()}, nil
+	return helperapi.RebootResult{At: at.Unix(), BootID: h.bootID()}, nil
 }
 
 // pkgLockFiles are the locks the package manager holds while it changes

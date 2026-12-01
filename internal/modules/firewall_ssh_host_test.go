@@ -270,8 +270,10 @@ func TestSSHModule(t *testing.T) {
 func TestHostModule(t *testing.T) {
 	e := newEnv(t)
 	admin := e.setupAdmin("admin")
-	e.helper.respond(helperapi.ActionHostStatus, helperapi.HostStatus{Hostname: "web1", Timezone: "UTC"})
-	admin.expect(admin.do("GET", "/api/v1/host", nil), 200, "")
+	e.helper.respond(helperapi.ActionHostStatus, helperapi.HostStatus{Hostname: "web1", Timezone: "UTC", BootID: "boot-1"})
+	if r := admin.expect(admin.do("GET", "/api/v1/host", nil), 200, ""); r.body["bootId"] != "boot-1" {
+		t.Fatalf("status %v", r.body)
+	}
 	admin.expect(admin.do("PUT", "/api/v1/host/hostname", map[string]any{"hostname": "web2"}), 403, "auth.step_up_required")
 	admin.elevate("")
 	admin.expect(admin.do("PUT", "/api/v1/host/hostname", map[string]any{"hostname": "Bad_Name"}), 400, helperapi.CodeHostHostnameInvalid)
@@ -280,8 +282,8 @@ func TestHostModule(t *testing.T) {
 		t.Fatalf("hostname %+v", q)
 	}
 	admin.expect(admin.do("PUT", "/api/v1/host/swappiness", map[string]any{"value": 101}), 400, "validation.invalid")
-	e.helper.respond(helperapi.ActionHostReboot, helperapi.RebootResult{At: 42})
-	if r := admin.expect(admin.do("POST", "/api/v1/host/reboot", nil), 200, ""); r.body["at"] != float64(42) {
+	e.helper.respond(helperapi.ActionHostReboot, helperapi.RebootResult{At: 42, BootID: "boot-1"})
+	if r := admin.expect(admin.do("POST", "/api/v1/host/reboot", nil), 200, ""); r.body["at"] != float64(42) || r.body["bootId"] != "boot-1" {
 		t.Fatalf("reboot %v", r.body)
 	}
 	e.opsSucceed(helperapi.ActionHostSwap, helperapi.ActionHostUpdatesCheck, helperapi.ActionSysSourcesSwitch)

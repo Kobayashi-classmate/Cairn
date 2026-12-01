@@ -37,8 +37,11 @@
     "submit": "Restart now",
     "title": "Restart {host}?",
     "text": "Every site, database and running task stops until the server is back, usually within a minute or two.",
-    "waiting": "Restarting; the panel comes back in a minute or two.",
-    "back": "The server is back."
+    "waiting": "Restarting the server; the panel usually comes back within a minute or two.",
+    "elapsed": "({time} so far)",
+    "back": "The server has restarted and the panel is back.",
+    "late": "The server has not come back after {time}. Check it in your hosting provider's console; if it is running, check the panel with systemctl status cairn-web. This page keeps checking.",
+    "notDone": "The server has not restarted yet: the panel still answers and the system's boot ID has not changed. A restart waits for running package jobs to finish; the log of {unit} says more. This page keeps checking."
   },
   "swap": {
     "title": "Swap",

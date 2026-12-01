@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import { fetchHost, rebootHost, type HostView } from '@/api/host'
 import ErrorState from '@/components/common/ErrorState.vue'
 import Notice from '@/components/common/Notice.vue'
@@ -10,6 +11,7 @@ import type { PageTab } from '@/components/common/types'
 import { Skeleton } from '@/components/ui/skeleton'
 import { confirmAction } from '@/composables/useConfirmDialog'
 import { usePageTab } from '@/composables/usePageTab'
+import { formatDuration } from '@/i18n/format'
 import { notifySuccess } from '@/lib/notify'
 import { useSessionStore } from '@/stores/session'
 import GeneralPanel from './host/GeneralPanel.vue'
@@ -23,9 +25,19 @@ import UpdatesPanel from './host/UpdatesPanel.vue'
 type Tab = 'general' | 'swap' | 'updates' | 'sources'
 const TABS: readonly Tab[] = ['general', 'swap', 'updates', 'sources']
 
-const REBOOT_POLL_MS = 3000
-/** After this long the panel counts as back even if it never seemed to go away. */
-const ASSUME_BACK_S = 120
+/** How often the page asks whether the server is back, and how long one try may take. */
+const RESTART_POLL_MS = 3000
+const RESTART_TRY_MS = 5000
+/**
+ * Still answering from the same boot this long after the request: the
+ * restart has not happened yet (it waits for running package jobs).
+ */
+const RESTART_NOT_DONE_S = 120
+/** Not back after this long: the page says so and asks less often. */
+const RESTART_LATE_S = 600
+const RESTART_LATE_POLL_MS = 15000
+/** The systemd unit the helper runs the reboot in. */
+const RESTART_UNIT = 'cairn-reboot.service'
 
 const { t } = useI18n()
 const session = useSessionStore()
@@ -33,7 +45,15 @@ const { tab, tabLocation } = usePageTab(TABS, 'general')
 
 const view = ref<HostView | null>(null)
 const loadError = ref<unknown>(null)
-const rebooting = ref(false)
+/**
+ * A restart asked for on this page: waiting for the server to come back,
+ * late (not back after RESTART_LATE_S), or not done yet (the same boot
+ * still answers after RESTART_NOT_DONE_S; the page keeps checking).
+ */
+const restart = ref<'idle' | 'waiting' | 'late' | 'notDone'>('idle')
+/** Seconds since the restart was asked for. */
+const restartElapsed = ref(0)
+const rebooting = computed(() => restart.value === 'waiting')
 
 const canManage = computed(() => session.can('host.manage'))
 
@@ -85,31 +105,67 @@ const status = computed(() => {
   return parts.join(' · ')
 })
 
-// Restarting: the panel goes away and comes back. Watched only while this
-// page is open, and timed by this browser's clock (the server's may differ).
+// Restarting: the panel goes away and comes back from a new boot of the
+// system, told by its boot id. Watched only while this page is open, and
+// timed by this browser's clock (the server's may differ).
 let pollTimer: ReturnType<typeof setTimeout> | undefined
+let tickTimer: ReturnType<typeof setInterval> | undefined
+/** Bumped to stop the current wait; a check still under way then drops its answer. */
+let waitSeq = 0
 let unmounted = false
 
-function waitForReturn() {
+function stopWaiting() {
+  waitSeq++
+  clearTimeout(pollTimer)
+  clearInterval(tickTimer)
+}
+
+function waitForRestart(before: string) {
+  stopWaiting()
+  const mine = waitSeq
   const started = Date.now()
+  const elapsed = () => Math.floor((Date.now() - started) / 1000)
   let sawDown = false
+  restart.value = 'waiting'
+  restartElapsed.value = 0
+  tickTimer = setInterval(() => {
+    restartElapsed.value = elapsed()
+    if (restartElapsed.value < RESTART_LATE_S) return
+    restart.value = 'late'
+    clearInterval(tickTimer)
+  }, 1000)
+
   const poll = async () => {
+    let next: HostView | null = null
     try {
-      await fetchHost()
-      if (unmounted) return
-      if (sawDown || Date.now() - started > ASSUME_BACK_S * 1000) {
-        rebooting.value = false
-        notifySuccess(t('host.reboot.back'))
-        void load()
-        return
-      }
+      // A server going down may not answer at all: stop waiting for a try early.
+      next = await fetchHost(AbortSignal.timeout(RESTART_TRY_MS))
     } catch {
       sawDown = true
     }
-    if (unmounted) return
-    pollTimer = setTimeout(() => void poll(), REBOOT_POLL_MS)
+    if (unmounted || mine !== waitSeq) return
+    // Back from another boot. Without a boot id, being away and back counts.
+    if (next && (before ? next.bootId !== before : sawDown)) {
+      stopWaiting()
+      restart.value = 'idle'
+      notifySuccess(t('host.reboot.back'))
+      void load()
+      return
+    }
+    if (next && restart.value === 'waiting' && elapsed() >= RESTART_NOT_DONE_S) {
+      // The same boot still answers: the restart may be waiting for a
+      // package job to end. Keep asking, less often, until it happens.
+      clearInterval(tickTimer)
+      restart.value = 'notDone'
+    }
+    pollTimer = setTimeout(() => void poll(), restart.value === 'waiting' ? RESTART_POLL_MS : RESTART_LATE_POLL_MS)
   }
-  pollTimer = setTimeout(() => void poll(), REBOOT_POLL_MS * 2)
+  pollTimer = setTimeout(() => void poll(), RESTART_POLL_MS)
+}
+
+function dismissRestart() {
+  stopWaiting()
+  restart.value = 'idle'
 }
 
 function reboot() {
@@ -122,16 +178,15 @@ function reboot() {
     destructive: true,
     run: async () => {
       // Step-up protected: the client asks for the password and retries.
-      await rebootHost()
-      rebooting.value = true
-      if (!unmounted) waitForReturn()
+      const { bootId } = await rebootHost()
+      if (!unmounted) waitForRestart(bootId || current.bootId)
     },
   })
 }
 
 onBeforeUnmount(() => {
   unmounted = true
-  clearTimeout(pollTimer)
+  stopWaiting()
 })
 </script>
 
@@ -156,7 +211,22 @@ onBeforeUnmount(() => {
             <button type="button" class="underline underline-offset-2 hover:no-underline" @click="load">{{ t('common.action.retry') }}</button>
           </template>
         </Notice>
-        <Notice v-if="rebooting" tone="info">{{ t('host.reboot.waiting') }}</Notice>
+        <Notice v-if="restart === 'waiting'" tone="info">
+          {{ t('host.reboot.waiting') }}
+          <!-- Ticks every second: not read out each time. -->
+          <span class="font-normal tabular-nums" aria-hidden="true">{{ t('host.reboot.elapsed', { time: formatDuration(restartElapsed) }) }}</span>
+        </Notice>
+        <Notice v-else-if="restart === 'late'" tone="destructive">
+          {{ t('host.reboot.late', { time: formatDuration(RESTART_LATE_S) }) }}
+        </Notice>
+        <Notice v-else-if="restart === 'notDone'" tone="warning" dismissible @dismiss="dismissRestart">
+          {{ t('host.reboot.notDone', { unit: RESTART_UNIT }) }}
+          <template v-if="session.can('logs.read')" #action>
+            <RouterLink :to="{ name: 'logs', query: { unit: RESTART_UNIT } }" class="underline underline-offset-2 hover:no-underline">
+              {{ t('logs.openInLogs') }}
+            </RouterLink>
+          </template>
+        </Notice>
         <Notice v-else-if="view.rebootRequired" tone="warning">
           {{ t('host.reboot.required') }}
           <template v-if="canManage" #action>

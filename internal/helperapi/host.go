@@ -124,6 +124,9 @@ type HostStatus struct {
 	RebootRequired bool        `json:"rebootRequired"`
 	AutoUpdates    AutoUpdates `json:"autoUpdates"`
 	Updates        UpdateList  `json:"updates"`
+	// BootID changes with every start of the system ("" when unknown):
+	// the page compares it to tell that a restart happened.
+	BootID string `json:"bootId"`
 }
 
 var hostnameLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -206,9 +209,10 @@ func (r SwappinessRequest) Validate() error {
 	return nil
 }
 
-// RebootResult says when the reboot starts.
+// RebootResult says when the reboot starts, and the boot it ends.
 type RebootResult struct {
-	At int64 `json:"at"`
+	At     int64  `json:"at"`
+	BootID string `json:"bootId"`
 }
 
 // UpdatesInstallRequest installs all updates or the security ones.

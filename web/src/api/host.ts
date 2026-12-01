@@ -48,6 +48,8 @@ export interface HostView {
     packages: HostUpdate[]
     sources: { role: 'main' | 'security'; warning: '' | 'in_use_behind' | 'in_use_unusable' }[]
   }
+  /** Changes with every start of the system; '' when unknown. */
+  bootId: string
 }
 
 export interface SourceBackup {
@@ -98,9 +100,9 @@ export function setSwappiness(value: number): Promise<void> {
   return api.put<void>('/host/swappiness', { value })
 }
 
-/** Step-up protected; answers with when the reboot starts. */
-export function rebootHost(): Promise<{ at: number }> {
-  return api.post<{ at: number }>('/host/reboot')
+/** Step-up protected; answers with when the reboot starts and the boot it ends. */
+export function rebootHost(): Promise<{ at: number; bootId: string }> {
+  return api.post<{ at: number; bootId: string }>('/host/reboot')
 }
 
 export function checkUpdates(): Promise<Job> {
