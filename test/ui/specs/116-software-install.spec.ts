@@ -135,7 +135,8 @@ test('a line past its support: "Install anyway", then the end-of-life badge and 
   await s.close()
   expect(done.state, JSON.stringify(done.error ?? null)).toBe('succeeded')
   await page.reload()
-  const lineButton = page.getByRole('button', { name: new RegExp(`^${EOL.name.replace('.', '\\.')} ${EOL.line}, .*`) })
+  // The pill names the release installed, which starts with the line (20.19.6 of 20).
+  const lineButton = page.getByRole('button', { name: new RegExp(`^${EOL.name.replace('.', '\\.')} ${EOL.line}(\\.[\\d.]+)?, .*`) })
   await expect(lineButton).toBeVisible()
   await expect(lineButton).toContainText(t(lang, 'software.endOfLife.badge'))
   await lineButton.click()

@@ -144,7 +144,7 @@ test('API tokens: the secret shows once, works for reads, is refused where re-au
   expect(secret.length).toBeGreaterThan(20)
   await created.getByRole('button', { name: t(lang, 'tokens.created.done') }).click()
   await page.reload()
-  await expect(page.getByText(TOKEN)).toBeVisible()
+  await expect(page.getByText(TOKEN, { exact: true })).toBeVisible()
   expect(await page.content()).not.toContain(secret)
 
   const base = process.env.CAIRN_URL ?? 'https://127.0.0.1:28443'
@@ -159,7 +159,8 @@ test('API tokens: the secret shows once, works for reads, is refused where re-au
     .getByRole('alertdialog', { name: t(lang, 'tokens.confirmRevoke.title', { name: TOKEN }) })
     .getByRole('button', { name: t(lang, 'tokens.revoke') })
     .click()
-  await expect(page.getByText(TOKEN)).toBeHidden()
+  // Exact: the closing confirmation's title names the token too.
+  await expect(page.getByText(TOKEN, { exact: true })).toBeHidden()
   expect((await request.get(`${base}/api/v1/system/overview`, { headers: auth, ignoreHTTPSErrors: true })).status()).toBe(401)
   expect(errors).toEqual([])
 })
