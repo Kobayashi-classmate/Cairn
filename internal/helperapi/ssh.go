@@ -4,7 +4,10 @@ package helperapi
 
 import (
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // SSH: the panel's settings are a drop-in read before every other file
@@ -48,6 +51,9 @@ const (
 	// CodeSSHNoLogin: after the change nobody could log in, although sshd
 	// takes passwords (CodeSSHNoKeys: with passwords off).
 	CodeSSHNoLogin = "ssh.no_login"
+	// CodeSSHNoInclude: sshd_config does not read sshd_config.d before
+	// its first Match block, so the panel's drop-in would not count.
+	CodeSSHNoInclude = "ssh.no_include"
 )
 
 // PermitRootLogin values the panel sets.
@@ -100,11 +106,13 @@ type SSHUser struct {
 
 // SSHStatus describes the SSH server.
 type SSHStatus struct {
-	Installed              bool            `json:"installed"`
-	Service                string          `json:"service"`
-	SocketActivated        bool            `json:"socketActivated"`
-	Ports                  []int           `json:"ports"`
-	ListenAddresses        []string        `json:"listenAddresses"`
+	Installed       bool     `json:"installed"`
+	Service         string   `json:"service"`
+	SocketActivated bool     `json:"socketActivated"`
+	Ports           []int    `json:"ports"`
+	ListenAddresses []string `json:"listenAddresses"`
+	// PasswordAuthentication: sshd takes passwords, as such or asked for
+	// through PAM by keyboard-interactive.
 	PasswordAuthentication bool            `json:"passwordAuthentication"`
 	PermitRootLogin        string          `json:"permitRootLogin"`
 	PubkeyAuthentication   bool            `json:"pubkeyAuthentication"`
@@ -115,6 +123,17 @@ type SSHStatus struct {
 	Firewall string `json:"firewall"`
 	// Access is who may reach the SSH ports through the firewall.
 	Access FirewallSSHAccess `json:"access"`
+	// PasswordMatches are the Match blocks that let passwords in again
+	// while PasswordAuthentication is off: sshd -T leaves them out.
+	PasswordMatches []SSHPasswordMatch `json:"passwordMatches"`
+}
+
+// SSHPasswordMatch is a Match block of sshd's configuration that lets the
+// connections it matches sign in with a password.
+type SSHPasswordMatch struct {
+	File string `json:"file"`
+	// Criteria is what follows Match, as written ("User deploy").
+	Criteria string `json:"criteria"`
 }
 
 // SSHRandomPort is a port SSH could move to: free, and none other services
@@ -226,16 +245,36 @@ const (
 	LoginInvalidUser = "invalid_user"
 )
 
+// LoginResults are the results of login attempts.
+var LoginResults = []string{LoginAccepted, LoginFailed, LoginInvalidUser}
+
+// LoginMethods are the methods sshd names in its log ("keyboard-interactive"
+// without the "/pam" it may add).
+var LoginMethods = []string{"publickey", "password", "keyboard-interactive", "hostbased", "gssapi-with-mic"}
+
+// SSHLoginQueryMax is the longest text a login search takes, in bytes.
+const SSHLoginQueryMax = 100
+
 // SSHLoginsRequest pages through login attempts: Before (a cursor from a
 // previous answer) lists older ones newest first; After lists newer ones
-// oldest first (for notifications).
+// oldest first (for notifications). Result, Method and Query keep only the
+// attempts with that result, that method, and Query in the user name or
+// the address (any case); they apply before Limit.
 type SSHLoginsRequest struct {
 	Limit  int    `json:"limit,omitempty"`
 	Before string `json:"before,omitempty"`
 	After  string `json:"after,omitempty"`
+	Result string `json:"result,omitempty"`
+	Method string `json:"method,omitempty"`
+	Query  string `json:"query,omitempty"`
 }
 
 var loginCursor = regexp.MustCompile(`^[0-9]{1,20}$`)
+
+// Filtered reports whether the request keeps only some attempts.
+func (r SSHLoginsRequest) Filtered() bool {
+	return r.Result != "" || r.Method != "" || r.Query != ""
+}
 
 // Validate implements the helper's request validation hook.
 func (r SSHLoginsRequest) Validate() error {
@@ -246,6 +285,18 @@ func (r SSHLoginsRequest) Validate() error {
 		if v != "" && !loginCursor.MatchString(v) {
 			return invalid(f, "cursor")
 		}
+	}
+	if r.Result != "" && !slices.Contains(LoginResults, r.Result) {
+		return invalid("result", "oneof")
+	}
+	if r.Method != "" && !slices.Contains(LoginMethods, r.Method) {
+		return invalid("method", "oneof")
+	}
+	if len(r.Query) > SSHLoginQueryMax {
+		return invalid("query", "max")
+	}
+	if !utf8.ValidString(r.Query) || strings.ContainsFunc(r.Query, unicode.IsControl) {
+		return invalid("query", "pattern")
 	}
 	return nil
 }

@@ -37,6 +37,8 @@ watch(
 
 const rootOptions = computed(() => PERMIT_ROOT_LOGIN.map((value) => ({ value, label: t(`ssh.permitRootLogin.${value}`) })))
 const keyCount = computed(() => props.view.users.reduce((sum, user) => sum + user.keys, 0))
+/** Match blocks that let passwords in although they are off for everyone. */
+const passwordMatches = computed(() => props.view.passwordMatches ?? [])
 const changed = computed(
   () => form.passwordAuthentication !== props.view.passwordAuthentication || form.permitRootLogin !== props.view.permitRootLogin,
 )
@@ -101,6 +103,17 @@ function save() {
           </div>
           <div v-if="!form.passwordAuthentication && keyCount === 0" class="px-4 py-3 md:px-[18px]">
             <Notice tone="destructive">{{ t('errors.ssh.no_keys') }}</Notice>
+          </div>
+          <div v-if="!view.passwordAuthentication && passwordMatches.length > 0" class="px-4 py-3 md:px-[18px]">
+            <Notice tone="warning">
+              {{ t('ssh.settings.matchPasswords') }}
+              <ul class="my-1 list-disc ps-5 font-normal">
+                <li v-for="block in passwordMatches" :key="`${block.file} ${block.criteria}`" class="[overflow-wrap:anywhere]">
+                  {{ t('ssh.settings.matchBlock', { criteria: block.criteria, file: block.file }) }}
+                </li>
+              </ul>
+              <span class="font-normal">{{ t('ssh.settings.matchFix') }}</span>
+            </Notice>
           </div>
           <div class="grid gap-3 px-4 py-4 md:grid-cols-[minmax(0,1fr)_minmax(0,260px)] md:items-start md:px-[18px]">
             <div class="flex flex-col gap-0.5">

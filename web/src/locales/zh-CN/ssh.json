@@ -3,6 +3,7 @@
   "tabs": {
     "settings": "设置",
     "port": "端口",
+    "access": "对外访问",
     "keys": "密钥",
     "logins": "登录记录"
   },
@@ -10,7 +11,7 @@
     "ports": "端口 {ports}",
     "passwordsOn": "允许密码登录",
     "passwordsOff": "仅限密钥登录",
-    "root": "root：{value}",
+    "passwordsSome": "仅限密钥登录，但部分 Match 块允许密码登录",
     "closed": "已对外关闭",
     "limited": "对外仅限部分地址"
   },
@@ -30,9 +31,12 @@
     "title": "登录方式",
     "intro": "保存后会重新加载 SSH 服务。新设置对之后的登录生效，已打开的会话不受影响。",
     "passwords": "允许密码登录",
-    "passwordsHint": "关闭后只能用密钥登录，可以杜绝密码猜测。",
+    "passwordsHint": "对所有用户生效。关闭后所有用户（包括 root）都只能用密钥登录，可以杜绝密码猜测。",
     "root": "root 登录",
-    "rootHint": "是否允许 root 通过 SSH 登录，以及用什么方式登录。",
+    "rootHint": "是否允许 root 通过 SSH 登录，以及用什么方式。只对 root 生效，也不会放宽上面的开关：关闭密码登录后，root 同样只能用密钥登录。",
+    "matchPasswords": "已关闭密码登录，但 SSH 服务配置中的以下 Match 块会为它们匹配的连接重新允许密码登录：",
+    "matchBlock": "{file} 中的 Match {criteria}",
+    "matchFix": "面板不会改动它们，请在服务器上修改或删除。",
     "save": "保存设置",
     "discard": "放弃修改",
     "passwordsOffTitle": "关闭密码登录？",
@@ -40,9 +44,9 @@
     "passwordsOffSubmit": "关闭密码登录"
   },
   "permitRootLogin": {
-    "yes": "允许（密码或密钥）",
-    "prohibit-password": "仅允许密钥",
-    "no": "不允许"
+    "yes": "root 可用密码或密钥登录",
+    "prohibit-password": "root 仅允许密钥登录",
+    "no": "root 不允许登录"
   },
   "port": {
     "cardTitle": "修改 SSH 端口",
@@ -157,8 +161,15 @@
     "ip": "来源",
     "method": "方式",
     "result": "结果",
-    "search": "搜索登录记录",
+    "search": "按用户或来源 IP 搜索",
+    "methodLabel": "登录方式",
+    "anyMethod": "全部方式",
+    "resultLabel": "结果",
+    "anyResult": "全部",
+    "clear": "清除筛选",
     "empty": "没有登录记录",
+    "emptyFiltered": "没有符合筛选条件的登录记录",
+    "emptyLoadMore": "已查找过的日志中没有符合条件的记录，可以加载更早的记录继续查找。",
     "older": "加载更早的记录"
   },
   "method": {

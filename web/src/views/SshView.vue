@@ -26,10 +26,10 @@ import SshLogins from './ssh/SshLogins.vue'
 
 // SSH server ("list" skeleton with tabs, ?tab=): how people sign in
 // (passwords, root), the port (moved safely: both ports listen until the
-// old one closes, shown in the banner on top) and which hosts the firewall
+// old one closes, shown in the banner on top), which hosts the firewall
 // lets reach it, authorized keys per user and the sign-ins.
-type Tab = 'settings' | 'port' | 'keys' | 'logins'
-const TABS: readonly Tab[] = ['settings', 'port', 'keys', 'logins']
+type Tab = 'settings' | 'port' | 'access' | 'keys' | 'logins'
+const TABS: readonly Tab[] = ['settings', 'port', 'access', 'keys', 'logins']
 
 /** After the old port's time is up, give the server's timer a moment before looking again. */
 const CLOSE_SETTLE_MS = 5000
@@ -70,9 +70,16 @@ const keyCount = computed(() => view.value?.users.reduce((sum, user) => sum + us
 const tabs = computed<PageTab<Tab>[]>(() => [
   { value: 'settings', label: t('ssh.tabs.settings') },
   { value: 'port', label: t('ssh.tabs.port') },
+  { value: 'access', label: t('ssh.tabs.access') },
   { value: 'keys', label: t('ssh.tabs.keys'), count: keyCount.value },
   { value: 'logins', label: t('ssh.tabs.logins') },
 ])
+
+/** How password sign-in stands: on, off, or off but let in again by Match blocks. */
+function passwordState(current: SshView): 'passwordsOn' | 'passwordsOff' | 'passwordsSome' {
+  if (current.passwordAuthentication) return 'passwordsOn'
+  return current.passwordMatches?.length ? 'passwordsSome' : 'passwordsOff'
+}
 
 const status = computed(() => {
   const current = view.value
@@ -81,11 +88,7 @@ const status = computed(() => {
   const parts = [t('ssh.header.ports', { ports: current.ports.join(', ') }, current.ports.length)]
   // Limited in the firewall (in force only while it is on).
   if (current.firewall && current.access.mode !== 'open') parts.push(t(`ssh.header.${current.access.mode === 'closed' ? 'closed' : 'limited'}`))
-  return [
-    ...parts,
-    current.passwordAuthentication ? t('ssh.header.passwordsOn') : t('ssh.header.passwordsOff'),
-    t('ssh.header.root', { value: t(`ssh.permitRootLogin.${current.permitRootLogin}`) }),
-  ].join(' · ')
+  return [...parts, t(`ssh.header.${passwordState(current)}`), t(`ssh.permitRootLogin.${current.permitRootLogin}`)].join(' · ')
 })
 
 // closeAt is on the server's clock, which may differ from this browser's.
@@ -235,10 +238,8 @@ const steps = computed(() => {
         </PendingChangeBanner>
 
         <SettingsPanel v-if="tab === 'settings'" :view="view" :can-manage="canManage" @changed="load" />
-        <template v-else-if="tab === 'port'">
-          <PortPanel :view="view" :can-manage="canManage" @changed="load" />
-          <AccessPanel :view="view" :can-manage="canManageFirewall" @changed="load" />
-        </template>
+        <PortPanel v-else-if="tab === 'port'" :view="view" :can-manage="canManage" @changed="load" />
+        <AccessPanel v-else-if="tab === 'access'" :view="view" :can-manage="canManageFirewall" @changed="load" />
         <SshKeys
           v-else-if="tab === 'keys'"
           :users="view.users"

@@ -56,6 +56,17 @@ export interface SshView {
   firewall: FirewallBackend
   /** Who may connect to SSH through the firewall (in force only while it is on). */
   access: SshAccess
+  /**
+   * With password sign-in off for everyone: the Match blocks of sshd's
+   * configuration that let the connections they match use a password.
+   */
+  passwordMatches?: SshPasswordMatch[] | null
+}
+
+export interface SshPasswordMatch {
+  file: string
+  /** What follows Match, as written ("User deploy"). */
+  criteria: string
 }
 
 export interface SshKey {
@@ -68,6 +79,12 @@ export interface SshKey {
 
 export type LoginMethod = 'publickey' | 'password' | 'keyboard-interactive' | ''
 export type LoginResult = 'accepted' | 'failed' | 'invalid_user'
+
+/** The results and methods the sign-in list filters on. */
+export const LOGIN_RESULTS: readonly LoginResult[] = ['accepted', 'failed', 'invalid_user']
+export const LOGIN_METHODS: readonly Exclude<LoginMethod, ''>[] = ['publickey', 'password', 'keyboard-interactive']
+/** The longest search text the server takes, in UTF-8 bytes. */
+export const LOGIN_QUERY_MAX_BYTES = 100
 
 export interface SshLogin {
   time: number
@@ -173,8 +190,22 @@ export function deleteSshKey(user: string, fingerprint: string): Promise<void> {
   return api.delete<void>(`/ssh/keys?${query.toString()}`)
 }
 
-export function fetchSshLogins(limit: number, before?: string, signal?: AbortSignal): Promise<SshLoginPage> {
-  const query = new URLSearchParams({ limit: String(limit) })
-  if (before) query.set('before', before)
+export interface SshLoginQuery {
+  limit: number
+  /** `next` of the page before, for older entries. */
+  before?: string
+  result?: LoginResult
+  method?: Exclude<LoginMethod, ''>
+  /** Text in the user name or the address (any case). */
+  query?: string
+}
+
+/** Sign-ins, newest first; the server applies the filters to the whole log. */
+export function fetchSshLogins(request: SshLoginQuery, signal?: AbortSignal): Promise<SshLoginPage> {
+  const query = new URLSearchParams({ limit: String(request.limit) })
+  if (request.before) query.set('before', request.before)
+  if (request.result) query.set('result', request.result)
+  if (request.method) query.set('method', request.method)
+  if (request.query) query.set('query', request.query)
   return api.get<SshLoginPage>(`/ssh/logins?${query.toString()}`, { signal })
 }

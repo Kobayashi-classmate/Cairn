@@ -57,7 +57,8 @@
     "ssh": {
       "keys_only": "Port {ports} · key sign-in only",
       "password": "Port {ports} · password sign-in allowed",
-      "root_password": "Port {ports} · root may sign in with a password"
+      "root_password": "Port {ports} · root may sign in with a password",
+      "match_password": "Password sign-in is off, but {count} Match block turns it back on: {blocks} | Password sign-in is off, but {count} Match blocks turn it back on: {blocks}"
     },
     "certs": {
       "panel": "{name} · valid until {notAfter}",

@@ -3,14 +3,15 @@
   "tabs": {
     "settings": "Settings",
     "port": "Port",
+    "access": "Access",
     "keys": "Keys",
     "logins": "Sign-ins"
   },
   "header": {
     "ports": "Port {ports} | Ports {ports}",
-    "passwordsOn": "Passwords allowed",
-    "passwordsOff": "Keys only",
-    "root": "Root: {value}",
+    "passwordsOn": "Password sign-in allowed",
+    "passwordsOff": "Key sign-in only",
+    "passwordsSome": "Key sign-in only, but some Match blocks allow passwords",
     "closed": "Closed to other hosts",
     "limited": "Limited to some addresses"
   },
@@ -30,9 +31,12 @@
     "title": "Signing in",
     "intro": "Saving reloads the SSH server. The settings apply to new sign-ins; open sessions stay open.",
     "passwords": "Allow passwords",
-    "passwordsHint": "Off: only keys work, which stops password guessing.",
+    "passwordsHint": "Applies to every user. Off: only keys work, for root too, which stops password guessing.",
     "root": "Root login",
-    "rootHint": "Whether root may sign in over SSH, and how.",
+    "rootHint": "Whether root may sign in over SSH, and how. This applies to root only and cannot allow more than the switch above: with passwords off, root needs a key too.",
+    "matchPasswords": "Password sign-in is off, but these Match blocks in the SSH server's configuration turn it back on for the connections they match:",
+    "matchBlock": "Match {criteria} in {file}",
+    "matchFix": "The panel does not change them: edit or remove them on the server.",
     "save": "Save settings",
     "discard": "Discard changes",
     "passwordsOffTitle": "Turn off password logins?",
@@ -40,9 +44,9 @@
     "passwordsOffSubmit": "Turn off passwords"
   },
   "permitRootLogin": {
-    "yes": "Allowed (password or key)",
-    "prohibit-password": "With a key only",
-    "no": "Not allowed"
+    "yes": "Root: password or key",
+    "prohibit-password": "Root: key only",
+    "no": "Root: no sign-in"
   },
   "port": {
     "cardTitle": "Move SSH to another port",
@@ -157,8 +161,15 @@
     "ip": "From",
     "method": "Method",
     "result": "Result",
-    "search": "Search sign-ins",
+    "search": "Search by user or source IP",
+    "methodLabel": "Sign-in method",
+    "anyMethod": "All methods",
+    "resultLabel": "Result",
+    "anyResult": "All",
+    "clear": "Clear filters",
     "empty": "No sign-ins recorded",
+    "emptyFiltered": "No sign-ins match the filters",
+    "emptyLoadMore": "Nothing matches in the part of the log searched so far. Load older sign-ins to look further back.",
     "older": "Load older"
   },
   "method": {

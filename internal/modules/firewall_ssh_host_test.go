@@ -265,6 +265,27 @@ func TestSSHModule(t *testing.T) {
 		t.Fatalf("events %+v", ev)
 	}
 	admin.expect(admin.do("GET", "/api/v1/ssh/logins?limit=9999", nil), 400, "validation.invalid")
+
+	// The list's filters go to the helper, which applies them to the whole
+	// log; values it would not take are refused here.
+	e.helper.respond(helperapi.ActionSSHLogins, helperapi.SSHLogins{Entries: []helperapi.SSHLogin{}})
+	admin.expect(admin.do("GET", "/api/v1/ssh/logins?limit=50&before=123&result=failed&method=publickey&query=%20203.0.113.%20", nil), 200, "")
+	want := helperapi.SSHLoginsRequest{Limit: 50, Before: "123", Result: "failed", Method: "publickey", Query: "203.0.113."}
+	if q := sentAs[helperapi.SSHLoginsRequest](t, e, helperapi.ActionSSHLogins); q != want {
+		t.Fatalf("logins %+v", q)
+	}
+	for query, field := range map[string]string{
+		"result=ok":                         "result",
+		"method=telnet":                     "method",
+		"query=" + strings.Repeat("x", 101): "query",
+		"query=a%00b":                       "query",
+		"before=yesterday":                  "before",
+	} {
+		r := admin.expect(admin.do("GET", "/api/v1/ssh/logins?"+query, nil), 400, "validation.invalid")
+		if r.params()["field"] != field {
+			t.Errorf("%s: %v", query, r.params())
+		}
+	}
 }
 
 func TestHostModule(t *testing.T) {

@@ -226,7 +226,8 @@ func (s *SSH) socketActivated(ctx context.Context) bool {
 // Status describes the SSH server.
 func (s *SSH) Status(ctx context.Context) helperapi.SSHStatus {
 	st := helperapi.SSHStatus{Service: s.Service, Ports: []int{}, ListenAddresses: []string{}, Users: []helperapi.SSHUser{},
-		Installed: s.installed(), Access: helperapi.FirewallSSHAccess{Mode: helperapi.SSHAccessOpen}}
+		Installed: s.installed(), Access: helperapi.FirewallSSHAccess{Mode: helperapi.SSHAccessOpen},
+		PasswordMatches: []helperapi.SSHPasswordMatch{}}
 	state := s.load()
 	st.Pending = state.Pending
 	if s.Files != nil {
@@ -260,7 +261,13 @@ func (s *SSH) Status(ctx context.Context) helperapi.SSHStatus {
 			st.ListenAddresses = append(st.ListenAddresses, host)
 		}
 	}
-	st.PasswordAuthentication = c.get("passwordauthentication") == "yes"
+	// keyboard-interactive asks for the password through PAM: that is
+	// password sign-in too, as the settings and the check after a change
+	// count it.
+	st.PasswordAuthentication = passwordsOn(c)
+	if !st.PasswordAuthentication {
+		st.PasswordMatches = s.passwordMatches(c.get("usepam") == "yes")
+	}
 	st.PubkeyAuthentication = c.get("pubkeyauthentication") == "yes"
 	st.PermitRootLogin = rootLogin(c.get("permitrootlogin"))
 	return st
@@ -362,7 +369,7 @@ func (s *SSH) apply(ctx context.Context, log io.Writer, st sshState, opened, clo
 		return err
 	}
 	if !s.included() {
-		return sshErr(helperapi.CodeSSHConflict, map[string]any{"key": "Include", "file": sshMainConfig})
+		return sshErr(helperapi.CodeSSHNoInclude, map[string]any{"file": sshMainConfig})
 	}
 	if err := writeFileMode(p, renderSSHDropIn(st), 0o644); err != nil { //nolint:gosec // G306: sshd config is world-readable.
 		return err
@@ -394,9 +401,14 @@ func (s *SSH) apply(ctx context.Context, log io.Writer, st sshState, opened, clo
 			return sshErr(helperapi.CodeSSHConflict, map[string]any{"key": "Port", "file": sshMainConfig})
 		}
 	}
-	if st.Password != nil && (after.get("passwordauthentication") == "yes") != *st.Password {
+	if st.Password != nil && passwordsOn(after) != *st.Password {
 		put()
-		return sshErr(helperapi.CodeSSHConflict, map[string]any{"key": "PasswordAuthentication", "file": s.definedIn("PasswordAuthentication")})
+		key := "PasswordAuthentication"
+		if !*st.Password && after.get("passwordauthentication") != "yes" {
+			// Off as such, but keyboard-interactive still asks for it.
+			key = "KbdInteractiveAuthentication"
+		}
+		return sshErr(helperapi.CodeSSHConflict, map[string]any{"key": key, "file": s.definedIn(key)})
 	}
 	if st.RootLogin != "" && rootLogin(after.get("permitrootlogin")) != st.RootLogin {
 		put()
@@ -671,6 +683,14 @@ func (s *SSH) settings(ctx context.Context, _ helperapi.Caller, q helperapi.SSHS
 	st.Password, st.RootLogin = &q.PasswordAuthentication, q.PermitRootLogin
 	if err := s.apply(ctx, log, st, nil, nil); err != nil {
 		return nil, err
+	}
+	if !q.PasswordAuthentication {
+		// Match blocks are sshd's to apply: the panel only points them out.
+		if c, err := s.effective(ctx); err == nil {
+			for _, m := range s.passwordMatches(c.get("usepam") == "yes") {
+				_, _ = fmt.Fprintf(log, "Warning: \"Match %s\" in %s still lets the connections it matches sign in with a password.\n", m.Criteria, m.File)
+			}
+		}
 	}
 	return nil, s.save(st)
 }
@@ -1523,6 +1543,59 @@ func usecArg(cursor string, delta int64) string {
 	return fmt.Sprintf("@%d.%06d", n/1e6, n%1e6)
 }
 
+// Each login writes several lines, so a page of attempts takes some eight
+// lines each; one journalctl call reads at most sshLoginBatch lines. With
+// filters the attempts kept can be few and far between: older lines are
+// read on in batches of sshLoginBatch, up to sshLoginScan lines for one
+// page, and a page that stops there carries Next although it holds fewer
+// attempts than asked for.
+const (
+	sshLoginBatch = 4000
+	sshLoginScan  = 20000
+)
+
+// loginMatches reports whether an attempt passes the request's filters.
+func loginMatches(q helperapi.SSHLoginsRequest, l helperapi.SSHLogin) bool {
+	if q.Result != "" && l.Result != q.Result {
+		return false
+	}
+	if q.Method != "" && l.Method != q.Method {
+		return false
+	}
+	if q.Query == "" {
+		return true
+	}
+	needle := strings.ToLower(q.Query)
+	return strings.Contains(strings.ToLower(l.User), needle) || strings.Contains(strings.ToLower(l.IP), needle)
+}
+
+// loginFields are the journal fields a login line is read from, besides
+// the time.
+const loginFields = "MESSAGE,_SYSTEMD_UNIT,_UID"
+
+// loginArgs are journalctl's arguments for lines lines of sshd's units:
+// newer than after, oldest first; or else older than before (when set),
+// newest first.
+func loginArgs(lines int, after, before string) []string {
+	// Only sshd's units: lines others write under sshd's name are neither
+	// shown nor can they push sshd's own out of the lines read. Only the
+	// fields read below (the time comes with every line), so that a batch
+	// stays well inside the output queryCommand keeps.
+	args := []string{"--no-pager", "--output=json", "--output-fields=" + loginFields, "--lines=" + strconv.Itoa(lines)}
+	for _, u := range sshUnits {
+		args = append(args, "--unit="+u)
+	}
+	args = append(args, "SYSLOG_IDENTIFIER=sshd", "SYSLOG_IDENTIFIER=sshd-session", "SYSLOG_IDENTIFIER=sshd-auth")
+	if after != "" {
+		return append(args, "--since="+usecArg(after, 1))
+	}
+	args = append(args, "--reverse")
+	if before != "" {
+		args = append(args, "--until="+usecArg(before, -1))
+	}
+	return args
+}
+
 func (s *SSH) logins(ctx context.Context, _ helperapi.Caller, q helperapi.SSHLoginsRequest) (helperapi.SSHLogins, error) {
 	out := helperapi.SSHLogins{Entries: []helperapi.SSHLogin{}, Latest: q.After}
 	if !hasJournal(s.Root) {
@@ -1532,63 +1605,70 @@ func (s *SSH) logins(ctx context.Context, _ helperapi.Caller, q helperapi.SSHLog
 	if limit == 0 {
 		limit = 100
 	}
-	// Each login writes several lines; read more and keep the attempts.
-	// Newer ones (After) come oldest first; with more lines than scanned
-	// since the cursor, the oldest of them are skipped.
-	scan := min(limit*8, 4000)
-	// Only sshd's units: lines others write under sshd's name are neither
-	// shown nor can they push sshd's own out of the lines read.
-	args := []string{"--no-pager", "--output=json", "--lines=" + strconv.Itoa(scan)}
-	for _, u := range sshUnits {
-		args = append(args, "--unit="+u)
+	// Newer ones (After) come oldest first, in one batch; with more lines
+	// than read since the cursor, the oldest of them are skipped.
+	lines := min(limit*8, sshLoginBatch)
+	budget := lines
+	if q.Filtered() && q.After == "" {
+		budget = max(lines, sshLoginScan)
 	}
-	args = append(args, "SYSLOG_IDENTIFIER=sshd", "SYSLOG_IDENTIFIER=sshd-session", "SYSLOG_IDENTIFIER=sshd-auth")
-	if q.After != "" {
-		args = append(args, "--since="+usecArg(q.After, 1))
-	} else {
-		args = append(args, "--reverse")
-		if q.Before != "" {
-			args = append(args, "--until="+usecArg(q.Before, -1))
-		}
-	}
-	text, err := queryCommand(ctx, "journalctl", args...)
-	if err != nil {
-		return out, fileErr(helperapi.CodeOpFailed, map[string]any{"detail": errDetail(err)})
-	}
-	var last int64
-	seen, full := 0, false
 	uids := s.sshdUIDs()
-	for _, line := range strings.Split(text, "\n") {
-		var fields map[string]json.RawMessage
-		if line == "" || json.Unmarshal([]byte(line), &fields) != nil {
-			continue
+	before := q.Before
+	for read := 0; ; {
+		text, err := queryCommand(ctx, "journalctl", loginArgs(lines, q.After, before)...)
+		if err != nil {
+			if read == 0 {
+				return out, fileErr(helperapi.CodeOpFailed, map[string]any{"detail": errDetail(err)})
+			}
+			// What the earlier batches found stands; Next goes on from
+			// where they stopped.
+			out.Next = before
+			return out, nil
 		}
-		if len(out.Entries) >= limit {
-			full = true
-			break
+		var last int64
+		seen, full := 0, false
+		for _, line := range strings.Split(text, "\n") {
+			var fields map[string]json.RawMessage
+			if line == "" || json.Unmarshal([]byte(line), &fields) != nil {
+				continue
+			}
+			if len(out.Entries) >= limit {
+				full = true
+				break
+			}
+			seen++
+			ts, _ := strconv.ParseInt(journalField(fields["__REALTIME_TIMESTAMP"]), 10, 64)
+			last = ts
+			if q.After == "" && out.Latest == "" {
+				out.Latest = strconv.FormatInt(ts, 10)
+			}
+			// The query keeps to sshd's units already; each line is checked
+			// again, and for its user, which the query cannot ask for (--unit
+			// also takes in what root daemons log about a unit).
+			if !fromSSHD(fields, uids) {
+				continue
+			}
+			if l, ok := parseLogin(journalField(fields["MESSAGE"])); ok && loginMatches(q, l) {
+				l.Time = ts / 1e6
+				out.Entries = append(out.Entries, l)
+			}
 		}
-		seen++
-		ts, _ := strconv.ParseInt(journalField(fields["__REALTIME_TIMESTAMP"]), 10, 64)
-		last = ts
-		if q.After == "" && out.Latest == "" {
-			out.Latest = strconv.FormatInt(ts, 10)
+		read += seen
+		// The journal goes on past the lines read.
+		more := full || seen >= lines
+		switch {
+		case q.After != "":
+			if last > 0 {
+				out.Latest = strconv.FormatInt(last, 10)
+			}
+			return out, nil
+		case !more || last == 0:
+			return out, nil
+		case len(out.Entries) >= limit || read >= budget:
+			out.Next = strconv.FormatInt(last, 10)
+			return out, nil
 		}
-		// The query keeps to sshd's units already; each line is checked
-		// again, and for its user, which the query cannot ask for (--unit
-		// also takes in what root daemons log about a unit).
-		if !fromSSHD(fields, uids) {
-			continue
-		}
-		if l, ok := parseLogin(journalField(fields["MESSAGE"])); ok {
-			l.Time = ts / 1e6
-			out.Entries = append(out.Entries, l)
-		}
+		before = strconv.FormatInt(last, 10)
+		lines = min(sshLoginBatch, budget-read)
 	}
-	switch {
-	case q.After != "" && last > 0:
-		out.Latest = strconv.FormatInt(last, 10)
-	case q.After == "" && last > 0 && (full || seen >= scan):
-		out.Next = strconv.FormatInt(last, 10)
-	}
-	return out, nil
 }

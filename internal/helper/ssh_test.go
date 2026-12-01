@@ -23,7 +23,8 @@ import (
 
 // fakeSSHD answers sshd -T from the files under root the way sshd reads
 // them: the drop-ins first (sorted), then sshd_config; the first value of
-// a key wins, every Port adds a port.
+// a key wins, every Port adds a port. Without -C, Match blocks (to the end
+// of their file) do not count.
 type fakeSSHD struct {
 	root string
 	cmds []string
@@ -39,6 +40,9 @@ func (f *fakeSSHD) effective() string {
 		data, _ := os.ReadFile(p)
 		for _, line := range strings.Split(string(data), "\n") {
 			fl := strings.Fields(line)
+			if len(fl) > 0 && strings.EqualFold(fl[0], "Match") {
+				break
+			}
 			if len(fl) < 2 || strings.HasPrefix(fl[0], "#") || strings.EqualFold(fl[0], "Include") {
 				continue
 			}

@@ -369,6 +369,7 @@
     "ssh": {
       "config_invalid": "The SSH configuration is not valid: {output}",
       "conflict": "{key} is set in {file}; change it there or remove it first.",
+      "no_include": "{file} does not read the files in /etc/ssh/sshd_config.d before its first Match block, so the panel's settings would not apply. Add the line Include /etc/ssh/sshd_config.d/*.conf near the top of {file} first.",
       "port_in_use": "Port {port} is already in use: another program listens on it, or it is the panel's port.",
       "selinux_port": "SELinux does not allow SSH on port {port} (type {type}).",
       "not_listening": "SSH is not listening on port {port}.",
@@ -592,7 +593,7 @@
     "key_exists": "This key is already authorized.",
     "user_not_found": "This user does not exist.",
     "root_disabled": "Root's keys cannot be changed while root access is turned off.",
-    "conflict_include": "sshd_config does not read the files in sshd_config.d ({file}); add an Include line for them first.",
+    "no_include": "The SSH server's main configuration file does not read the files in sshd_config.d before its first Match block, so the panel's settings would not apply.",
     "selinux_semanage_missing": "SELinux would block SSH on port {port}, and semanage (policycoreutils-python-utils) is not installed to allow it.",
     "selinux_semanage_failed": "SELinux would block SSH on port {port}, and allowing it with semanage failed.",
     "port_forwarded": "Port {port} is taken by a port forward of the firewall: connections to it would never reach SSH.",

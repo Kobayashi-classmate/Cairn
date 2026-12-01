@@ -57,7 +57,8 @@
     "ssh": {
       "keys_only": "端口 {ports} · 只允许密钥登录",
       "password": "端口 {ports} · 允许密码登录",
-      "root_password": "端口 {ports} · root 可以用密码登录"
+      "root_password": "端口 {ports} · root 可以用密码登录",
+      "match_password": "已关闭密码登录，但有 {count} 个 Match 块重新允许了密码登录：{blocks}"
     },
     "certs": {
       "panel": "{name} · 有效期至 {notAfter}",

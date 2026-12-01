@@ -378,7 +378,7 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
                 : t('firewall.sshLimited', { ports: sshPortList, sources: (view.sshAccess.sources ?? []).join(', ') })
             }}
             <template #action>
-              <RouterLink :to="{ name: 'ssh', query: { tab: 'port' } }" class="underline underline-offset-2 hover:no-underline">
+              <RouterLink :to="{ name: 'ssh', query: { tab: 'access' } }" class="underline underline-offset-2 hover:no-underline">
                 {{ t('firewall.sshAccessLink') }}
               </RouterLink>
             </template>

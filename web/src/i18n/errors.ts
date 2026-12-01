@@ -91,8 +91,6 @@ export function errorText(code: string, params: ErrorParams = {}): string | null
   if (code === 'app.port_taken' && params.range !== undefined) return t('errors.app.port_range_full')
   // An archive with more entries than the server extracts.
   if (code === 'file.too_large' && typeof params.entries === 'number') return t('errors.file.too_many_entries', { max: params.entries })
-  // Some codes read differently depending on a parameter.
-  if (code === 'ssh.conflict' && params.key === 'Include') return t('errors.ssh.conflict_include', decorate(params))
   // Why a key cannot be added or deleted (too short, too many keys, gone).
   if (code === 'ssh.key_invalid' && typeof params.reason === 'string' && te(`errors.ssh.keyInvalid.${params.reason}`)) {
     return t(`errors.ssh.keyInvalid.${params.reason}`)

@@ -135,6 +135,19 @@ func TestOverviewAndSiteSummaries(t *testing.T) {
 	if c := findCode(ov.body["checks"], "panel.guard_on"); c["status"] != "ok" || c["params"].(map[string]any)["port"] != float64(28443) {
 		t.Errorf("panel port: %v", c)
 	}
+	// Passwords off for everyone, but Match blocks let some connections
+	// use one: a finding of its own.
+	e.helper.respond(helperapi.ActionSSHStatus, helperapi.SSHStatus{Installed: true, Ports: []int{22}, PermitRootLogin: "no",
+		PasswordMatches: []helperapi.SSHPasswordMatch{{File: "/etc/ssh/sshd_config", Criteria: "User deploy"}, {File: "/etc/ssh/sshd_config.d/10-x.conf", Criteria: "Address 10.0.0.0/8"}}})
+	matched := admin.expect(admin.do("GET", "/api/v1/overview", nil), 200, "").body["checks"]
+	if c := findCode(matched, "ssh.keys_only"); c == nil || c["status"] != "ok" {
+		t.Errorf("keys only: %v", matched)
+	}
+	if c := findCode(matched, "ssh.match_password"); c == nil || c["status"] != "warn" || c["route"] != "ssh" ||
+		c["params"].(map[string]any)["count"] != float64(2) || c["params"].(map[string]any)["blocks"] != "Match User deploy; Match Address 10.0.0.0/8" {
+		t.Errorf("match blocks: %v", matched)
+	}
+	e.helper.respond(helperapi.ActionSSHStatus, helperapi.SSHStatus{Installed: true, Ports: []int{22}, PasswordAuthentication: true, PermitRootLogin: "prohibit-password"})
 	// The panel's port while nothing guards it, and why when the helper knows.
 	for status, code := range map[helperapi.PanelGuardStatus]string{
 		{Port: 28443}: "panel.guard_off",

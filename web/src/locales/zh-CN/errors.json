@@ -369,6 +369,7 @@
     "ssh": {
       "config_invalid": "SSH 配置无效：{output}",
       "conflict": "{key} 在 {file} 中设置，请先在那里修改或删除。",
+      "no_include": "{file} 没有在第一个 Match 块之前读取 /etc/ssh/sshd_config.d 中的文件，面板的设置不会生效。请先在 {file} 开头附近加上一行 Include /etc/ssh/sshd_config.d/*.conf。",
       "port_in_use": "端口 {port} 已被占用：已有其他程序在监听它，或者它是面板的端口。",
       "selinux_port": "SELinux 不允许 SSH 使用端口 {port}（类型 {type}）。",
       "not_listening": "SSH 没有在端口 {port} 上监听。",
@@ -592,7 +593,7 @@
     "key_exists": "此密钥已经授权。",
     "user_not_found": "此用户不存在。",
     "root_disabled": "关闭 root 访问期间不能修改 root 的密钥。",
-    "conflict_include": "sshd_config 没有读取 sshd_config.d 中的文件（{file}），请先为它们添加 Include 行。",
+    "no_include": "SSH 服务的主配置文件没有在第一个 Match 块之前读取 sshd_config.d 中的文件，面板的设置不会生效。",
     "selinux_semanage_missing": "SELinux 会阻止 SSH 使用端口 {port}，而用于放行的 semanage（policycoreutils-python-utils）没有安装。",
     "selinux_semanage_failed": "SELinux 会阻止 SSH 使用端口 {port}，用 semanage 放行失败。",
     "port_forwarded": "端口 {port} 已被防火墙的端口转发占用：到这个端口的连接永远不会到达 SSH。",

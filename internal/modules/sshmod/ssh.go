@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
@@ -91,7 +92,8 @@ func (m *Module) Routes(r *api.Router) {
 		api.Returns(201, keyGenerateResponse{}))
 	r.Handle("DELETE /api/v1/ssh/keys", m.deleteKey, api.Require(Manage), api.StepUp(),
 		doc("Remove a key: ?user=&fingerprint="), api.Returns(200, struct{}{}))
-	r.Handle("GET /api/v1/ssh/logins", m.logins, api.Require(Read), doc("Login attempts, newest first: ?limit=&before="),
+	r.Handle("GET /api/v1/ssh/logins", m.logins, api.Require(Read),
+		doc("Login attempts, newest first: ?limit=&before=, filtered by ?result= (accepted, failed, invalid_user), ?method= (publickey, password, ...) and ?query= (in the user or the address)"),
 		api.Returns(200, helperapi.SSHLogins{}))
 }
 
@@ -238,8 +240,9 @@ func (m *Module) deleteKey(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) logins(w http.ResponseWriter, r *http.Request) error {
-	q := helperapi.SSHLoginsRequest{Before: r.URL.Query().Get("before")}
-	if s := r.URL.Query().Get("limit"); s != "" {
+	v := r.URL.Query()
+	q := helperapi.SSHLoginsRequest{Before: v.Get("before"), Result: v.Get("result"), Method: v.Get("method"), Query: strings.TrimSpace(v.Get("query"))}
+	if s := v.Get("limit"); s != "" {
 		n, err := strconv.Atoi(s)
 		if err != nil {
 			return api.NewError(http.StatusBadRequest, "validation.invalid", map[string]any{"field": "limit", "rule": "integer"})
@@ -328,5 +331,15 @@ func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (mo
 	case st.PasswordAuthentication:
 		c.Code, c.Status = "ssh.password", module.StatusWarn
 	}
-	return module.Summary{Checks: []module.Check{c}}, nil
+	checks := []module.Check{c}
+	// Off for everyone, but Match blocks let some connections use one.
+	if !st.PasswordAuthentication && len(st.PasswordMatches) > 0 {
+		blocks := make([]string, 0, len(st.PasswordMatches))
+		for _, b := range st.PasswordMatches {
+			blocks = append(blocks, "Match "+b.Criteria)
+		}
+		checks = append(checks, module.Check{Code: "ssh.match_password", Status: module.StatusWarn,
+			Params: map[string]any{"count": len(blocks), "blocks": strings.Join(blocks, "; ")}, Route: "ssh"})
+	}
+	return module.Summary{Checks: checks}, nil
 }
