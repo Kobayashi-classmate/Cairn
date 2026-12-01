@@ -118,6 +118,10 @@
   },
   "cloud": {
     "channelHint": "Which releases the panel offers to install.",
-    "discard": "Discard changes"
+    "discard": "Discard changes",
+    "official": "Official (default)",
+    "changeUrl": "Change address",
+    "showUrl": "Show address",
+    "useOfficial": "Use the official service"
   }
 }

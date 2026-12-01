@@ -43,8 +43,13 @@ export interface CloudSettings {
   channel: CloudChannel
 }
 
-export function fetchCloudSettings(): Promise<CloudSettings> {
-  return api.get<CloudSettings>('/settings/cloud')
+/** The cloud settings as read, with the address of the official service. */
+export interface CloudSettingsView extends CloudSettings {
+  defaultBaseUrl: string
+}
+
+export function fetchCloudSettings(): Promise<CloudSettingsView> {
+  return api.get<CloudSettingsView>('/settings/cloud')
 }
 
 /** Saves the cloud settings (`settings.manage`, step-up). */

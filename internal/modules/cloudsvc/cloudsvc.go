@@ -113,7 +113,7 @@ func (m *Module) Routes(r *api.Router) {
 	r.Handle("POST /api/v1/updates/apply", m.applyUpdate, manage, api.StepUp(), updDoc("Install a newer version of the panel"),
 		api.Body(applyRequest{}), api.Returns(202, jobResponse{}))
 
-	r.Handle("GET /api/v1/settings/cloud", m.getCloud, read, api.Doc("settings", "Cloud access settings"), api.Returns(200, cloudSettings{}))
+	r.Handle("GET /api/v1/settings/cloud", m.getCloud, read, api.Doc("settings", "Cloud access settings"), api.Returns(200, cloudView{}))
 	r.Handle("PUT /api/v1/settings/cloud", m.setCloud, manage, api.StepUp(), api.Doc("settings", "Change cloud access settings"),
 		api.Body(cloudSettings{}), api.Returns(204, nil))
 }
@@ -501,9 +501,17 @@ type cloudSettings struct {
 	Channel string `json:"channel"`
 }
 
+// cloudView is the cloud settings as read, with the official address: the
+// page names it rather than showing it while it is the one in use.
+type cloudView struct {
+	cloudSettings
+	DefaultBaseURL string `json:"defaultBaseUrl"`
+}
+
 func (m *Module) getCloud(w http.ResponseWriter, _ *http.Request) error {
 	c := m.Settings.Get()
-	return api.WriteJSON(w, http.StatusOK, cloudSettings{Enabled: c.Enabled, BaseURL: c.BaseURL, Channel: c.Channel})
+	return api.WriteJSON(w, http.StatusOK, cloudView{cloudSettings: cloudSettings{Enabled: c.Enabled, BaseURL: c.BaseURL, Channel: c.Channel},
+		DefaultBaseURL: config.DefaultCloudURL})
 }
 
 func (m *Module) setCloud(w http.ResponseWriter, r *http.Request) error {

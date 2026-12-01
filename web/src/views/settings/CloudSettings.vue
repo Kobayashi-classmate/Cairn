@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { LoaderCircle } from '@lucide/vue'
 import { isStepUpRequired } from '@/api/client'
@@ -23,13 +23,24 @@ import SettingRows from './SettingRows.vue'
 
 // Where the panel downloads signed public data (official messages, release
 // information): the official service, a mirror, or nothing at all.
-// Saving asks to re-authenticate.
+// Saving asks to re-authenticate. The official service is named rather
+// than spelled out, the address showing only when asked for.
 const { t } = useI18n()
 const session = useSessionStore()
 
 const canManage = computed(() => session.can('settings.manage'))
 const saved = ref<CloudSettings | null>(null)
 const form = reactive({ enabled: true, baseUrl: '', channel: 'stable' as string })
+/** The address of the official service. */
+const officialUrl = ref('')
+/**
+ * Whether the address field is shown although it holds the official
+ * address: asked for, or being edited (it must not vanish under the
+ * cursor when the typed address becomes the official one).
+ */
+const urlOpen = ref(false)
+const isOfficial = (url: string) => officialUrl.value !== '' && url.trim() === officialUrl.value
+const showOfficial = computed(() => !urlOpen.value && isOfficial(form.baseUrl))
 const urlError = ref<string | null>(null)
 const loadError = ref<unknown>(null)
 const saving = ref(false)
@@ -38,8 +49,11 @@ const error = ref<unknown>(null)
 async function load() {
   loadError.value = null
   try {
-    saved.value = await fetchCloudSettings()
-    Object.assign(form, saved.value)
+    const { defaultBaseUrl, ...settings } = await fetchCloudSettings()
+    officialUrl.value = defaultBaseUrl
+    saved.value = settings
+    Object.assign(form, settings)
+    urlOpen.value = false
   } catch (err) {
     loadError.value = err
   }
@@ -72,6 +86,7 @@ async function save() {
     await saveCloudSettings(next)
     saved.value = next
     form.baseUrl = next.baseUrl
+    if (isOfficial(next.baseUrl)) urlOpen.value = false
     notifySuccess(t('settings.panel.saved'))
   } catch (err) {
     if (!isStepUpRequired(err)) error.value = err
@@ -82,8 +97,21 @@ async function save() {
 
 function reset() {
   if (saved.value) Object.assign(form, saved.value)
+  urlOpen.value = false
   urlError.value = null
   error.value = null
+}
+
+async function openUrl() {
+  urlOpen.value = true
+  await nextTick()
+  document.getElementById('cloud-url')?.focus()
+}
+
+function useOfficial() {
+  form.baseUrl = officialUrl.value
+  urlOpen.value = false
+  urlError.value = null
 }
 </script>
 
@@ -111,8 +139,19 @@ function reset() {
             aria-labelledby="cloud-enabled-title"
           />
         </SettingRow>
-        <SettingRow :title="t('common.field.baseUrl')" :description="t('updates.cloud.helpMirror')" label-for="cloud-url">
-          <div class="flex w-full flex-col gap-1 @lg:w-80">
+        <SettingRow
+          :title="t('common.field.baseUrl')"
+          :description="t('updates.cloud.helpMirror')"
+          :label-for="showOfficial ? undefined : 'cloud-url'"
+          :title-id="showOfficial ? 'cloud-url-title' : undefined"
+        >
+          <div v-if="showOfficial" class="flex w-full flex-wrap items-center justify-between gap-2 @lg:w-80">
+            <span class="text-sm">{{ t('settings.cloud.official') }}</span>
+            <Button type="button" variant="outline" size="sm" :disabled="saving" @click="openUrl">
+              {{ canManage ? t('settings.cloud.changeUrl') : t('settings.cloud.showUrl') }}
+            </Button>
+          </div>
+          <div v-else class="flex w-full flex-col gap-1 @lg:w-80">
             <Input
               id="cloud-url"
               v-model="form.baseUrl"
@@ -125,8 +164,20 @@ function reset() {
               :disabled="!canManage || saving"
               :aria-invalid="urlError ? true : undefined"
               :aria-describedby="urlError ? 'cloud-url-error' : undefined"
+              @focus="urlOpen = true"
             />
             <p v-if="urlError" id="cloud-url-error" class="m-0 text-xs font-medium text-destructive">{{ urlError }}</p>
+            <Button
+              v-if="canManage && officialUrl && !isOfficial(form.baseUrl)"
+              type="button"
+              variant="link"
+              size="sm"
+              class="self-start"
+              :disabled="saving"
+              @click="useOfficial"
+            >
+              {{ t('settings.cloud.useOfficial') }}
+            </Button>
           </div>
         </SettingRow>
         <SettingRow :title="t('common.field.channel')" :description="t('settings.cloud.channelHint')" label-for="cloud-channel">

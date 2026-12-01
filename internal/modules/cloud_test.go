@@ -185,7 +185,7 @@ func TestCloudMessagesAndUpdates(t *testing.T) {
 func TestCloudSettings(t *testing.T) {
 	e := newEnv(t)
 	admin := e.setupAdmin("admin")
-	if r := admin.expect(admin.do("GET", "/api/v1/settings/cloud", nil), 200, ""); r.body["baseUrl"] != config.DefaultCloudURL || r.body["enabled"] != true {
+	if r := admin.expect(admin.do("GET", "/api/v1/settings/cloud", nil), 200, ""); r.body["baseUrl"] != config.DefaultCloudURL || r.body["defaultBaseUrl"] != config.DefaultCloudURL || r.body["enabled"] != true {
 		t.Fatalf("defaults: %v", r.body)
 	}
 	admin.elevate("")
@@ -195,7 +195,8 @@ func TestCloudSettings(t *testing.T) {
 	}
 	admin.expect(admin.do("PUT", "/api/v1/settings/cloud", map[string]any{"enabled": true, "baseUrl": "https://mirror.example/feed", "channel": "nightly"}), 400, "validation.invalid")
 	admin.expect(admin.do("PUT", "/api/v1/settings/cloud", map[string]any{"enabled": false, "baseUrl": "https://mirror.example/feed", "channel": "beta"}), 204, "")
-	if r := admin.do("GET", "/api/v1/settings/cloud", nil); r.body["channel"] != "beta" || r.body["enabled"] != false {
+	if r := admin.do("GET", "/api/v1/settings/cloud", nil); r.body["channel"] != "beta" || r.body["enabled"] != false ||
+		r.body["baseUrl"] != "https://mirror.example/feed" || r.body["defaultBaseUrl"] != config.DefaultCloudURL {
 		t.Fatalf("after update: %v", r.body)
 	}
 	if r := admin.do("POST", "/api/v1/updates/check", nil); r.body["reason"] != "cloud_disabled" {

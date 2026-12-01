@@ -118,6 +118,10 @@
   },
   "cloud": {
     "channelHint": "面板提供哪一类版本供安装。",
-    "discard": "放弃修改"
+    "discard": "放弃修改",
+    "official": "官方（默认）",
+    "changeUrl": "修改地址",
+    "showUrl": "显示地址",
+    "useOfficial": "改用官方服务"
   }
 }
