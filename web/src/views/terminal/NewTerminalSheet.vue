@@ -11,12 +11,15 @@ import OptionGroup from '@/components/common/OptionGroup.vue'
 import type { OptionItem } from '@/components/common/types'
 import { errorMessage } from '@/i18n/errors'
 import { useSessionStore } from '@/stores/session'
+import { startsIn } from '@/terminal/startDir'
 import { userLabel } from './labels'
 
 // "New terminal" (form sheet, step-up protected): whom the shell runs as —
 // a site owner, or (administrators) an ordinary user or, when switched on,
 // root — and where it starts. Others than site owners may be able to use
-// sudo, so the server offers only site owners to everyone else.
+// sudo, so the server offers only site owners to everyone else. Opened for
+// a folder ("Open terminal here"), the shell starts there: site owners
+// whose site does not hold it cannot be chosen.
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{
   users: TermUser[]
@@ -24,6 +27,8 @@ const props = defineProps<{
   rootTerminal: boolean
   /** Who to pick first (opening one like an ended terminal). */
   initialUser?: string
+  /** The folder the shell starts in; its user's home when not set. */
+  dir?: string
 }>()
 const emit = defineEmits<{ opened: [session: TermSession] }>()
 
@@ -44,7 +49,7 @@ const error = ref<unknown>(null)
 const selected = computed(() => props.users.find((entry) => entry.name === user.value) ?? null)
 
 function selectable(entry: TermUser): boolean {
-  return entry.kind !== 'root' || props.rootTerminal
+  return (entry.kind !== 'root' || props.rootTerminal) && startsIn(entry, props.dir)
 }
 
 watch(open, (value) => {
@@ -53,7 +58,7 @@ watch(open, (value) => {
   filter.value = ''
   const wanted = props.users.find((entry) => entry.name === props.initialUser && selectable(entry))
   if (wanted) user.value = wanted.name
-  else if (!selected.value || !selectable(selected.value)) user.value = props.users.find((entry) => entry.kind !== 'root')?.name ?? ''
+  else if (!selected.value || !selectable(selected.value)) user.value = props.users.find((entry) => entry.kind !== 'root' && selectable(entry))?.name ?? ''
 })
 
 const groups = computed(() => {
@@ -66,7 +71,12 @@ const groups = computed(() => {
       .map((entry) => ({
         value: entry.name,
         label: userLabel(entry.name, entry.site),
-        hint: entry.kind === 'root' && !props.rootTerminal ? t('terminal.user.rootOff') : entry.home,
+        hint:
+          entry.kind === 'root' && !props.rootTerminal
+            ? t('terminal.user.rootOff')
+            : startsIn(entry, props.dir)
+              ? entry.home
+              : t('terminal.new.outsideSite'),
         disabled: !selectable(entry),
       }))
     if (options.length > 0) result.push({ kind, options })
@@ -74,7 +84,11 @@ const groups = computed(() => {
   return result
 })
 
-const steps = computed(() => (selected.value ? [t('terminal.new.step', { user: selected.value.name, home: selected.value.home })] : []))
+const steps = computed(() => {
+  if (!selected.value) return []
+  if (props.dir) return [t('terminal.new.stepDir', { user: selected.value.name, dir: props.dir })]
+  return [t('terminal.new.step', { user: selected.value.name, home: selected.value.home })]
+})
 
 async function submit() {
   if (!selected.value) return
@@ -82,7 +96,7 @@ async function submit() {
   error.value = null
   try {
     // Step-up protected: the client asks for the password and retries.
-    emit('opened', await openTermSession(selected.value.name, START_COLS, START_ROWS))
+    emit('opened', await openTermSession(selected.value.name, START_COLS, START_ROWS, props.dir))
     open.value = false
   } catch (err) {
     if (!isStepUpRequired(err)) error.value = err

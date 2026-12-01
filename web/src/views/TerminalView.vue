@@ -2,9 +2,10 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import { BookMarked, Plus, RotateCcw, SquareTerminal, X } from '@lucide/vue'
-import { isApiError } from '@/api/client'
+import { isApiError, isStepUpRequired } from '@/api/client'
 import {
   TERMINALS_MAX,
   closeTermSession,
@@ -28,11 +29,12 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { confirmAction } from '@/composables/useConfirmDialog'
-import { notifyError, notifySuccess } from '@/lib/notify'
+import { notifyError, notifyErrorText, notifySuccess } from '@/lib/notify'
 import { TONE_DOT, type Tone } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 import { useSessionStore } from '@/stores/session'
 import { useTerminalStore } from '@/stores/terminal'
+import { DIR_QUERY, siteOwnerFor } from '@/terminal/startDir'
 import { lineCount, userLabel } from './terminal/labels'
 import NewTerminalSheet from './terminal/NewTerminalSheet.vue'
 import SnippetSheet from './terminal/SnippetSheet.vue'
@@ -42,7 +44,8 @@ import SnippetsPanel from './terminal/SnippetsPanel.vue'
 // Web terminal: one tab per session, the terminal filling the rest of the
 // window, and the account's saved commands beside it (a sheet on narrow
 // screens). Sessions outlive the page for a few minutes, so a reload lists
-// them and joins them again.
+// them and joins them again. The file manager's "Open terminal here" comes
+// with the folder in the address (`?dir=`).
 const TerminalPane = defineAsyncComponent(() => import('./terminal/TerminalPane.vue'))
 
 /** Remembers whether the saved commands are shown beside the terminal. */
@@ -56,6 +59,8 @@ const MIN_HEIGHT = 360
 type Pane = { paste: (text: string) => void; run: (text: string) => void; bracketedPaste: () => boolean; focus: () => void }
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const session = useSessionStore()
 const snippets = useTerminalStore()
 const wide = useMediaQuery('(min-width: 1024px)')
@@ -70,6 +75,7 @@ const loading = ref(true)
 const loadError = ref<unknown>(null)
 const showNew = ref(false)
 const newUser = ref<string | undefined>(undefined)
+const newDir = ref<string | undefined>(undefined)
 const switching = ref(false)
 const reopening = ref<string | null>(null)
 const panes = ref<Record<string, Pane | null>>({})
@@ -112,6 +118,7 @@ async function load() {
     sessions.value = list
     loadError.value = null
     if (!active.value || !list.some((entry) => entry.id === active.value)) active.value = list[list.length - 1]?.id
+    void openHere()
   } catch (err) {
     loadError.value = err
   } finally {
@@ -174,9 +181,38 @@ function canReopen(entry: TermSession): boolean {
 
 // Opening and closing ---------------------------------------------------------------
 
-function openNew(user?: string) {
+function openNew(user?: string, dir?: string) {
   newUser.value = user
+  newDir.value = dir
   showNew.value = true
+}
+
+/**
+ * "Open terminal here" from the file manager (`?dir=`). In a site's folder
+ * a terminal opens as the site's owner at once; another folder (for
+ * administrators) asks whom the shell runs as. The folder leaves the
+ * address, so that a reload does not open another terminal.
+ */
+async function openHere() {
+  const dir = route.query[DIR_QUERY]
+  if (typeof dir !== 'string' || !users.value) return
+  const query = { ...route.query }
+  delete query[DIR_QUERY]
+  await router.replace({ query })
+  if (!dir) return
+  const owner = siteOwnerFor(dir, users.value.users)
+  if (owner) {
+    try {
+      // Step-up protected: the client asks for the password and retries.
+      opened(await openTermSession(owner.name, START_COLS, START_ROWS, dir))
+    } catch (err) {
+      if (!isStepUpRequired(err)) notifyError(err)
+    }
+  } else if (canAdmin.value) {
+    openNew(undefined, dir)
+  } else {
+    notifyErrorText(t('terminal.here.noUser', { dir }))
+  }
 }
 
 function opened(created: TermSession) {
@@ -228,7 +264,7 @@ async function reopen(entry: TermSession) {
   reopening.value = entry.id
   try {
     // Step-up protected: the client asks for the password and retries.
-    const created = await openTermSession(entry.user, START_COLS, START_ROWS)
+    const created = await openTermSession(entry.user, START_COLS, START_ROWS, entry.dir)
     const index = sessions.value.findIndex((item) => item.id === entry.id)
     void closeOnServer(entry.id).catch(() => undefined)
     delete states.value[entry.id]
@@ -479,7 +515,7 @@ watch(workspace, () => void nextTick(measure))
               <span aria-hidden="true">·</span>
               <span class="font-mono" dir="ltr">{{ current.shell }}</span>
               <span aria-hidden="true">·</span>
-              <span class="min-w-0 truncate font-mono" dir="ltr">{{ current.home }}</span>
+              <span class="min-w-0 truncate font-mono" dir="ltr">{{ current.dir || current.home }}</span>
               <span aria-hidden="true">·</span>
               <i18n-t keypath="terminal.opened" tag="span">
                 <template #time><RelativeTime :value="current.createdAt" /></template>
@@ -583,6 +619,7 @@ watch(workspace, () => void nextTick(measure))
       :users="users.users"
       :root-terminal="users.rootTerminal"
       :initial-user="newUser"
+      :dir="newDir"
       @opened="opened"
     />
     <SnippetSheet v-model:open="showSnippet" :snippet="editing" />

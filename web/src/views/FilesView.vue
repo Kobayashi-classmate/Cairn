@@ -29,14 +29,16 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { confirmAction } from '@/composables/useConfirmDialog'
 import { useDrawerRoute } from '@/composables/useDrawerRoute'
+import { useNavRoutes } from '@/composables/useNavRoutes'
 import { LINE_QUERY, OPEN_QUERY, SECTION_QUERY, TAB_QUERY } from '@/composables/usePageTab'
 import { FILES_TABS, legacyFilesQuery, type FilesTab } from '@/files/route'
-import { absolutePath, archiveKind, isImage, joinPath, parentPath, rootLabel } from '@/files/paths'
+import { absolutePath, archiveKind, isImage, joinPath, parentPath, rootLabel, serverPath } from '@/files/paths'
 import { formatBytes, formatNumber } from '@/i18n/format'
 import { notifyError, notifyErrorText, notifySuccess } from '@/lib/notify'
 import { useFilesStore } from '@/stores/files'
 import { useSessionStore } from '@/stores/session'
 import { useUploadsStore } from '@/stores/uploads'
+import { DIR_QUERY, offersTerminal } from '@/terminal/startDir'
 import { askDelete, download, withinBatch, type FileActionKey } from './files/actions'
 import ChmodSheet from './files/ChmodSheet.vue'
 import ChownSheet from './files/ChownSheet.vue'
@@ -68,6 +70,7 @@ const viewer = useDrawerRoute('view')
 
 const canManage = computed(() => session.can('files.manage'))
 const canAdmin = computed(() => session.can('files.admin'))
+const navRoutes = useNavRoutes()
 
 /**
  * The root tabs there are, as the server offers them (only the roots this
@@ -260,6 +263,22 @@ async function pickMatch(match: FileMatch) {
   }
   await router.push({ query: folderQuery(current, parentPath(match.path)) })
   openFile(match.path, match.line)
+}
+
+// Open terminal here ----------------------------------------------------------------
+
+/** Where "Open terminal here" starts a terminal for `folder` of the shown root (its path on the server); null where it is not offered. */
+function terminalDir(folder: string): string | null {
+  const current = root.value
+  const dir = current ? serverPath(current, folder) : null
+  const may = { use: navRoutes.value.has('terminal'), admin: session.can('terminal.admin') }
+  return dir !== null && offersTerminal(dir, absolutePath('sites', ''), may) ? dir : null
+}
+
+/** Opens a terminal in a folder on the Terminal page (as the site's owner in a site's folder). */
+function openTerminal(folder: string) {
+  const dir = terminalDir(folder)
+  if (dir !== null) void router.push({ name: 'terminal', query: { [DIR_QUERY]: dir } })
 }
 
 // Sheets and dialogs -------------------------------------------------------------------
@@ -516,6 +535,7 @@ watch(
           :root="root"
           :path="path"
           :can-manage="canManage"
+          :terminal-here="(folder: string) => terminalDir(folder) !== null"
           @open="openEntry"
           @navigate="(next: string) => go(root!, next)"
           @go="go"
@@ -523,6 +543,7 @@ watch(
           @action="onAction"
           @upload="startUpload"
           @choose="chooseFiles"
+          @terminal="openTerminal"
         />
       </template>
     </div>

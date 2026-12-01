@@ -161,6 +161,7 @@
     "names": "Entries",
     "olderThan": "Deleted before",
     "path": "Path",
+    "dir": "Folder",
     "paths": "Entries",
     "query": "Search text",
     "size": "Size",

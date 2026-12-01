@@ -30,6 +30,8 @@ export interface TermSession {
   user: string
   shell: string
   home: string
+  /** Where the shell started, when it was not its home. */
+  dir?: string
   createdAt: number
   /** Someone is attached right now. */
   attached: boolean
@@ -54,9 +56,14 @@ export async function fetchTermSessions(signal?: AbortSignal): Promise<TermSessi
   return (await api.get<{ sessions: TermSession[] }>('/terminal/sessions', { signal })).sessions
 }
 
-/** Step-up protected. */
-export function openTermSession(user: string, cols: number, rows: number): Promise<TermSession> {
-  return api.post<TermSession>('/terminal/sessions', { user, cols, rows })
+/**
+ * Step-up protected. `dir` is an absolute path the shell starts in instead
+ * of the user's home; the server refuses one the user may not start in
+ * (term.dir_*: missing, not a folder, outside a site owner's site, not
+ * enterable).
+ */
+export function openTermSession(user: string, cols: number, rows: number, dir?: string): Promise<TermSession> {
+  return api.post<TermSession>('/terminal/sessions', dir ? { user, cols, rows, dir } : { user, cols, rows })
 }
 
 export function closeTermSession(id: string): Promise<void> {

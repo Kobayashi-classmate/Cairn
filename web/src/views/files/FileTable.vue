@@ -22,6 +22,7 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  SquareTerminal,
   Star,
   TextCursorInput,
   Trash2,
@@ -50,9 +51,15 @@ import UploadsPanel from './UploadsPanel.vue'
 
 // The folder shown ("list" skeleton, interface spec section 6): a toolbar
 // with the path, a filter for this folder, favourites, hidden files and
-// Refresh; the entries with row selection and a bulk bar; files dropped on
-// the card are uploaded into the folder.
-const props = defineProps<{ root: string; path: string; canManage: boolean }>()
+// Refresh, and "Open terminal here"; the entries with row selection and a
+// bulk bar; files dropped on the card are uploaded into the folder.
+const props = defineProps<{
+  root: string
+  path: string
+  canManage: boolean
+  /** Whether "Open terminal here" is offered for a folder (a path in the root). */
+  terminalHere: (path: string) => boolean
+}>()
 
 const emit = defineEmits<{
   open: [entry: FileEntry]
@@ -63,6 +70,8 @@ const emit = defineEmits<{
   action: [key: FileActionKey, entries: FileEntry[]]
   upload: [files: File[]]
   choose: []
+  /** "Open terminal here" for a folder (a path in the root). */
+  terminal: [path: string]
 }>()
 
 /** Most entries the server lists in one folder. */
@@ -120,6 +129,9 @@ function actions(entry: FileEntry): RowAction[] {
   const list: RowAction[] = []
   if (entry.type === 'dir' || entry.type === 'link') {
     list.push({ key: 'open', label: t('files.action.open'), icon: FolderOpen, onSelect: () => emit('open', entry) })
+  }
+  if (entry.type === 'dir' && props.terminalHere(entry.path)) {
+    list.push({ key: 'terminal', label: t('files.action.terminalHere'), icon: SquareTerminal, onSelect: () => emit('terminal', entry.path) })
   }
   if (entry.type === 'file' || entry.type === 'link') {
     const image = isImage(entry.name)
@@ -307,6 +319,17 @@ const toolButton = 'max-md:size-11'
             </ul>
           </PopoverContent>
         </Popover>
+        <Button
+          v-if="terminalHere(path)"
+          variant="ghost"
+          size="icon"
+          :class="toolButton"
+          :aria-label="t('files.action.terminalHere')"
+          :title="t('files.action.terminalHere')"
+          @click="emit('terminal', path)"
+        >
+          <SquareTerminal aria-hidden="true" />
+        </Button>
         <Button
           variant="ghost"
           size="icon"

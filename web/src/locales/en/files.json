@@ -42,6 +42,7 @@
     "fetch": "Download from URL",
     "search": "Search",
     "open": "Open",
+    "terminalHere": "Open terminal here",
     "edit": "Edit",
     "view": "View",
     "preview": "Preview",

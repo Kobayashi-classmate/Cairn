@@ -324,6 +324,9 @@
       "root": {
         "enable": "允许了 root 终端",
         "disable": "禁止了 root 终端"
+      },
+      "open": {
+        "dir": "以 {user} 身份在 {dir} 打开了终端"
       }
     },
     "backup": {

@@ -28,6 +28,11 @@ export function absolutePath(root: string, path: string): string {
   return base.endsWith('/') ? base + path : `${base}/${path}`
 }
 
+/** The path as it is on the server; null until the server said where the root is. */
+export function serverPath(root: string, path: string): string | null {
+  return rootPaths[root] === undefined ? null : absolutePath(root, path)
+}
+
 export function joinPath(dir: string, name: string): string {
   return dir ? `${dir}/${name}` : name
 }

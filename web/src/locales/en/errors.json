@@ -81,6 +81,7 @@
       "dump_format": "This kind of dump file cannot be uploaded for this database server.",
       "key": "{field} is not a valid key.",
       "file_path": "{field} must be a path inside the location, without a leading slash and without “.” or “..” parts.",
+      "abs_dir": "{field} must be an absolute path without “.” or “..” parts, such as /srv/www/example.",
       "file_mode": "{field} contains permission bits the panel does not set.",
       "posix_name": "{field} must be a valid user or group name.",
       "archive_name": "{field} must end with the extension of the archive format.",
@@ -347,7 +348,11 @@
     },
     "term": {
       "user_not_allowed": "Terminals cannot run as {user}.",
-      "too_many": "You can have at most {max} terminals open."
+      "too_many": "You can have at most {max} terminals open.",
+      "dir_not_found": "The folder {dir} does not exist (any more).",
+      "dir_not_dir": "{dir} is not a folder.",
+      "dir_outside": "A terminal as {user} starts in its site, {home}, only: {dir} is outside it, or reached through a link that leads out of it.",
+      "dir_denied": "{user} may not enter {dir}."
     },
     "cron": {
       "bad_schedule": "systemd cannot read the schedule “{schedule}”.",
@@ -530,7 +535,11 @@
   "term": {
     "user_not_allowed": "Terminals cannot run as this user.",
     "root_disabled": "Root terminals are turned off. An administrator can allow them on the Terminal page.",
-    "too_many": "You already have the most terminals allowed open."
+    "too_many": "You already have the most terminals allowed open.",
+    "dir_not_found": "The folder does not exist (any more).",
+    "dir_not_dir": "This is not a folder.",
+    "dir_outside": "A site owner’s terminal starts in its own site only.",
+    "dir_denied": "The user the terminal runs as may not enter this folder."
   },
   "terminal": {
     "not_found": "This terminal has ended.",

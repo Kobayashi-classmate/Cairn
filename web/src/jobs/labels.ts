@@ -72,6 +72,9 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
     case 'firewall.forward_update':
       // Forwards to another host name it; those to this host have no address.
       return typeof params.toAddress === 'string' && params.toAddress !== '' ? 'remote' : null
+    case 'terminal.open':
+      // Opened in a folder ("Open terminal here") rather than in the home.
+      return typeof params.dir === 'string' && params.dir !== '' ? 'dir' : null
     default:
       return null
   }

@@ -12,11 +12,13 @@
     "filter": "Find a user",
     "nobody": "There is nobody a terminal can run as.",
     "step": "Open a login shell as {user} in {home}",
+    "stepDir": "Open a login shell as {user} in {dir}",
     "rootWarning": "A root terminal can change anything on the server: every command runs with full privileges.",
     "submit": "Open terminal",
     "nobodySites": "There is no site owner to open a terminal as. Terminals as root and other users are for administrators.",
     "sitesOnly": "Only site owners are listed: terminals as root and other users are for administrators.",
-    "userWarning": "This user may be able to use sudo, which makes the terminal as powerful as a root terminal."
+    "userWarning": "This user may be able to use sudo, which makes the terminal as powerful as a root terminal.",
+    "outsideSite": "Starts in its own site only"
   },
   "user": {
     "site": "{user} ({site})",
@@ -57,6 +59,9 @@
   "ended": "The shell has ended.",
   "endedNotice": "This terminal has ended: the shell exited, or the server closed it (it does when your account's role or password changes).",
   "reopen": "Open a new one as {user}",
+  "here": {
+    "noUser": "No terminal you may open can start in {dir}: a site owner’s terminal starts in its own site only."
+  },
   "opened": "opened {time}",
   "hint": "Terminals keep running for 5 minutes after you leave this page.",
   "focusHint": "Press Esc and then Tab to move out of the terminal.",
