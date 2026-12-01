@@ -216,7 +216,7 @@
   },
   "steps": {
     "separator": ", ",
-    "addRepo": "Add the {repo} repository and check its signing key against the pinned fingerprint",
+    "addRepo": "Add the package source {repo} and check its signing key against the pinned fingerprint",
     "stream": "Enable module stream {stream}",
     "download": "Download {name} {version} ({size}) from {source} and check it against the official checksum",
     "recommendedSource": "the recommended source",

@@ -216,7 +216,7 @@
   },
   "steps": {
     "separator": "、",
-    "addRepo": "添加 {repo} 软件源，并按预置的指纹校验其签名密钥",
+    "addRepo": "添加软件源 {repo}，并按预置的指纹校验其签名密钥",
     "stream": "启用模块流 {stream}",
     "download": "从 {source} 下载 {name} {version}（{size}），并按官方校验值校验",
     "recommendedSource": "推荐的来源",
