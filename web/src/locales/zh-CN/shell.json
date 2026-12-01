@@ -30,5 +30,9 @@
     "mac": "⌘K",
     "other": "Ctrl K"
   },
-  "copyAddress": "复制地址 {address}"
+  "copyAddress": "复制地址 {address}",
+  "copyHiddenAddress": "复制服务器地址",
+  "showAddress": "显示服务器地址",
+  "hideAddress": "隐藏服务器地址",
+  "addressHidden": "地址已隐藏"
 }

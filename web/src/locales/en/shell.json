@@ -30,5 +30,9 @@
     "mac": "⌘K",
     "other": "Ctrl K"
   },
-  "copyAddress": "Copy address {address}"
+  "copyAddress": "Copy address {address}",
+  "copyHiddenAddress": "Copy the server's address",
+  "showAddress": "Show the server's addresses",
+  "hideAddress": "Hide the server's addresses",
+  "addressHidden": "Address hidden"
 }

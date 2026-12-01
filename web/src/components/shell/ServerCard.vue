@@ -2,17 +2,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, Server } from '@lucide/vue'
+import { Copy, Eye, EyeOff, Server } from '@lucide/vue'
 import { fetchSystemHost, type HostSummary } from '@/api/system'
+import { maskAddress, useAddressMask } from '@/composables/useAddressMask'
 import { copyText } from '@/lib/notify'
 import { useSessionStore } from '@/stores/session'
 
 // The server this panel manages: host name, its primary address and the
 // operating system, from the light host endpoint (only for users who may
-// read the system status).
+// read the system status). The addresses are masked unless this browser
+// chose to show them; copying always takes the real address.
 const { t } = useI18n()
 const session = useSessionStore()
 const host = ref<HostSummary | null>(null)
+const { shown } = useAddressMask()
 
 onMounted(async () => {
   if (!session.can('system.read')) return
@@ -25,8 +28,15 @@ onMounted(async () => {
 })
 
 const address = computed(() => host.value?.addresses[0] ?? '')
-/** Every address, one per line, for the tooltip. */
-const allAddresses = computed(() => host.value?.addresses.join('\n') ?? '')
+/** Every address, one per line, for the tooltip; masked like the first. */
+const allAddresses = computed(
+  () => host.value?.addresses.map((a) => (shown.value ? a : maskAddress(a))).join('\n') ?? '',
+)
+const iconButton =
+  'inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-11'
+const copyLabel = computed(() =>
+  shown.value ? t('shell.copyAddress', { address: address.value }) : t('shell.copyHiddenAddress'),
+)
 </script>
 
 <template>
@@ -44,16 +54,33 @@ const allAddresses = computed(() => host.value?.addresses.join('\n') ?? '')
         dir="ltr"
         :title="allAddresses"
       >
-        {{ address }}
+        <template v-if="shown">{{ address }}</template>
+        <template v-else>
+          <!-- The bullets mean nothing read aloud. -->
+          <span aria-hidden="true">{{ maskAddress(address) }}</span>
+          <span class="sr-only">{{ t('shell.addressHidden') }}</span>
+        </template>
       </span>
       <span v-if="host.os" class="truncate text-xs text-muted-foreground" :title="host.os">{{ host.os }}</span>
     </span>
     <button
       v-if="address"
       type="button"
-      class="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-11"
-      :aria-label="t('shell.copyAddress', { address })"
-      :title="t('shell.copyAddress', { address })"
+      :class="iconButton"
+      :aria-label="shown ? t('shell.hideAddress') : t('shell.showAddress')"
+      :aria-pressed="shown"
+      :title="shown ? t('shell.hideAddress') : t('shell.showAddress')"
+      @click="shown = !shown"
+    >
+      <EyeOff v-if="shown" class="size-3.5" aria-hidden="true" />
+      <Eye v-else class="size-3.5" aria-hidden="true" />
+    </button>
+    <button
+      v-if="address"
+      type="button"
+      :class="iconButton"
+      :aria-label="copyLabel"
+      :title="copyLabel"
       @click="copyText(address)"
     >
       <Copy class="size-3.5" aria-hidden="true" />
