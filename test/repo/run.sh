@@ -46,7 +46,11 @@ for t in $targets; do
 		fi
 		curl -fsSL http://cairn-repo/install.sh -o /tmp/install.sh
 		sh /tmp/install.sh --lang "$LANG_CHOICE" --no-systemd-check >/tmp/out.log 2>&1 || { tail -30 /tmp/out.log; exit 1; }
-		grep -q "/setup?token=" /tmp/out.log || { echo "no setup link"; exit 1; }
+		# A first install hides the panel behind a secret entry path, and
+		# the setup link leads through it.
+		entry=$(sed -n "s/^entry = .\([A-Za-z0-9_-]*\).\$/\1/p" /etc/cairn/config.toml)
+		[ -n "$entry" ] || { echo "no entry path in the configuration"; exit 1; }
+		grep -q "/$entry?token=" /tmp/out.log || { echo "no setup link through the entry path"; exit 1; }
 		grep -qE "default_locale = .$LANG_CHOICE." /etc/cairn/config.toml || { echo "language not applied"; exit 1; }
 		if command -v apt-get >/dev/null; then
 			grep -q "Signed-By: /etc/apt/keyrings/cairn.pgp" /etc/apt/sources.list.d/cairn.sources

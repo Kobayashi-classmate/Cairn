@@ -70,6 +70,13 @@ EOF
 
 port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
+# 0.1.0 is a first install: it hides the panel behind a secret entry path,
+# and the updates keep the configuration, so the path too. A request
+# without the cookie the path sets gets a plain 404 (enough for the wait in
+# start, which only needs an answer); api passes the gate first.
+entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+[ -n "$entry" ] || fail "no entry path in the configuration of a first install"
+grep -q "/$entry?token=" /tmp/install.log || fail "install.sh did not print the setup link through the entry path"
 start() {
 	/usr/lib/cairn/cairn-helper >>/tmp/helper.log 2>&1 &
 	for _ in $(seq 50); do [ -S /run/cairn/helper.sock ] && break; sleep 0.1; done
@@ -84,6 +91,9 @@ stop() {
 	rm -f /run/cairn/helper.sock
 }
 jar=/tmp/jar
+# enter gives the jar the entry cookie: once, and again after the jar was
+# removed for a new sign-in.
+enter() { grep -qs cairn_entry "$jar" || curl -sk -c "$jar" -b "$jar" -o /dev/null "$base/$entry" || true; }
 # A browser session is the cookie in the jar and the session key that setup
 # and sign-in answer with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -93,7 +103,7 @@ keep_key() (
 	printf '%s' "$out" | sed -n 's/.*"sessionKey":"\([A-Za-z0-9_-]*\)".*/\1/p' >"${1:-$jar}.key"
 	printf '%s\n' "$out"
 )
-api() { curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
+api() { enter; curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
 pw=update-test-password-1
 login() {
 	rm -f "$jar"
@@ -132,9 +142,14 @@ step "online update to 0.2.0 installed; 0.1.0 kept as the rollback package"
 
 stop
 start
+# The entry cookie a browser got before is still good after the update and
+# the restart: only a new entry path ends it.
+[ "$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)" = "$entry" ] || fail "the update changed the entry path"
+code=$(curl -sk -b "$jar" -o /dev/null -w '%{http_code}' "$base/api/v1/meta")
+[ "$code" = 200 ] || fail "the entry cookie from before the update returned $code after the restart"
 api "$base/api/v1/meta" | grep_q '"version":"0.2.0"' || fail "restarted panel is not 0.2.0"
 login
-step "restarted: the panel now runs 0.2.0"
+step "restarted: the panel now runs 0.2.0, behind the same entry path, and the entry cookie still passes"
 
 code=$(apply 0.3.0)
 [ "$code" = 202 ] || fail "apply 0.3.0 returned $code: $(cat /tmp/apply.json)"

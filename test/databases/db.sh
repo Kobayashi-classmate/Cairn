@@ -35,6 +35,15 @@ port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
 for _ in $(seq 100); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 0.1; done
 jar=/tmp/jar
+# A fresh install hides the panel behind a secret entry path: a request
+# without the cookie that path sets gets a plain 404 (enough for the wait
+# above, which only needs an answer). enter visits the path once for a
+# jar; without an entry it does nothing.
+entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "${1:-$jar}" || curl -sk -c "${1:-$jar}" -b "${1:-$jar}" -o /dev/null "$base/$entry" || true
+}
 # A browser session is the cookie in the jar and the session key that setup
 # and sign-in answer with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -44,7 +53,7 @@ keep_key() (
 	printf '%s' "$out" | sed -n 's/.*"sessionKey":"\([A-Za-z0-9_-]*\)".*/\1/p' >"${1:-$jar}.key"
 	printf '%s\n' "$out"
 )
-api() { curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
+api() { enter; curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 pw=databases-test-password-1
 token=$(cairn setup-link 2>&1 | grep -o 'token=[A-Za-z0-9_-]*' | head -1 | cut -d= -f2)
@@ -85,6 +94,7 @@ refused() {
 engine() { api "$base/api/v1/databases" | json "[e for e in d['engines'] if e['id']=='$1'][0]$2"; }
 password() { api "$base/api/v1/databases/$1/users/$2/password" | json 'd["password"]'; }
 upload() {
+	enter
 	curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/octet-stream' -o /dev/null -w '%{http_code}' \
 		-X PUT --data-binary "@$3" "$base/api/v1/databases/$1/dumps/$2"
 }

@@ -32,6 +32,15 @@ port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
 for _ in $(seq 100); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 0.1; done
 jar=/tmp/jar
+# A fresh install hides the panel behind a secret entry path: a request
+# without the cookie that path sets gets a plain 404 (enough for the wait
+# above, which only needs an answer). enter visits the path once for a
+# jar; without an entry it does nothing.
+entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "${1:-$jar}" || curl -sk -c "${1:-$jar}" -b "${1:-$jar}" -o /dev/null "$base/$entry" || true
+}
 # A browser session is the cookie in the jar and the session key that setup
 # and sign-in answer with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -41,7 +50,7 @@ keep_key() (
 	printf '%s' "$out" | sed -n 's/.*"sessionKey":"\([A-Za-z0-9_-]*\)".*/\1/p' >"${1:-$jar}.key"
 	printf '%s\n' "$out"
 )
-api() { curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
+api() { enter; curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 pw=certs-test-password-1
 token=$(cairn setup-link 2>&1 | grep -o 'token=[A-Za-z0-9_-]*' | head -1 | cut -d= -f2)
@@ -108,7 +117,11 @@ grep_q "Temporary: answers ACME HTTP-01" /etc/nginx/cairn/sites/_acme-*.conf 2>/
 ok PUT /api/v1/certs/panel "{\"id\":\"$panel_cert\"}" >/dev/null
 sleep 6
 issuer_of panel.test "$port" | grep_q -i pebble || fail "panel certificate: $(issuer_of panel.test "$port")"
-curl -s --cacert /tmp/pebble-root.pem --resolve "panel.test:$port:127.0.0.1" "https://panel.test:$port/api/v1/meta" | grep_q '"version"' || fail "panel over verified TLS"
+# By that name the panel is another host to curl, and the entry cookie is
+# per host name: a jar of its own that visits the entry path by that name.
+pcurl() { curl -s --cacert /tmp/pebble-root.pem --resolve "panel.test:$port:127.0.0.1" -c /tmp/pjar -b /tmp/pjar "$@"; }
+[ -z "$entry" ] || pcurl -o /dev/null "https://panel.test:$port/$entry"
+pcurl "https://panel.test:$port/api/v1/meta" | grep_q '"version"' || fail "panel over verified TLS"
 step "panel.test (no site): temporary server block, then served by the panel itself without a restart"
 
 # Upload: a good pair, and a key that does not belong.

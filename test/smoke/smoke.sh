@@ -57,6 +57,17 @@ port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 { [ "$port" -ge 20000 ] && [ "$port" -lt 60000 ]; } || fail "port $port out of range"
 step "config written: port $port, ownership and modes correct"
 
+# A first install hides the panel behind a secret entry path, of 12
+# characters from an alphabet without look-alikes; the setup link and the
+# panel's address lead through it. The helper may rewrite the file with
+# single quotes, hence both in the pattern.
+entry_of() { sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml; }
+entry=$(entry_of)
+printf '%s\n' "$entry" | grep_q -Ex '[abcdefghjkmnpqrstuvwxyz23456789]{12}' || fail "entry path '$entry' in the fresh configuration"
+grep -q "/$entry?token=$token" /tmp/setup-link.log || fail "the setup link does not lead through the entry path: $(cat /tmp/setup-link.log)"
+cairn panel-url 2>&1 | grep_q "https://.*:$port/$entry\$" || fail "cairn panel-url does not name the entry path: $(cairn panel-url 2>&1)"
+step "entry path chosen at install; the setup link and cairn panel-url lead through it"
+
 /usr/lib/cairn/cairn-helper >/tmp/helper.log 2>&1 &
 for _ in $(seq 50); do [ -S /run/cairn/helper.sock ] && break; sleep 0.1; done
 [ "$(stat -c '%U:%G %a' /run/cairn/helper.sock)" = "root:cairn 660" ] || fail "helper socket ownership/mode"
@@ -68,6 +79,27 @@ grep -q "root helper reachable" /tmp/web.log || fail "web could not reach the he
 step "helper (root) and web (cairn) running, socket handshake ok"
 
 jar=/tmp/jar
+# Without the entry path's cookie the panel is a plain 404 that does not
+# give itself away (the wait loop above only needs an answer); the path
+# answers 303 to "/", keeps the query (the setup link's token) and sets the
+# cookie, HttpOnly and Secure.
+for p in / /api/v1/meta /login; do
+	code=$(curl -sk -o /tmp/gate.body -w '%{http_code}' "$base$p")
+	[ "$code" = 404 ] || fail "$p without the entry cookie returned $code"
+	if grep_q -i cairn /tmp/gate.body; then fail "the 404 for $p names the panel: $(head -c 200 /tmp/gate.body)"; fi
+done
+loc=$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$entry?token=probe")
+[ "$loc" = "303 $base/?token=probe" ] || fail "the entry path with a query answered '$loc'"
+loc=$(curl -sk -c "$jar" -b "$jar" -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$entry")
+[ "$loc" = "303 $base/" ] || fail "the entry path answered '$loc'"
+grep -q '#HttpOnly_127.0.0.1.*TRUE.*__Host-cairn_entry' "$jar" || fail "entry cookie missing, or not HttpOnly and Secure"
+step "without the entry cookie: 404 that does not name the panel; the entry path sets the cookie (303)"
+# enter gives a jar the entry cookie: once, and again after the jar was
+# removed for a new sign-in; without an entry it does nothing.
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "${1:-$jar}" || curl -sk -c "${1:-$jar}" -b "${1:-$jar}" -o /dev/null "$base/$entry" || true
+}
 # A browser session is the cookie in the jar and the session key that setup
 # and sign-in answer with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -77,7 +109,7 @@ keep_key() (
 	printf '%s' "$out" | sed -n 's/.*"sessionKey":"\([A-Za-z0-9_-]*\)".*/\1/p' >"${1:-$jar}.key"
 	printf '%s\n' "$out"
 )
-api() { curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
+api() { enter; curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
 
 api "$base/api/v1/meta" | grep_q '"setupRequired":true' || fail "meta before setup"
 out=$(api -X POST "$base/api/v1/setup" -d "{\"token\":\"$token\",\"username\":\"admin\",\"password\":\"smoke-test-password-1\",\"locale\":\"$INSTALL_LANG\"}" | keep_key)
@@ -86,7 +118,8 @@ grep -q '#HttpOnly_127.0.0.1.*TRUE.*__Host-cairn_session' "$jar" || fail "sessio
 step "administrator created through the setup link"
 
 api "$base/api/v1/system/overview" | grep_q '"cpuCores":[1-9]' || fail "overview"
-headers=$(curl -sk -D - -o /dev/null "$base/")
+# With the jar's entry cookie: the panel's page, not the gate's 404.
+headers=$(curl -sk -b "$jar" -D - -o /dev/null "$base/")
 echo "$headers" | grep_q -i '^content-security-policy:' || fail "CSP header missing"
 echo "$headers" | grep_q -i '^x-frame-options: DENY' || fail "X-Frame-Options missing"
 step "overview served, security headers present"
@@ -97,8 +130,10 @@ grep -qE "default_locale = ['\"]$OTHER_LANG['\"]" /etc/cairn/config.toml || fail
 [ "$(stat -c '%U:%G %a' /etc/cairn/config.toml)" = "root:cairn 640" ] || fail "config ownership changed by helper"
 api "$base/api/v1/meta" | grep_q "\"defaultLocale\":\"$OTHER_LANG\"" || fail "meta default locale"
 grep -q 'action=config.set_default_locale result=ok user=admin' /tmp/helper.log || fail "helper audit line"
-step "default language changed through the root helper (audited)"
+[ "$(entry_of)" = "$entry" ] || fail "the helper's rewrite of the config lost the entry path: $(grep -n entry /etc/cairn/config.toml)"
+step "default language changed through the root helper (audited, entry path kept)"
 
+# The jar's entry cookie goes along: these reach the API's own checks.
 code=$(curl -sk -c "$jar" -b "$jar" -H 'Content-Type: application/json' -o /dev/null -w '%{http_code}' -X PUT "$base/api/v1/me/locale" -d '{"locale":"en"}')
 [ "$code" = 403 ] || fail "request without CSRF header returned $code"
 code=$(curl -sk -b "$jar" -H 'X-Cairn-Request: 1' -o /dev/null -w '%{http_code}' "$base/api/v1/auth/me")
@@ -118,6 +153,7 @@ api -X POST "$base/api/v1/users" -d "$newop" | grep_q '"auth.step_up_required"' 
 api -X POST "$base/api/v1/auth/elevate" -d "{\"password\":\"$newpw\"}" | grep_q '"elevatedUntil"' || fail "elevate"
 api -X POST "$base/api/v1/users" -d "$newop" | grep_q '"role":"operator"' || fail "create operator"
 opjar=/tmp/opjar
+enter "$opjar"
 curl -sk -c "$opjar" -b "$opjar" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' -X POST "$base/api/v1/auth/login" \
 	-d '{"username":"ops","password":"smoke-operator-password"}' | keep_key "$opjar" | grep_q '"system.read"' || fail "operator login"
 curl -sk -b "$opjar" -H "X-Cairn-Session: $(skey "$opjar")" "$base/api/v1/users" | grep_q '"auth.forbidden"' || fail "operator reached user management"
@@ -128,8 +164,12 @@ tok=$(api -X POST "$base/api/v1/me/tokens" -d '{"name":"smoke","permissions":["s
 [ -n "$tok" ] || fail "create API token"
 curl -sk -H "Authorization: Bearer $tok" "$base/api/v1/system/overview" | grep_q '"cpuCores"' || fail "token within scope"
 curl -sk -H "Authorization: Bearer $tok" "$base/api/v1/users" | grep_q '"auth.forbidden"' || fail "token outside scope"
+# A valid token passes the entry gate without its cookie; any other gets
+# the gate's 404, not the API's 401.
+code=$(curl -sk -H "Authorization: Bearer ${tok}x" -o /dev/null -w '%{http_code}' "$base/api/v1/system/overview")
+[ "$code" = 404 ] || fail "an invalid token without the entry cookie returned $code"
 api "$base/api/v1/openapi.json" | grep_q '"openapi":"3.1.0"' || fail "openapi document"
-step "API token scoped to system.read works; OpenAPI document served"
+step "API token scoped to system.read works without the entry cookie, an invalid one meets the gate; OpenAPI document served"
 
 api "$base/api/v1/ui/nav" | grep_q '"key":"software"' || fail "menu from the modules"
 api "$base/api/v1/software" | grep_q '"supported":true' || fail "software catalog not resolved for this system"

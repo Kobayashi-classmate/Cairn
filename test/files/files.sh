@@ -39,6 +39,15 @@ port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
 for _ in $(seq 100); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 0.1; done
 jar=/tmp/jar
+# A fresh install hides the panel behind a secret entry path: a request
+# without the cookie that path sets gets a plain 404 (enough for the wait
+# above, which only needs an answer). enter visits the path once for a
+# jar; without an entry it does nothing.
+entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+enter() {
+	[ -n "$entry" ] || return 0
+	grep -qs cairn_entry "${1:-$jar}" || curl -sk -c "${1:-$jar}" -b "${1:-$jar}" -o /dev/null "$base/$entry" || true
+}
 # A browser session is the cookie in the jar and the session key that setup
 # and sign-in answer with: keep_key saves it next to the jar, and every
 # request sends it (the cookie alone is refused).
@@ -48,7 +57,7 @@ keep_key() (
 	printf '%s' "$out" | sed -n 's/.*"sessionKey":"\([A-Za-z0-9_-]*\)".*/\1/p' >"${1:-$jar}.key"
 	printf '%s\n' "$out"
 )
-api() { curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
+api() { enter; curl -sk -c "$jar" -b "$jar" -H "X-Cairn-Session: $(skey)" -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 # ticket PATH: PATH with a one-time ticket added. What a browser fetches by
 # itself (a WebSocket, a download link) cannot send the session key and
@@ -246,7 +255,15 @@ api -X DELETE "$base/api/v1/terminal/sessions/$sid" >/dev/null
 step "terminal as cw-demo (in its site, sized), exit ends it; root only once switched on"
 
 # The server's configuration can forbid root access whatever the panel says.
-printf '\n[security]\nroot_access = "never"\n' >>/etc/cairn/config.toml
+# A first install has a [security] table already (the entry path): the key
+# goes into it, as a second table of that name would not parse. sed -i
+# replaces the file in one step (a panel that watches it never reads half
+# of it) and keeps its owner and mode.
+if grep -q '^\[security\]' /etc/cairn/config.toml; then
+	sed -i '/^\[security\]/a root_access = "never"' /etc/cairn/config.toml
+else
+	printf '\n[security]\nroot_access = "never"\n' >>/etc/cairn/config.toml
+fi
 pkill -f /usr/lib/cairn/cairn-helper
 sleep 1
 rm -f /run/cairn/helper.sock
