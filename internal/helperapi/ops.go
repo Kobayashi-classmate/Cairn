@@ -185,6 +185,10 @@ const (
 	// package (param package) needs another in a version (param depends)
 	// other than the one apt was going to install (param got).
 	CodePkgUnmetDepends = "pkg.unmet_depends"
+	// CodePkgInstallRemoves: installing the line would remove installed
+	// packages (param packages), and the software must not replace
+	// anything (another time daemon); nothing of it was installed.
+	CodePkgInstallRemoves = "pkg.install_removes"
 )
 
 var (

@@ -4,4 +4,4 @@
 # does not know); serial grows with every published index, and an update
 # never replaces an index with one of a lower serial.
 format = 1
-serial = 2026112801
+serial = 2026120101

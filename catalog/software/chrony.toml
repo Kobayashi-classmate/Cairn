@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# chrony, the time synchronization service of Enterprise Linux, from its
+# BaseOS repository: the host page offers it where the system has no time
+# synchronization service (timedatectl's CanNTP), as the project owner
+# decided (2026-12-01). Its 4.x version moves with the point releases
+# (EL 9 and 10 have 4.8 now), hence one line for all of them. The
+# package lists chronyd in ntp-units.d, which is what makes it
+# timedatectl's service. Debian and Ubuntu get systemd-timesyncd instead.
+# Checked 2026-12-01.
+id = "chrony"
+name = "chrony"
+category = "tool"
+homepage = "https://chrony-project.org/"
+provides = ["time-sync"]
+
+lines = [
+  { version = "4" },
+]
+
+[[sources]]
+method = "system"
+releases = ["el-9", "el-10"]
+lines = ["4"]
+packages = ["chrony"]
+services = ["chronyd"]

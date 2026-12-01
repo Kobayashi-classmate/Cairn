@@ -432,6 +432,18 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 		}
 		return a
 	}
+	// Software that must not replace anything (NoRemovals) is refused when
+	// the package manager would remove installed packages to install it.
+	ready = slices.DeleteFunc(ready, func(i int) bool {
+		it := items[i]
+		gone := s.installRemoves(ctx, pm, it.sw, args([]int{i}))
+		if len(gone) == 0 {
+			return false
+		}
+		logf("Installing %s %s would remove %s; nothing of it was installed.\n", it.sw.Name, it.o.Line, strings.Join(gone, ", "))
+		out[i].err = pkgErr(helperapi.CodePkgInstallRemoves, map[string]any{"software": it.sw.ID, "line": it.o.Line, "packages": strings.Join(gone, ", ")})
+		return true
+	})
 	all := append(args(ready), missing...)
 	if len(ready) > 0 {
 		logf("Exact versions: %s\n", strings.Join(args(ready), " "))
@@ -469,6 +481,7 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 		names = append(names, items[i].o.Packages...)
 	}
 	installed := s.installed(ctx, names)
+	timeSync := false // a time synchronization service was installed
 	for _, i := range ready {
 		if out[i].err != nil {
 			continue
@@ -490,6 +503,7 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 			// trying its sources in order.
 			s.Log.Warn("software origin not recorded", "software", sw.ID, "line", o.Line, "err", err)
 		}
+		timeSync = timeSync || sw.ProvidesCap(catalog.CapTimeSync)
 		if len(o.Services) > 0 {
 			if !systemdRunning() {
 				logf("systemd is not running; services not started: %s\n", strings.Join(o.Services, " "))
@@ -506,7 +520,50 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 		out[i].res = res
 		s.Log.Info("software installed", "software", sw.ID, "line", o.Line, "method", o.Method, "repo", o.Repo)
 	}
+	if timeSync {
+		s.timeSyncInstalled(ctx, log)
+	}
 	return out, extraErr
+}
+
+// timedatedUnit is systemd's time and date service, which timedatectl
+// asks.
+const timedatedUnit = "systemd-timedated.service"
+
+// timeSyncInstalled lets timedatectl see a time synchronization service
+// that was just installed. systemd-timedated reads which units synchronize
+// the clock (ntp-units.d) when it starts, and exits only once idle for a
+// while: running, it would still tell the host page there is none
+// (CanNTP=no). It is restarted if it runs; the next question starts it
+// otherwise. A failure leaves the service installed: it is only logged.
+func (s *Software) timeSyncInstalled(ctx context.Context, log io.Writer) {
+	if !systemdRunning() {
+		return
+	}
+	if err := runCommand(ctx, log, "systemctl", "try-restart", timedatedUnit); err != nil {
+		s.Log.Warn("systemd-timedated not restarted", "err", err)
+	}
+}
+
+// installRemoves lists the installed packages the package manager would
+// remove to install args (exact "name=version" arguments) for sw, when sw
+// must not replace anything (catalog NoRemovals): apt removes a package
+// that conflicts with one it installs. Nothing for other software, on dnf
+// (it refuses such an install itself), or when the simulation fails: the
+// install then fails the same way.
+func (s *Software) installRemoves(ctx context.Context, pm *pkgConfig, sw *catalog.Software, args []string) []string {
+	if !sw.NoRemovals || s.Manager != "apt" || len(args) == 0 {
+		return nil
+	}
+	out, _ := queryCommand(ctx, "apt-get", pm.args(append([]string{"install", "-s", "--no-install-recommends"}, args...)...)...)
+	var gone []string
+	for _, l := range strings.Split(out, "\n") {
+		// "Remv chrony [4.3-2+deb12u3]"
+		if f := strings.Fields(l); len(f) >= 2 && f[0] == "Remv" && !slices.Contains(gone, f[1]) {
+			gone = append(gone, f[1])
+		}
+	}
+	return gone
 }
 
 // dropAnonymous has the anonymous accounts of a MariaDB or MySQL line that

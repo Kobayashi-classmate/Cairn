@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# systemd's network time client, from the system repositories of Debian
+# and Ubuntu (a package of its own there, in main): the host page offers
+# it where the system has no time synchronization service (timedatectl's
+# CanNTP), as the project owner decided (2026-12-01). Its version is the
+# release's systemd. It conflicts with every other time daemon
+# (time-daemon: chrony, ntpsec, openntpd), which apt would remove to
+# install it: such an install is refused (no_removals). EL does not build
+# it; chrony is EL's. Checked 2026-12-01.
+id = "systemd-timesyncd"
+name = "systemd-timesyncd"
+category = "tool"
+homepage = "https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html"
+provides = ["time-sync"]
+no_removals = true
+
+lines = [
+  { version = "259" },
+  { version = "257" },
+  { version = "255" },
+  { version = "252" },
+  { version = "249" },
+]
+
+[[sources]]
+method = "system"
+releases = ["ubuntu-26.04"]
+lines = ["259"]
+packages = ["systemd-timesyncd"]
+services = ["systemd-timesyncd"]
+
+[[sources]]
+method = "system"
+releases = ["debian-13"]
+lines = ["257"]
+packages = ["systemd-timesyncd"]
+services = ["systemd-timesyncd"]
+
+[[sources]]
+method = "system"
+releases = ["ubuntu-24.04"]
+lines = ["255"]
+packages = ["systemd-timesyncd"]
+services = ["systemd-timesyncd"]
+
+[[sources]]
+method = "system"
+releases = ["debian-12"]
+lines = ["252"]
+packages = ["systemd-timesyncd"]
+services = ["systemd-timesyncd"]
+
+[[sources]]
+method = "system"
+releases = ["ubuntu-22.04"]
+lines = ["249"]
+packages = ["systemd-timesyncd"]
+services = ["systemd-timesyncd"]

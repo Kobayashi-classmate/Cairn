@@ -22,6 +22,8 @@ ls dist/cairn_*_amd64.deb dist/cairn-*.x86_64.rpm >/dev/null
 # official mirror chosen for that installation only. "set:a@1,b@2"
 # installs the lines the wizard's way: one probe, one job, one package
 # manager transaction (the suites "PHP site" and "Node/Java projects").
+# "sys:+pkg" and "sys:-pkg" install and remove a package outside the
+# panel; "bin:/path" checks a line installed that executable.
 runs=(
 	"debian:trixie|src:nginx@1.26 php@8.4 php@8.3 mysql@8.4 postgresql@18 ext:php@8.4:intl,redis ext:php@8.3:gd cfg:nginx@1.26 cfg:php@8.4 cfg:php@8.3 cfg:mysql@8.4 cfg:postgresql@18 php@8.3"
 	"debian:trixie|nodejs@24#npmmirror python@3.14#npmmirror go@1.27#google-cn java@21#tuna dotnet@10 nodejs@24"
@@ -56,6 +58,12 @@ runs=(
 	"debian:trixie|mariadb@12.3 rm:mariadb@12.3 deny:mariadb@11.8=pkg.data_newer deny:mysql@8.4=pkg.data_other mariadb@12.3 mariadb@12.3"
 	"debian:trixie|mysql@8.4 mysql@8.4"
 	"ubuntu:22.04|mariadb@10.6 rm:mariadb@10.6 nginx@1.18 nginx@1.18"
+	# Time sync, which the host page offers where there is none:
+	# systemd-timesyncd conflicts with every other time daemon, and apt
+	# would remove one installed outside the panel to make room; the panel
+	# refuses that install and leaves it. chrony on EL.
+	"debian:bookworm|sys:+chrony deny:systemd-timesyncd@252=pkg.install_removes sys:-chrony systemd-timesyncd@252 bin:/usr/lib/systemd/systemd-timesyncd systemd-timesyncd@252"
+	"rockylinux:9|chrony@4 bin:/usr/sbin/chronyd chrony@4"
 )
 targets=${SOFTWARE_TARGETS:-"debian:trixie debian:bookworm ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 rockylinux:9 almalinux:10"}
 failed=()

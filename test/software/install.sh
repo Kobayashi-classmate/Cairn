@@ -17,6 +17,11 @@
 # every configuration file of a line through the API; "src:sw@line"
 # installs a system line from an official mirror chosen for that one
 # installation and checks the system's sources and indexes are unchanged.
+# "sys:+pkg" installs a package with the system's package manager, outside
+# the panel, and "sys:-pkg" removes it again (it must still be installed:
+# an install the panel refused left it alone); "bin:/path" checks that a
+# line installed an executable there (services cannot run here: no
+# systemd).
 set -euo pipefail
 # grep_q is "grep -q" that reads all of its input: with pipefail, grep -q
 # stopping at the first match can kill the writer with SIGPIPE and fail the
@@ -480,6 +485,42 @@ print(" ".join(o.get("packages", [])))' "$sw" "$line")
 	fi
 }
 
+# sys_installed PACKAGE: whether the package is installed, not only its
+# configuration left.
+sys_installed() {
+	if command -v apt-get >/dev/null; then
+		[ "$(dpkg-query -W -f '${db:Status-Abbrev}' "$1" 2>/dev/null)" = "ii " ]
+	else
+		rpm -q "$1" >/dev/null 2>&1
+	fi
+}
+# sys_case +PACKAGE | -PACKAGE: installs or removes a package outside the
+# panel.
+sys_case() {
+	local pkg=${1:1}
+	case $1 in
+	+*)
+		if command -v apt-get >/dev/null; then
+			apt-get install -y -qq --no-install-recommends "$pkg" >/dev/null 2>&1 || fail "apt-get install $pkg"
+		else
+			dnf install -y -q "$pkg" >/dev/null 2>&1 || fail "dnf install $pkg"
+		fi
+		sys_installed "$pkg" || fail "$pkg not installed"
+		step "$pkg $(version_of "$pkg") installed outside the panel"
+		;;
+	-*)
+		sys_installed "$pkg" || fail "$pkg is not installed any more"
+		if command -v apt-get >/dev/null; then
+			apt-get remove -y -qq "$pkg" >/dev/null 2>&1 || fail "apt-get remove $pkg"
+		else
+			dnf remove -y -q "$pkg" >/dev/null 2>&1 || fail "dnf remove $pkg"
+		fi
+		step "$pkg still installed, now removed outside the panel"
+		;;
+	*) fail "sys:$1: + or - first" ;;
+	esac
+}
+
 entries=($CASES)
 last=${entries[-1]}
 for c in "${entries[@]::${#entries[@]}-1}"; do
@@ -516,6 +557,15 @@ for c in "${entries[@]::${#entries[@]}-1}"; do
 		spec=${c#deny:}
 		code=${spec#*=} spec=${spec%%=*}
 		deny_case "${spec%@*}" "${spec#*@}" "$code"
+		continue
+		;;
+	sys:*)
+		sys_case "${c#sys:}"
+		continue
+		;;
+	bin:*)
+		[ -f "${c#bin:}" ] && [ -x "${c#bin:}" ] || fail "${c#bin:} is not there"
+		step "${c#bin:} is there"
 		continue
 		;;
 	esac

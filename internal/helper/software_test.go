@@ -43,8 +43,8 @@ type fakeSystem struct {
 	// calendar answers "systemd-analyze calendar".
 	systemctlShow, journal, calendar string
 	// isActive answers "systemctl is-active"; phpModules answers "php -m";
-	// removeSim answers "apt-get remove -s".
-	isActive, phpModules, removeSim string
+	// removeSim answers "apt-get remove -s", installSim "apt-get install -s".
+	isActive, phpModules, removeSim, installSim string
 	// privateMadison and privateRepoquery answer the queries that carry a
 	// private source configuration (installsource.go), when set.
 	privateMadison, privateRepoquery string
@@ -136,8 +136,11 @@ func (f *fakeSystem) use(t *testing.T) {
 			}
 			return f.madison, nil
 		case "apt-get":
-			if args[0] == "remove" {
+			switch {
+			case args[0] == "remove":
 				return f.removeSim, nil
+			case args[0] == "install" && len(args) > 1 && args[1] == "-s":
+				return f.installSim, nil
 			}
 			return f.printURIs, nil
 		case "systemctl":

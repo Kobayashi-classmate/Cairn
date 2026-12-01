@@ -73,6 +73,9 @@ const (
 	CapMySQL      = "mysql-protocol" // MariaDB, MySQL
 	CapPostgreSQL = "postgresql"
 	CapRedis      = "redis-protocol" // Redis, Valkey
+	// CapTimeSync keeps the clock synchronized (systemd-timesyncd,
+	// chrony): the host page offers it where the system has none.
+	CapTimeSync = "time-sync"
 )
 
 // Software is one installable product.
@@ -97,6 +100,15 @@ type Software struct {
 	// cannot be installed next to it for the same reasons.
 	Single    bool     `toml:"single" json:"single"`
 	Conflicts []string `toml:"conflicts" json:"conflicts,omitempty"`
+	// NoRemovals refuses an install whose package transaction would
+	// remove installed packages. apt removes, without asking, a package
+	// that conflicts with one it installs: systemd-timesyncd and the other
+	// time daemons (chrony, ntpsec, openntpd) all conflict on time-daemon,
+	// so installing it would silently replace one set up outside the
+	// panel. dnf refuses such an install by itself (it removes a
+	// conflicting package only with --allowerasing), so only apt's
+	// installs are checked.
+	NoRemovals bool `toml:"no_removals" json:"-"`
 	// Data is the data directory its lines share, and software that
 	// conflicts with it may use too: removing a line keeps it, and the next
 	// line installed starts on it.

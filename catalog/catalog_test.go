@@ -74,7 +74,7 @@ func TestCatalogLoads(t *testing.T) {
 	}
 	// What the panel looks up by capability is there, once each where the
 	// code expects one.
-	for cap, want := range map[string]int{CapWebServer: 1, CapPHPFPM: 1, CapMySQL: 2, CapPostgreSQL: 1, CapRedis: 2} {
+	for cap, want := range map[string]int{CapWebServer: 1, CapPHPFPM: 1, CapMySQL: 2, CapPostgreSQL: 1, CapRedis: 2, CapTimeSync: 2} {
 		if got := len(c.Providing(cap)); got != want {
 			t.Errorf("%d entries provide %s, want %d", got, cap, want)
 		}
@@ -108,8 +108,16 @@ func TestEveryReleaseIsCovered(t *testing.T) {
 	// Debian 12 and Ubuntu 22.04 predate Valkey, which has no repository of
 	// its own.
 	// unar is in EPEL only, which the panel does not add.
+	// Time synchronization is systemd-timesyncd on Debian and Ubuntu and
+	// chrony on EL (TestTimeSyncOnEveryRelease).
 	missing := map[string]bool{"valkey/debian-12": true, "valkey/ubuntu-22.04": true,
-		"unar/el-9": true, "unar/el-10": true}
+		"unar/el-9": true, "unar/el-10": true,
+		"systemd-timesyncd/el-9": true, "systemd-timesyncd/el-10": true}
+	for _, rel := range tier1 {
+		if !strings.HasPrefix(rel, "el-") {
+			missing["chrony/"+rel] = true
+		}
+	}
 	for _, sw := range c.Software {
 		for _, rel := range tier1 {
 			offers := sw.Offers(system(t, rel))
@@ -130,6 +138,59 @@ func TestEveryReleaseIsCovered(t *testing.T) {
 			case available == 0 || recommended != 1:
 				t.Errorf("%s: %d available, %d recommended", key, available, recommended)
 			}
+		}
+	}
+}
+
+// The host page offers a time synchronization service where the system
+// has none (owner's decision, 2026-12-01): on every tier-1 release exactly
+// one entry provides one, from the system's own packages, recommended and
+// started once installed. Its line is the version the release has
+// (checked in containers 2026-12-01: systemd 249, 252, 255, 257 and 259,
+// chrony 4.8 on EL 9 and 10).
+func TestTimeSyncOnEveryRelease(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct{ id, line, service string }{
+		"debian-12":    {"systemd-timesyncd", "252", "systemd-timesyncd"},
+		"debian-13":    {"systemd-timesyncd", "257", "systemd-timesyncd"},
+		"ubuntu-22.04": {"systemd-timesyncd", "249", "systemd-timesyncd"},
+		"ubuntu-24.04": {"systemd-timesyncd", "255", "systemd-timesyncd"},
+		"ubuntu-26.04": {"systemd-timesyncd", "259", "systemd-timesyncd"},
+		"el-9":         {"chrony", "4", "chronyd"},
+		"el-10":        {"chrony", "4", "chronyd"},
+	}
+	for _, rel := range tier1 {
+		w, ok := want[rel]
+		if !ok {
+			t.Fatalf("%s: no time synchronization expected", rel)
+		}
+		var got []string
+		for _, sw := range c.Providing(CapTimeSync) {
+			for _, o := range sw.Offers(system(t, rel)) {
+				if o.Installable {
+					got = append(got, sw.ID+"@"+o.Line)
+				}
+			}
+		}
+		if strings.Join(got, " ") != w.id+"@"+w.line {
+			t.Errorf("%s: time synchronization offered as %v, want %s@%s", rel, got, w.id, w.line)
+			continue
+		}
+		o := offer(t, c, w.id, rel, w.line)
+		if o.Method != MethodSystem || !o.Recommended || o.EndOfLife || strings.Join(o.Packages, ",") != w.id ||
+			strings.Join(o.Services, ",") != w.service || len(o.Configs) != 0 {
+			t.Errorf("%s: %s %s: %+v", rel, w.id, w.line, o)
+		}
+	}
+	// apt would replace another time daemon to install systemd-timesyncd
+	// (they all conflict on time-daemon): that install is refused instead.
+	for id, noRemovals := range map[string]bool{"systemd-timesyncd": true, "chrony": false} {
+		sw, ok := c.Find(id)
+		if !ok || sw.Category != "tool" || sw.NoRemovals != noRemovals {
+			t.Errorf("%s: %+v", id, sw)
 		}
 	}
 }
