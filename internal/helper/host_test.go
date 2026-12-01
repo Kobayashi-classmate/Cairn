@@ -365,7 +365,8 @@ func TestRebootWaitsForThePackageManager(t *testing.T) {
 	_ = lf.Close()
 	// Otherwise the reboot is scheduled; the answer names the boot it ends.
 	if err := reboot(); err != nil || len(started) != 1 || !strings.HasPrefix(started[0], "systemd-run --unit=cairn-reboot") ||
-		!strings.Contains(started[0], " --timer-property=AccuracySec=1s ") {
+		!strings.Contains(started[0], " --timer-property=AccuracySec=1s ") || !strings.Contains(started[0], " --collect ") ||
+		!strings.Contains(started[0], " --timer-property=RemainAfterElapse=no ") {
 		t.Fatalf("reboot: %v %v", err, started)
 	}
 	if res.BootID != "0d6a3b57-4c2e-4f39-9e0a-6b1f2a7c8d90" || res.At == 0 {

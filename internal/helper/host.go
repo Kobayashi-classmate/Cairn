@@ -520,9 +520,13 @@ func (h *Host) reboot(ctx context.Context, _ helperapi.Caller, _ helperapi.Empty
 	at := h.clock().Add(5 * time.Second)
 	// A timer of its own, so the answer reaches the panel first. Without
 	// AccuracySec systemd may fire it up to a minute late, while the page
-	// already counts down to the time it gave.
+	// already counts down to the time it gave. --collect and
+	// RemainAfterElapse=no unload the units once they have run, also when
+	// the reboot failed: a unit of the same name left behind would refuse
+	// the next request.
 	if _, err := queryCommand(ctx, "systemd-run", "--unit=cairn-reboot", "--description=Cairn: reboot", "--on-active=5",
-		"--timer-property=AccuracySec=1s", "/usr/bin/systemctl", "reboot"); err != nil {
+		"--collect", "--timer-property=AccuracySec=1s", "--timer-property=RemainAfterElapse=no",
+		"/usr/bin/systemctl", "reboot"); err != nil {
 		return helperapi.RebootResult{}, hostErr(helperapi.CodeHostRebootFailed, map[string]any{"detail": errDetail(err)})
 	}
 	if h.Log != nil {

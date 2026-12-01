@@ -30,7 +30,7 @@ const RESTART_POLL_MS = 3000
 const RESTART_TRY_MS = 5000
 /**
  * Still answering from the same boot this long after the request: the
- * restart has not happened yet (it waits for running package jobs).
+ * restart has not happened yet (a slow shutdown, or a failed one).
  */
 const RESTART_NOT_DONE_S = 120
 /** Not back after this long: the page says so and asks less often. */
@@ -153,8 +153,8 @@ function waitForRestart(before: string) {
       return
     }
     if (next && restart.value === 'waiting' && elapsed() >= RESTART_NOT_DONE_S) {
-      // The same boot still answers: the restart may be waiting for a
-      // package job to end. Keep asking, less often, until it happens.
+      // The same boot still answers: the shutdown is slow or the reboot
+      // failed. Keep asking, less often, in case it still happens.
       clearInterval(tickTimer)
       restart.value = 'notDone'
     }

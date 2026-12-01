@@ -41,7 +41,7 @@
     "elapsed": "({time} so far)",
     "back": "The server has restarted and the panel is back.",
     "late": "The server has not come back after {time}. Check it in your hosting provider's console; if it is running, check the panel with systemctl status cairn-web. This page keeps checking.",
-    "notDone": "The server has not restarted yet: the panel still answers and the system's boot ID has not changed. A restart waits for running package jobs to finish; the log of {unit} says more. This page keeps checking."
+    "notDone": "The server has not restarted yet: the panel still answers and the system's boot ID has not changed. The log of {unit} may say why. This page keeps checking."
   },
   "swap": {
     "title": "Swap",
