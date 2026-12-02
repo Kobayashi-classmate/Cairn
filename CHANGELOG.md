@@ -24,6 +24,19 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   administrators only, since access to it is access to root; operators and
   auditors can view it. On a server locked with `root_access = "never"`,
   the panel refuses containers that would reach root on the host.
+- Containers on the Docker page: the list with state, ports and Compose
+  project, filters, and each container's details, logs (followed live, with
+  times), resources and processes; start, stop, restart, kill, pause and
+  resume (operators too); create a container from an image with its
+  command, environment, ports on 127.0.0.1 or all addresses (optionally
+  opened in the firewall), volumes and host directories, network, restart
+  policy and limits; rename and remove. Creating one asks for the password
+  again.
+- Terminals in running containers, in the browser, for administrators after
+  a re-authentication, audited.
+- Images on the Docker page: list, details and layers, pull with the saved
+  registry logins (progress in the job), remove, and clean up unused images
+  with a preview of what goes. The overview counts the running containers.
 - Docker networks, volumes and cleanup on the Docker page: networks with
   their subnets and containers; new bridge networks with a subnet and
   gateway of your choosing, refused when they overlap another network or
