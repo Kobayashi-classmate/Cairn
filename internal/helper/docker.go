@@ -112,9 +112,23 @@ func (d *Docker) iptablesCompat(ctx context.Context) bool {
 		return true
 	}
 	// Only what modinfo says counts: systemd-run exits 1 on its own
-	// failures as well.
-	res, err := runInUnit(ctx, unitRun{Cmd: execx.Cmd{Name: modinfo, Args: []string{"-F", "filename", "xt_addrtype"}, Timeout: 30 * time.Second},
-		DynamicUser: true, ReadModules: true})
+	// failures as well. Right after the engine's packages are in, systemd
+	// may still be reloading (the packages' scriptlets, a new SELinux
+	// policy) and drop the request to start the unit: it is tried again.
+	var res execx.Result
+	var err error
+	for try := 0; ; try++ {
+		res, err = runInUnit(ctx, unitRun{Cmd: execx.Cmd{Name: modinfo, Args: []string{"-F", "filename", "xt_addrtype"}, Timeout: 30 * time.Second},
+			DynamicUser: true, ReadModules: true})
+		var ee *execx.ExitError
+		if try >= 4 || err == nil || !errors.As(err, &ee) || !strings.Contains(ee.Stderr, "Failed to start transient service unit") {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(unitRetryWait):
+		}
+	}
 	out := strings.TrimSpace(string(res.Stdout))
 	stderr := string(res.Stderr)
 	var ee *execx.ExitError
@@ -132,6 +146,10 @@ func (d *Docker) iptablesCompat(ctx context.Context) bool {
 	d.Log.Warn("docker: cannot tell whether iptables' extensions are there", "err", err, "out", out, "stderr", strings.TrimSpace(stderr))
 	return true
 }
+
+// unitRetryWait is the pause before starting a unit again that systemd
+// refused while it reloaded (tests shorten it).
+var unitRetryWait = 3 * time.Second
 
 // xtAddrtypeLoaded is there while the module is loaded (tests replace it).
 var xtAddrtypeLoaded = "/sys/module/xt_addrtype"

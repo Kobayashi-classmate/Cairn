@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/execx"
 )
@@ -26,6 +27,7 @@ func TestDockerIptablesCompatUnit(t *testing.T) {
 		dbRun, systemdRunning, modinfoPaths, xtAddrtypeLoaded = oldRun, oldSystemd, oldPaths, oldLoaded
 	})
 	xtAddrtypeLoaded = filepath.Join(t.TempDir(), "xt_addrtype")
+	unitRetryWait = time.Millisecond
 	systemdRunning = func() bool { return true }
 	modinfoPaths = []string{filepath.Join(t.TempDir(), "none"), modinfo}
 	var args []string
@@ -64,6 +66,27 @@ func TestDockerIptablesCompatUnit(t *testing.T) {
 		!strings.Contains(cmd, "--property=DynamicUser=yes") || !strings.HasSuffix(cmd, modinfo+" -F filename xt_addrtype") {
 		t.Fatalf("command: %s", cmd)
 	}
+	// systemd reloading right after the packages: tried again.
+	calls := 0
+	dbRun = func(_ context.Context, c execx.Cmd) (execx.Result, error) {
+		if c.Name != "systemd-run" {
+			return execx.Result{}, nil
+		}
+		calls++
+		if calls < 3 {
+			return execx.Result{}, &execx.ExitError{Name: "systemd-run", ExitCode: 1, Stderr: "Failed to start transient service unit: Connection reset by peer\n"}
+		}
+		return execx.Result{}, &execx.ExitError{Name: "systemd-run", ExitCode: 1, Stderr: "modinfo: ERROR: Module xt_addrtype not found.\n"}
+	}
+	if d.iptablesCompat(context.Background()) || calls != 3 {
+		t.Fatalf("after a reset: %d calls", calls)
+	}
+	// It gives up after a few: no answer.
+	calls = -100
+	if !d.iptablesCompat(context.Background()) || calls != -95 {
+		t.Fatalf("giving up: %d", calls)
+	}
+
 	// No modinfo at all: no answer either.
 	modinfoPaths = []string{filepath.Join(t.TempDir(), "none")}
 	args = nil
