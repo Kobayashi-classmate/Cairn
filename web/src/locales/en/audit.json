@@ -151,7 +151,8 @@
       "update": "Changed certificate {name}",
       "delete": "Deleted certificate {name}",
       "panel": "Changed the panel certificate to {name}",
-      "settings": "Changed the ACME settings"
+      "settings": "Changed the ACME settings",
+      "panel_self_signed": "Regenerated the panel's self-signed certificate, named {name}"
     },
     "dns": {
       "account_create": "Added DNS account {name} ({provider})",
@@ -407,6 +408,11 @@
       "entry": {
         "enable": "Set a new entry address for the panel",
         "disable": "Removed the panel's entry address"
+      }
+    },
+    "cert": {
+      "panel_self_signed": {
+        "host": "Regenerated the panel's self-signed certificate, named after the host ({name})"
       }
     }
   },

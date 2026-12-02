@@ -447,7 +447,8 @@
     "domains_not_covered": "该证书没有覆盖网站的所有域名。",
     "not_acme": "只有通过 ACME 签发的证书才能续期。",
     "busy": "该证书正在签发或续期，请等待该任务完成。",
-    "not_valid": "只能使用有效的证书。"
+    "not_valid": "只能使用有效的证书。",
+    "panel_not_self_signed": "面板正在使用在“证书”页面设置的证书。请先把面板改回自签名证书。"
   },
   "dns": {
     "credentials_invalid": "DNS 服务商不接受这些凭据。",

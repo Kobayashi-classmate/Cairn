@@ -211,7 +211,18 @@
     "until": "有效期至 {date}",
     "selfSignedTag": "自签名",
     "choose": "改用其他证书",
-    "siteHost": "{domains} 同时是网站的域名。用它访问面板时，面板和该网站共用主机名：浏览器会把面板的 Cookie 发给该网站（不分端口），该网站还能替面板设置 Cookie。面板不会只凭 Cookie 认人，但更稳妥的做法是给面板一个独立的主机名，例如 panel.example.com。"
+    "siteHost": "{domains} 同时是网站的域名。用它访问面板时，面板和该网站共用主机名：浏览器会把面板的 Cookie 发给该网站（不分端口），该网站还能替面板设置 Cookie。面板不会只凭 Cookie 认人，但更稳妥的做法是给面板一个独立的主机名，例如 panel.example.com。",
+    "fingerprint": "SHA-256 指纹：{fingerprint}",
+    "renew": "重新生成",
+    "renewName": "证书名称",
+    "renewHint": "留空则使用主机名 {host}。名称是主机名或 IP 地址时，也会写入证书覆盖的名称，这样信任了这张证书的浏览器用这个地址访问时也会接受它。",
+    "renewTitle": "重新生成自签名证书？",
+    "renewText": "面板会立即换用一张新的自签名证书，名称为：",
+    "renewWarning": "浏览器会重新显示证书警告（包括当前这个浏览器），即使之前信任过旧证书。请刷新页面，核对浏览器显示的指纹与这里显示的一致，然后信任新证书。",
+    "renewConfirm": "重新生成",
+    "renewed": "面板已换用新的自签名证书。SHA-256 指纹：{fingerprint}",
+    "renewNotInUse": "面板当前使用的是其他证书。改回自签名证书后才能重新生成。",
+    "legacy": "这张自签名证书由早期版本生成，证书信息中写有 Cairn，任何连接面板的人都能看到。重新生成即可去掉；浏览器会对新证书重新显示警告。"
   },
   "downloadPolicy": {
     "change": "修改",

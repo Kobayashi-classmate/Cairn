@@ -151,7 +151,8 @@
       "update": "修改了证书 {name}",
       "delete": "删除了证书 {name}",
       "panel": "将面板证书更换为 {name}",
-      "settings": "修改了 ACME 设置"
+      "settings": "修改了 ACME 设置",
+      "panel_self_signed": "重新生成了面板的自签名证书，名称为 {name}"
     },
     "dns": {
       "account_create": "添加了 DNS 账号 {name}（{provider}）",
@@ -407,6 +408,11 @@
       "entry": {
         "enable": "为面板设置了新的入口地址",
         "disable": "取消了面板的入口地址"
+      }
+    },
+    "cert": {
+      "panel_self_signed": {
+        "host": "重新生成了面板的自签名证书，以主机名 {name} 命名"
       }
     }
   },

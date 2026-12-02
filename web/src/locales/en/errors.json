@@ -447,7 +447,8 @@
     "domains_not_covered": "The certificate does not cover every domain of the site.",
     "not_acme": "Only certificates issued through ACME can be renewed.",
     "busy": "This certificate is already being issued or renewed. Wait for that task to finish.",
-    "not_valid": "Only valid certificates can be used."
+    "not_valid": "Only valid certificates can be used.",
+    "panel_not_self_signed": "The panel serves a certificate set on the Certificates page. Switch the panel back to its self-signed certificate first."
   },
   "dns": {
     "credentials_invalid": "The DNS provider did not accept the credentials.",

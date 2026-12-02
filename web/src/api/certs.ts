@@ -55,6 +55,27 @@ export interface CertList {
   /** Id of the panel's certificate; "" for the self-signed one. */
   panel: string
   statusAvailable: boolean
+  /** The panel's self-signed certificate; absent when the server cannot read it. */
+  selfSigned?: SelfSignedView
+}
+
+/** The panel's self-signed certificate. */
+export interface SelfSignedView {
+  /** Its common name: the host name unless the administrator gave another. */
+  name: string
+  /** The name the administrator gave it; "" for the host name. Later certificates keep it. */
+  customName: string
+  /** The name it takes when given none. */
+  hostName: string
+  /** SHA-256 of the certificate, lower-case hex. */
+  fingerprint: string
+  /** Unix seconds. */
+  notBefore: number
+  notAfter: number
+  /** The panel serves it: no certificate from the certificates page is in place. */
+  inUse: boolean
+  /** Made by an earlier version: its subject names the panel's software. */
+  legacy: boolean
 }
 
 export interface IssueRequest {
@@ -154,4 +175,12 @@ export async function saveAcmeSettings(body: AcmeSettingsRequest): Promise<void>
 /** Serves a valid certificate for the panel itself; "" returns to the self-signed one (step-up). */
 export async function setPanelCert(id: string): Promise<Job> {
   return (await api.put<{ job: Job }>('/certs/panel', { id })).job
+}
+
+/**
+ * Makes the panel's self-signed certificate anew, named `name` ("" for the
+ * host name); refused while another certificate is in place (step-up).
+ */
+export function regenerateSelfSigned(name: string): Promise<SelfSignedView> {
+  return api.post<SelfSignedView>('/certs/panel/self-signed', { name })
 }
