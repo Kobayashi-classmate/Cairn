@@ -1680,7 +1680,7 @@ notty_id=$(awk '$4 == "-" && $1 != "'"$fwd_id"'" {print $1}' /root/sess.txt)
 for which in "$tty_id $p_tty /root/sess-tty.log" "$notty_id $p_notty /root/sess-notty.log" "$fwd_id $p_fwd /root/sess-fwd.log"; do
 	read -r id pid log <<<"$which"
 	r=$(api -X DELETE "$base/api/v1/ssh/sessions/$id")
-	printf '%s' "$r" | json 'd["session"]["user"], d["session"]["address"]' | grep_q "^('sshsess', '10.99.0.2')$" || fail "ending $id: $r"
+	printf '%s' "$r" | json 'd["session"]["user"], d["session"]["address"]' | grep_q '^sshsess 10\.99\.0\.2$' || fail "ending $id: $r"
 	for _ in $(seq 20); do running "$pid" || break; sleep 1; done
 	! running "$pid" || fail "the connection of $id is still open: $(cat "$log"); $(ps -ef | grep -E 'sshd|sshsess' | grep -v grep | tr '\n' ';')"
 	for _ in $(seq 10); do api "$base/api/v1/ssh/sessions" | sess_list | grep_q "^$id " || break; sleep 1; done
