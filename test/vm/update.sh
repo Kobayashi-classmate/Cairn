@@ -212,6 +212,9 @@ apply() { # apply VERSION: starts an update, fails unless it was accepted
 # the version it came from.
 api -X POST "$base/api/v1/updates/check" | grep_q '"status":"available"' || fail "no update offered"
 helper_pid=$(systemctl show -p MainPID --value cairn-helper.service)
+# The panel's self-signed certificate stays as it is: a new one would make
+# every browser warn again.
+self_signed=$(sha256sum </var/lib/cairn/tls/cert.pem)
 apply 0.2.0
 [ "$(wait_update)" = succeeded ] || fail "update to 0.2.0"
 is_version 0.2.0 || fail "0.2.0 not installed: $(pkg_state)"
@@ -234,7 +237,8 @@ for f in "$updates/database"/*; do
 	[ "$(stat -c '%U %a' "$f")" = "root 600" ] || fail "database copy $f: $(stat -c '%U %a' "$f")"
 done
 [ "$(json 'd["version"]' <"$updates/database/manifest.json")" = 0.1.0 ] || fail "manifest: $(cat "$updates/database/manifest.json")"
-step "online update to 0.2.0 in a transient unit, both services restarted into 0.2.0; its log: cairn-web stopped, the database copied, 0.2.0 answering; the copy root 700/600, its manifest from 0.1.0"
+[ "$(sha256sum </var/lib/cairn/tls/cert.pem)" = "$self_signed" ] || fail "the update made a new self-signed certificate"
+step "online update to 0.2.0 in a transient unit, both services restarted into 0.2.0; its log: cairn-web stopped, the database copied, 0.2.0 answering; the copy root 700/600, its manifest from 0.1.0; the self-signed certificate kept"
 
 login
 apply 0.3.0

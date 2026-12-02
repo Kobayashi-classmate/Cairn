@@ -97,7 +97,7 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err := store.Migrate(ctx, db); err != nil {
 		return err
 	}
-	tlsHolder, err := tlsutil.NewHolder(filepath.Join(cfg.Paths.DataDir, "tls"), log)
+	tlsHolder, err := tlsutil.NewHolder(tlsutil.Dir(cfg.Paths.DataDir), log)
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,7 +39,8 @@ Commands:
   setup-link        print a one-time link for creating the administrator
   reset-password    reset a user's password and end their sessions (API tokens stay valid)
   reset-2fa         turn off a user's two-step sign-in (lost phone and codes)
-  reset-panel-cert  serve the panel's self-signed certificate again (browsers refuse the one set)
+  reset-panel-cert  serve the panel's self-signed certificate again (browsers refuse the one set;
+                    --name NAME also makes a new one with that name)
   panel-url         print the panel's address, with its secret entry path
   reset-entry       give the panel a new random entry path (--off: remove it)
 
@@ -85,9 +88,11 @@ func main() {
 			err = app.reset2FA(username)
 		}
 	case "reset-panel-cert":
-		app, err = newCLI("reset-panel-cert", args, nil)
+		var name string
+		var renew bool
+		app, err = newCLI("reset-panel-cert", args, func(f *flag.FlagSet) { nameFlag(f, &name, &renew) })
 		if err == nil {
-			err = app.resetPanelCert()
+			err = app.resetPanelCert(name, renew)
 		}
 	case "panel-url":
 		app, err = newCLI("panel-url", args, nil)
@@ -373,11 +378,51 @@ func (c *cli) reset2FA(username string) error {
 	return nil
 }
 
+// nameFlag registers reset-panel-cert's --name: given at all, even empty,
+// it sets renew.
+func nameFlag(f *flag.FlagSet, name *string, renew *bool) {
+	f.Func("name", "also make a new self-signed certificate with this name, which later ones keep (empty: the host name); "+
+		"browsers warn about it until it is trusted", func(s string) error {
+		*name, *renew = s, true
+		return nil
+	})
+}
+
+// nameError words a refused certificate name for the console.
+func (c *cli) nameError(err error) error {
+	var ne *tlsutil.NameError
+	if !errors.As(err, &ne) {
+		return err
+	}
+	if ne.Rule == "max_length" {
+		return errors.New(c.t("cli.reset_panel_cert.name_too_long", map[string]any{"Max": tlsutil.MaxNameLength}))
+	}
+	return errors.New(c.t("cli.reset_panel_cert.name_printable", nil))
+}
+
+// colonHex writes a fingerprint the way browsers and openssl show it.
+func colonHex(sum []byte) string {
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(parts, ":")
+}
+
 // resetPanelCert has the helper serve the panel's self-signed certificate
 // again, as choosing it on the certificates page does: the way back for a
 // panel whose certificate no browser takes. The panel picks it up within
-// seconds, without a restart.
-func (c *cli) resetPanelCert() error {
+// seconds, without a restart. With renew, the self-signed certificate is
+// then made anew, named name (empty: the host name), in the panel's data
+// directory as the panel's settings do; this command runs as the panel's
+// account there, so the helper is not needed for it.
+func (c *cli) resetPanelCert(name string, renew bool) error {
+	if renew {
+		var err error
+		if name, err = tlsutil.CleanName(name); err != nil {
+			return c.nameError(err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	h := helperapi.NewClient(c.cfg.Paths.HelperSocket)
@@ -409,7 +454,20 @@ func (c *cli) resetPanelCert() error {
 	if err := audit.Record(ctx, c.db, audit.Entry{Action: "cert.panel", Params: map[string]any{"cert": ""}, Result: "ok", Source: "cli"}); err != nil {
 		return err
 	}
-	fmt.Println(c.t("cli.reset_panel_cert.done", nil))
+	if !renew {
+		fmt.Println(c.t("cli.reset_panel_cert.done", nil))
+		return nil
+	}
+	cert, err := tlsutil.RegenerateSelfSigned(tlsutil.Dir(c.cfg.Paths.DataDir), name)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(cert.Raw)
+	if err := audit.Record(ctx, c.db, audit.Entry{Action: "cert.panel_self_signed", Result: "ok", Source: "cli",
+		Params: map[string]any{"name": cert.Subject.CommonName, "custom": name != "", "fingerprint": fmt.Sprintf("%x", sum)}}); err != nil {
+		return err
+	}
+	fmt.Println(c.t("cli.reset_panel_cert.renewed", map[string]any{"Name": cert.Subject.CommonName, "Fingerprint": colonHex(sum[:])}))
 	return nil
 }
 

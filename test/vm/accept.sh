@@ -481,14 +481,39 @@ out=$(curl -s --cacert /root/pebble-root.pem --resolve app.test:443:127.0.0.1 ht
 printf '%s' "$out" | grep_q "^node app, v$node\." || fail "Node.js over HTTPS: $out"
 step "Node.js project app.test: certificate over DNS-01 (TXT through RFC 2136), HTTPS verified"
 
-# The panel's own certificate, after the sites' ones: an uploaded P-256
-# certificate set for the panel; a deployed file that does not load, then
-# a self-signed pair that does not load, each with cairn-web restarted
-# (it starts either way); an Ed25519 certificate refused; `cairn
-# reset-panel-cert`, with the helper and without. It ends where it began,
-# on the self-signed certificate.
+# The panel's own certificate, after the sites' ones: the self-signed one
+# names the host and nothing else; an uploaded P-256 certificate set for
+# the panel; a deployed file that does not load, then a self-signed pair
+# that does not load, each with cairn-web restarted (it starts either way);
+# an Ed25519 certificate refused; `cairn reset-panel-cert`, with the helper
+# and without; a new self-signed certificate named from the console and
+# from the panel, its name kept when the pair is made anew on its own. It
+# ends where it began, on the self-signed certificate.
 tls=/var/lib/cairn/tls
 served() { timeout 30 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 -noout -subject 2>/dev/null || true; }
+# SHA-256 fingerprints, "AB:CD:..." (openssl's "... Fingerprint=" cut off):
+# of the certificate the panel serves, and of a certificate file.
+served_fp() { timeout 30 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null | sed 's/^[^=]*=//' || true; }
+file_fp() { openssl x509 -noout -fingerprint -sha256 -in "$1" 2>/dev/null | sed 's/^[^=]*=//' || true; }
+# self_served: the panel serves its self-signed certificate, the one in
+# cert.pem. Nothing in that certificate names the panel, so it is told by
+# its fingerprint.
+self_served() {
+	local f
+	f=$(served_fp)
+	[ -n "$f" ] && [ "$f" = "$(file_fp "$tls/cert.pem")" ]
+}
+# subject_of FILE: the certificate's subject, "CN=..." (RFC 2253).
+subject_of() { openssl x509 -noout -subject -nameopt RFC2253 -in "$1" 2>/dev/null | sed 's/^subject= *//'; }
+host=$(hostname)
+self_served || fail "the panel does not serve its self-signed certificate $tls/cert.pem: $(served)"
+[ "$(subject_of "$tls/cert.pem")" = "CN=$host" ] || fail "the self-signed certificate's subject: $(subject_of "$tls/cert.pem")"
+[ "$(openssl x509 -noout -issuer -nameopt RFC2253 -in "$tls/cert.pem" | sed 's/^issuer= *//')" = "CN=$host" ] ||
+	fail "the self-signed certificate's issuer: $(openssl x509 -noout -issuer -in "$tls/cert.pem")"
+# Anywhere in it (the host name aside, should it be called so).
+openssl x509 -noout -text -in "$tls/cert.pem" | sed "s/$host//g" | grep_q -i cairn &&
+	fail "the self-signed certificate names Cairn: $(openssl x509 -noout -text -in "$tls/cert.pem")"
+step "the self-signed certificate is served and names nothing but the host: subject and issuer CN=$host"
 upload_body() { python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "certPem": open(sys.argv[2]).read(), "keyPem": open(sys.argv[3]).read()}))' "$@"; }
 restart_web() {
 	systemctl restart cairn-web.service || fail "cairn-web does not start again: $(journalctl -u cairn-web --no-pager -n 20)"
@@ -507,7 +532,7 @@ served | grep_q 'Cairn acceptance' || fail "the panel serves $(served), not the 
 since=$(date '+%Y-%m-%d %H:%M:%S')
 echo junk >"$tls/panel.pem"
 restart_web
-served | grep_q 'Cairn self-signed' || fail "with a broken panel.pem the panel serves $(served)"
+self_served || fail "with a broken panel.pem the panel serves $(served)"
 journalctl -u cairn-web --since "$since" --no-pager | grep_q "panel.s certificate does not load" ||
 	fail "no word of the broken panel.pem: $(journalctl -u cairn-web --since "$since" --no-pager | tail -10)"
 fp0=$(openssl x509 -noout -fingerprint -sha256 -in "$tls/cert.pem")
@@ -518,7 +543,8 @@ restart_web
 [ -s "$tls/key.pem" ] && [ "$(openssl x509 -noout -fingerprint -sha256 -in "$tls/cert.pem")" != "$fp0" ] ||
 	fail "no new self-signed pair: $(ls -l "$tls")"
 [ "$(stat -c %U "$tls/cert.pem") $(stat -c %U "$tls/key.pem")" = "cairn cairn" ] || fail "the new self-signed pair: $(ls -l "$tls")"
-served | grep_q 'Cairn self-signed' || fail "after an empty key.pem the panel serves $(served)"
+self_served || fail "after an empty key.pem the panel serves $(served)"
+[ "$(subject_of "$tls/cert.pem")" = "CN=$host" ] || fail "the new self-signed pair's subject: $(subject_of "$tls/cert.pem")"
 journalctl -u cairn-web --since "$since" --no-pager | grep_q "self-signed certificate does not load" ||
 	fail "no word of the broken self-signed pair: $(journalctl -u cairn-web --since "$since" --no-pager | tail -10)"
 step "panel certificate: an uploaded P-256 one served from $tls/panel.pem (-rw------- cairn); a broken panel.pem and then an empty key.pem leave cairn-web running on a self-signed certificate (made anew the second time)"
@@ -537,9 +563,9 @@ t0=$(date +%s)
 out=$(cairn reset-panel-cert --lang en 2>&1) || fail "cairn reset-panel-cert: $out"
 printf '%s' "$out" | grep_q 'self-signed certificate again' || fail "cairn reset-panel-cert said: $out"
 [ ! -e "$tls/panel.pem" ] && [ ! -e /var/lib/cairn-helper/panel-cert ] || fail "left after reset-panel-cert: $(ls -l "$tls" /var/lib/cairn-helper/panel-cert 2>&1)"
-for _ in $(seq 30); do served | grep_q 'Cairn self-signed' && break; sleep 1; done
+for _ in $(seq 30); do self_served && break; sleep 1; done
 took=$(($(date +%s) - t0))
-served | grep_q 'Cairn self-signed' || fail "after reset-panel-cert the panel serves $(served)"
+self_served || fail "after reset-panel-cert the panel serves $(served)"
 [ "$took" -le 15 ] || fail "the self-signed certificate came back only after ${took}s"
 api "$base/api/v1/audit?action=cert.panel&limit=1" | python3 -c '
 import json, sys
@@ -553,6 +579,60 @@ systemctl start cairn-helper.socket
 [ "$rc" -ne 0 ] || fail "cairn reset-panel-cert without the helper exited 0: $out"
 [ "$(api "$base/api/v1/certs" | json 'd["statusAvailable"]')" = True ] || fail "the helper did not come back"
 step "an Ed25519 certificate refused (cert.key_unsupported); cairn reset-panel-cert removed panel.pem and the helper's record, self-signed again within ${took}s, audited from the command line; without the helper it exits $rc"
+
+# A new self-signed certificate with a name of one's own, from the console
+# (the panel serves it within seconds: cairn-web follows the files) and
+# from the panel (served at once). A host name goes into the alternative
+# names too. The name is kept in the TLS directory, for the pairs made
+# later on their own; empty goes back to the host name. A name with a line
+# break is refused before anything changes; the panel refuses while a
+# certificate is set for it.
+fp1=$(file_fp "$tls/cert.pem")
+rc=0
+out=$(cairn reset-panel-cert --lang en --name "$(printf 'two\nlines')" 2>&1) || rc=$?
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep_q 'printable' || fail "a name with a line break: exit $rc, $out"
+[ "$(file_fp "$tls/cert.pem")" = "$fp1" ] && [ ! -e "$tls/self-signed-name" ] || fail "a refused name changed $tls: $(ls -lA "$tls")"
+t0=$(date +%s)
+out=$(cairn reset-panel-cert --lang en --name acc-panel.example 2>&1) || fail "cairn reset-panel-cert --name: $out"
+fp2=$(file_fp "$tls/cert.pem")
+[ -n "$fp2" ] && [ "$fp2" != "$fp1" ] || fail "no new self-signed certificate after --name: $(ls -lA "$tls")"
+printf '%s' "$out" | grep_q "named acc-panel.example" && printf '%s' "$out" | grep_q -F "$fp2" ||
+	fail "cairn reset-panel-cert --name said: $out (the new certificate: $fp2)"
+[ "$(subject_of "$tls/cert.pem")" = CN=acc-panel.example ] || fail "subject after --name: $(subject_of "$tls/cert.pem")"
+openssl x509 -noout -text -in "$tls/cert.pem" | grep_q 'DNS:acc-panel.example' ||
+	fail "acc-panel.example is not among the names: $(openssl x509 -noout -text -in "$tls/cert.pem" | grep -A1 'Alternative Name')"
+[ "$(cat "$tls/self-signed-name")" = acc-panel.example ] && [ "$(stat -c '%a %U' "$tls/self-signed-name")" = "600 cairn" ] &&
+	[ "$(stat -c %U "$tls/cert.pem" "$tls/key.pem" | tr '\n' ' ')" = "cairn cairn " ] || fail "after --name: $(ls -lA "$tls")"
+for _ in $(seq 30); do self_served && break; sleep 1; done
+took=$(($(date +%s) - t0))
+self_served || fail "the renamed self-signed certificate is not served: $(served)"
+[ "$took" -le 15 ] || fail "the renamed self-signed certificate was served only after ${took}s"
+api "$base/api/v1/audit?action=cert.panel_self_signed&limit=1" | python3 -c '
+import json, sys
+e = json.load(sys.stdin)["entries"][0]
+p = e["params"]
+assert e["source"] == "cli" and e["result"] == "ok" and p.get("name") == "acc-panel.example" and p.get("custom") is True, e
+assert p.get("fingerprint") == sys.argv[1].replace(":", "").lower(), e' "$fp2" || fail "audit: $(api "$base/api/v1/audit?action=cert.panel_self_signed&limit=3")"
+: >"$tls/key.pem"
+restart_web
+[ "$(file_fp "$tls/cert.pem")" != "$fp2" ] && [ "$(subject_of "$tls/cert.pem")" = CN=acc-panel.example ] ||
+	fail "made anew on its own: $(subject_of "$tls/cert.pem")"
+self_served || fail "after an empty key.pem the panel serves $(served)"
+r=$(api -X POST "$base/api/v1/certs/panel/self-signed" -d '{"name":""}')
+fp3=$(file_fp "$tls/cert.pem")
+[ "$(printf '%s' "$r" | json 'd["name"] + "|" + d["customName"] + "|" + d["fingerprint"]')" = "$host||$(printf '%s' "$fp3" | tr -d : | tr 'A-F' 'a-f')" ] ||
+	fail "regenerated from the panel: $r (on disk: $fp3)"
+[ "$(subject_of "$tls/cert.pem")" = "CN=$host" ] && [ ! -e "$tls/self-signed-name" ] || fail "back to the host name: $(subject_of "$tls/cert.pem"), $(ls -lA "$tls")"
+self_served || fail "the panel does not serve the certificate it made at once: $(served)"
+follow PUT /api/v1/certs/panel "{\"id\":\"$pc\"}"
+code=$(api -X POST "$base/api/v1/certs/panel/self-signed" -d '{"name":"x.example"}' | err_code)
+[ "$code" = cert.panel_not_self_signed ] || fail "regenerating while a certificate is set for the panel: $code"
+[ "$(file_fp "$tls/cert.pem")" = "$fp3" ] || fail "the refused request changed the self-signed certificate"
+[ "$(api "$base/api/v1/certs" | json 'd["selfSigned"]["inUse"]')" = False ] || fail "the certificates list: $(api "$base/api/v1/certs" | json 'd["selfSigned"]')"
+follow PUT /api/v1/certs/panel '{"id":""}'
+for _ in $(seq 30); do self_served && break; sleep 1; done
+self_served || fail "back on the self-signed certificate, the panel serves $(served)"
+step "self-signed certificate named acc-panel.example from the console (also a DNS name, file self-signed-name 600 cairn, served within ${took}s, audited from the command line), kept when made anew on its own; from the panel back to CN=$host, served at once; a name with a line break refused, and the panel refuses while another certificate is set (cert.panel_not_self_signed)"
 
 # Databases.
 login

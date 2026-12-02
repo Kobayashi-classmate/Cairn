@@ -11,12 +11,15 @@ package certs
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +33,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/module"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/modutil"
 	"github.com/Kobayashi-classmate/Cairn/internal/secrets"
+	"github.com/Kobayashi-classmate/Cairn/internal/tlsutil"
 )
 
 // Permissions of this module.
@@ -61,9 +65,6 @@ const (
 	maxNameRunes = 64
 )
 
-// TLSReloader picks up a new panel certificate (the web process's TLS).
-type TLSReloader interface{ Reload() error }
-
 // Module implements module.Module.
 type Module struct {
 	Jobs   *jobs.Manager
@@ -71,8 +72,10 @@ type Module struct {
 	DB     *sql.DB
 	Box    *secrets.Box
 	Events *events.Bus
-	TLS    TLSReloader
-	Log    *slog.Logger
+	// TLS is the web process's TLS: it picks up a new panel certificate
+	// and makes the self-signed one anew.
+	TLS *tlsutil.Holder
+	Log *slog.Logger
 
 	// issueMu makes checking for a running issue and starting one atomic.
 	issueMu sync.Mutex
@@ -112,6 +115,9 @@ func (m *Module) Routes(r *api.Router) {
 		doc("Change the ACME settings (contact, default CA, external account bindings)"), api.Returns(200, settingsView{}))
 	r.Handle("PUT /api/v1/certs/panel", m.setPanel, api.Require(Manage), api.StepUp(), api.Body(panelRequest{}),
 		doc("Serve a certificate on the panel itself (empty id: the self-signed one) (starts a job)"), api.Returns(202, jobResponse{}))
+	r.Handle("POST /api/v1/certs/panel/self-signed", m.regenerateSelfSigned, api.Require(Manage), api.StepUp(), api.Body(selfSignedRequest{}),
+		doc("Make the panel's self-signed certificate anew, named after the host or as given; only while the panel serves it"),
+		api.Returns(200, selfSignedView{}))
 	r.Handle("GET /api/v1/certs/{id}", m.get, api.Require(Read), doc("One certificate with its chain"), api.Returns(200, certView{}))
 	r.Handle("PUT /api/v1/certs/{id}", m.update, api.Require(Manage), api.Body(updateRequest{}),
 		doc("Rename a certificate or turn automatic renewal on or off"), api.Returns(200, certView{}))
@@ -168,6 +174,35 @@ type listResponse struct {
 	// Panel is the certificate the panel serves ("" for the self-signed one).
 	Panel           string `json:"panel"`
 	StatusAvailable bool   `json:"statusAvailable"`
+	// SelfSigned is the panel's self-signed certificate (absent when it
+	// cannot be read).
+	SelfSigned *selfSignedView `json:"selfSigned,omitempty"`
+}
+
+// selfSignedView is the panel's self-signed certificate.
+type selfSignedView struct {
+	// Name is its common name: the host name unless the administrator
+	// gave it another.
+	Name string `json:"name"`
+	// CustomName is the name the administrator gave it ("" for the host
+	// name); the certificates made later on their own keep it.
+	CustomName string `json:"customName"`
+	// HostName is the name it takes when given none.
+	HostName    string `json:"hostName"`
+	Fingerprint string `json:"fingerprint"`
+	NotBefore   int64  `json:"notBefore"`
+	NotAfter    int64  `json:"notAfter"`
+	// InUse is true while the panel serves it: no certificate set on the
+	// certificates page is in place.
+	InUse bool `json:"inUse"`
+	// Legacy is true for a certificate made by an earlier version, whose
+	// subject names the panel's software to whoever connects.
+	Legacy bool `json:"legacy"`
+}
+
+type selfSignedRequest struct {
+	// Name is the new certificate's name; empty for the host name.
+	Name string `json:"name"`
 }
 
 type issueRequest struct {
@@ -422,7 +457,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer rows.Close()
-	resp := listResponse{Certs: []certView{}, Panel: st.Panel, StatusAvailable: known}
+	resp := listResponse{Certs: []certView{}, Panel: st.Panel, StatusAvailable: known, SelfSigned: m.selfSigned()}
 	for rows.Next() {
 		v, err := scanCert(rows)
 		if err != nil {
@@ -743,6 +778,83 @@ func (m *Module) setPanel(w http.ResponseWriter, r *http.Request) error {
 	}
 	modutil.Audit(r, m.DB, m.Log, who, "cert.panel", "ok", map[string]any{"cert": req.ID, "name": name, "job": job.ID})
 	return api.WriteJSON(w, http.StatusAccepted, jobResponse{Job: job})
+}
+
+// legacyOrganization is the subject organization of the self-signed
+// certificates earlier versions made.
+const legacyOrganization = "Cairn self-signed"
+
+// codeNotSelfSigned refuses a new self-signed certificate while the panel
+// serves one set on the certificates page.
+const codeNotSelfSigned = "cert.panel_not_self_signed"
+
+func viewSelfSigned(c *x509.Certificate, h *tlsutil.Holder) *selfSignedView {
+	sum := sha256.Sum256(c.Raw)
+	return &selfSignedView{
+		Name: c.Subject.CommonName, CustomName: h.StoredName(), HostName: tlsutil.HostName(),
+		Fingerprint: hex.EncodeToString(sum[:]), NotBefore: c.NotBefore.Unix(), NotAfter: c.NotAfter.Unix(),
+		InUse:  h.ServesSelfSigned(),
+		Legacy: slices.Contains(c.Subject.Organization, legacyOrganization) || slices.Contains(c.Issuer.Organization, legacyOrganization),
+	}
+}
+
+// selfSigned describes the panel's self-signed certificate, nil when it
+// cannot be read.
+func (m *Module) selfSigned() *selfSignedView {
+	if m.TLS == nil {
+		return nil
+	}
+	c, err := m.TLS.SelfSigned()
+	if err != nil {
+		m.Log.Warn("the panel's self-signed certificate cannot be read", "err", err)
+		return nil
+	}
+	return viewSelfSigned(c, m.TLS)
+}
+
+// regenerateSelfSigned makes the panel's self-signed certificate anew with
+// the name given (empty: the host name), which the certificates made later
+// on their own keep, and serves it at once. Browsers warn about the new
+// certificate until it is trusted again. The web process does it in its
+// own data directory: the root helper is not involved.
+func (m *Module) regenerateSelfSigned(w http.ResponseWriter, r *http.Request) error {
+	var req selfSignedRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		return err
+	}
+	name, err := tlsutil.CleanName(req.Name)
+	if err != nil {
+		return nameError(err)
+	}
+	if m.TLS == nil {
+		return errors.New("the panel's certificate is not held by this process")
+	}
+	c, err := m.TLS.RegenerateSelfSigned(name)
+	if errors.Is(err, tlsutil.ErrDeployed) {
+		return api.NewError(http.StatusConflict, codeNotSelfSigned, nil)
+	}
+	if err != nil {
+		return err
+	}
+	v := viewSelfSigned(c, m.TLS)
+	m.Log.Info("the panel's self-signed certificate was made anew", "name", v.Name, "fingerprint", v.Fingerprint)
+	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "cert.panel_self_signed", "ok",
+		map[string]any{"name": v.Name, "custom": name != "", "fingerprint": v.Fingerprint})
+	return api.WriteJSON(w, http.StatusOK, v)
+}
+
+// nameError is the validation error of a refused name for the self-signed
+// certificate.
+func nameError(err error) error {
+	var ne *tlsutil.NameError
+	if !errors.As(err, &ne) {
+		return err
+	}
+	p := map[string]any{"field": "name", "rule": ne.Rule}
+	if ne.Rule == "max_length" {
+		p["max"] = tlsutil.MaxNameLength
+	}
+	return api.NewError(http.StatusBadRequest, "validation.invalid", p)
 }
 
 // settings ----------------------------------------------------------------------

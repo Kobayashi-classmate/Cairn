@@ -59,6 +59,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/notify"
 	"github.com/Kobayashi-classmate/Cairn/internal/secrets"
 	"github.com/Kobayashi-classmate/Cairn/internal/store"
+	"github.com/Kobayashi-classmate/Cairn/internal/tlsutil"
 )
 
 // fakeHelper stands in for the root helper: it records calls and requests
@@ -169,6 +170,8 @@ type env struct {
 	cloud    *cloudsvc.Module
 	software *softwaremod.Module
 	certs    *certsmod.Module
+	// tls serves the panel's certificate from dataDir/tls, as in cairn-web.
+	tls      *tlsutil.Holder
 	sites    *sitesmod.Module
 	files    *filesmod.Module
 	terminal *terminal.Module
@@ -263,7 +266,11 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	router.SetStepUpRequired(settings.StepUpRequired)
 	registry := module.NewRegistry(db)
 	coreLog := &syncBuffer{}
-	certsMod := &certsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, Log: log}
+	tlsHolder, err := tlsutil.NewHolder(tlsutil.Dir(dataDir), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certsMod := &certsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, TLS: tlsHolder, Log: log}
 	filesMod := &filesmod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log, DataDir: dataDir}
 	termMod := &terminal.Module{Helper: h, DB: db, Log: log}
 	cronMod := &cronmod.Module{Jobs: jobManager, Helper: h, DB: db, Events: bus, Log: log}
@@ -311,7 +318,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	srv.Config.ConnContext = api.ConnContext
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, sites: sitesMod,
+	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, tls: tlsHolder, sites: sitesMod,
 		files: filesMod, terminal: termMod, cron: cronMod, backups: backupsMod, firewall: firewallMod, ssh: sshMod, dataDir: dataDir, modules: registry, jobs: jobManager,
 		resolver: resolver, coreLog: coreLog, gate: gate}
 }
