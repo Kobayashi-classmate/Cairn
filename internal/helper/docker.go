@@ -172,6 +172,9 @@ func RegisterDocker(r *Registry, o *Ops, d *Docker) {
 	registerDockerVolumes(r, d)
 	registerDockerCleanup(r, o, d)
 	registerDockerCompose(r, o, d)
+	registerDockerContainers(r, o, d)
+	registerDockerImages(r, o, d)
+	registerDockerExec(r, d)
 }
 
 func dockerErr(code string, params map[string]any) error {

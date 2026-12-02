@@ -252,12 +252,25 @@ func (c *Client) Stream(ctx context.Context, method, path string, query url.Valu
 }
 
 // Hijacked is a connection the engine took over for raw streams both ways
-// (exec, attach). Buffered holds what was read past the answer's headers
-// already: it comes before anything read from Conn. The caller closes
+// (exec, attach). Nothing past the answer's head was read from it: the
+// stream starts with the next byte read from Conn. The caller closes
 // Conn.
 type Hijacked struct {
-	Conn     *net.UnixConn
-	Buffered []byte
+	Conn *net.UnixConn
+}
+
+// byteReader reads one byte at a time, so that the bufio.Reader that
+// http.ReadResponse needs never takes more off the connection than the
+// answer's head: what follows stays in the socket for whoever gets it (a
+// descriptor handed to another process takes nothing buffered here
+// along). A head is a few hundred bytes.
+type byteReader struct{ r io.Reader }
+
+func (b byteReader) Read(p []byte) (int, error) {
+	if len(p) > 1 {
+		p = p[:1]
+	}
+	return b.r.Read(p)
 }
 
 // Hijack sends a request asking the engine to take the connection over
@@ -266,7 +279,7 @@ type Hijacked struct {
 // streams without switching. Any other answer is *Error. ctx bounds the
 // request until the answer only; the connection then lives until closed.
 // Exec (container terminals) builds on this: it hands Conn on as a file
-// descriptor.
+// descriptor, so the answer's head is read without reading past it.
 func (c *Client) Hijack(ctx context.Context, method, path string, query url.Values, in any) (*Hijacked, error) {
 	u, err := requestURL(path, query)
 	if err != nil {
@@ -312,7 +325,7 @@ func (c *Client) Hijack(ctx context.Context, method, path string, query url.Valu
 	if err := req.Write(uc); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
-	br := bufio.NewReader(uc)
+	br := bufio.NewReaderSize(byteReader{uc}, 16)
 	res, err := http.ReadResponse(br, req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -328,7 +341,11 @@ func (c *Client) Hijack(ctx context.Context, method, path string, query url.Valu
 		return nil, ctx.Err()
 	}
 	_ = uc.SetDeadline(time.Time{})
-	buffered, _ := br.Peek(br.Buffered())
+	if br.Buffered() > 0 {
+		// Cannot happen with byteReader; a stream cut short would be worse
+		// than none.
+		return nil, fmt.Errorf("docker: %s %s: read past the answer's head", method, path)
+	}
 	ok = true
-	return &Hijacked{Conn: uc, Buffered: bytes.Clone(buffered)}, nil
+	return &Hijacked{Conn: uc}, nil
 }

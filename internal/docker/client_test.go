@@ -283,15 +283,31 @@ func TestHijack(t *testing.T) {
 	if _, err := h.Conn.Write([]byte("ls\n")); err != nil {
 		t.Fatal(err)
 	}
+	// The engine sent "hello " right behind the head, in the same write:
+	// it is still in the socket, not in a buffer of the client's.
 	rest, _ := io.ReadAll(h.Conn)
-	if got := string(h.Buffered) + string(rest); got != "hello tty=yes ls\n" {
+	if got := string(rest); got != "hello tty=yes ls\n" {
 		t.Fatalf("stream: %q", got)
 	}
-	// The connection is a unix socket whose descriptor can be passed on.
-	if f, err := h.Conn.File(); err != nil {
+
+	// The connection is a unix socket whose descriptor can be passed on,
+	// with all of the stream behind the head.
+	h, err = c.Hijack(ctx, http.MethodPost, "/exec/abc/start", nil, map[string]any{"Tty": false})
+	if err != nil {
 		t.Fatal(err)
-	} else {
-		_ = f.Close()
+	}
+	f, err := h.Conn.File()
+	_ = h.Conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("pwd\n")); err != nil {
+		t.Fatal(err)
+	}
+	rest, _ = io.ReadAll(f)
+	_ = f.Close()
+	if string(rest) != "hello tty=no pwd\n" {
+		t.Fatalf("stream through the descriptor: %q", rest)
 	}
 
 	if _, err := c.Hijack(ctx, http.MethodPost, "/exec/missing/start", nil, nil); !IsNotFound(err) {
