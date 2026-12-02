@@ -162,11 +162,13 @@ func selfSignedFiles(dir string) (certFile, keyFile string) {
 
 // newSelfSigned makes a new self-signed pair in dir, over the old one: its
 // subject is the common name alone, name or the host name. The names it
-// covers are localhost, the host name and the local addresses, and name
+// covers are localhost, the host name and the loopback addresses, and name
 // itself when it is a host name or an IP address: a browser matches the
 // address it opened against those alone, never against the common name,
 // so an administrator who trusts the certificate can open the panel by
-// that name without a warning.
+// that name without a warning. The machine's other addresses stay out:
+// anyone who connects reads the certificate, and the internal addresses
+// of the server are none of their business.
 func newSelfSigned(dir, name string) (*x509.Certificate, error) {
 	certFile, keyFile := selfSignedFiles(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -194,7 +196,7 @@ func newSelfSigned(dir, name string) (*x509.Certificate, error) {
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		DNSNames:              []string{"localhost"},
-		IPAddresses:           LocalIPs(true),
+		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
 	}
 	if host != "localhost" {
 		tmpl.DNSNames = append(tmpl.DNSNames, host)

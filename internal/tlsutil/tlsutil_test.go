@@ -243,6 +243,11 @@ func TestSelfSignedIsNeutral(t *testing.T) {
 	if !slices.Contains(c.DNSNames, "localhost") || (HostName() != "localhost" && !slices.Contains(c.DNSNames, HostName())) {
 		t.Fatalf("names: %v", c.DNSNames)
 	}
+	// Only the loopback addresses: none of the machine's other addresses
+	// is told to whoever connects.
+	if len(c.IPAddresses) != 2 || !c.IPAddresses[0].Equal(net.IPv4(127, 0, 0, 1)) || !c.IPAddresses[1].Equal(net.IPv6loopback) {
+		t.Fatalf("addresses: %v", c.IPAddresses)
+	}
 	if exists(filepath.Join(dir, NameFile)) {
 		t.Fatal("a name was stored without being asked for")
 	}

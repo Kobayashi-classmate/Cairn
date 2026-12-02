@@ -251,7 +251,7 @@
     "fingerprint": "SHA-256 fingerprint: {fingerprint}",
     "renew": "Regenerate",
     "renewName": "Name in the certificate",
-    "renewHint": "Leave it empty for the host name, {host}. A host name or an IP address is also added to the names the certificate covers, so that a browser that trusts the certificate accepts it at that address.",
+    "renewHint": "Filled in with the address this browser opened the panel at. The certificate covers localhost, {host} and this name when it is a host name or an IP address, so that a browser that trusts the certificate accepts it at that address; no other address of the server is written into it. Leave it empty for the host name.",
     "renewTitle": "Regenerate the self-signed certificate?",
     "renewText": "The panel replaces its self-signed certificate with a new one at once, named:",
     "renewWarning": "Browsers show the certificate warning again, this one included, even where the old certificate was trusted. Reload the page, check that the fingerprint the browser shows is the one shown here, then trust the new certificate.",

@@ -69,6 +69,9 @@ test('self-signed certificate: regenerated with a name of one\'s own', async ({ 
     const field = page.getByLabel(t(lang, 'settings.panelCert.renewName'), { exact: true })
     await expect(field).toBeFocused()
     await expect(field).toHaveAttribute('placeholder', before.hostName)
+    // Filled in with the name chosen before, or else the address the page
+    // was opened at: the certificate covers no other address of the server.
+    await expect(field).toHaveValue(before.customName || new URL(page.url()).hostname)
     const submit = page.getByRole('button', { name: t(lang, 'settings.panelCert.renewConfirm'), exact: true })
 
     // A control character: refused here, no dialog, nothing changed.
