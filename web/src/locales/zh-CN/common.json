@@ -219,7 +219,12 @@
     "labels": "标签",
     "alias": "别名",
     "container": "容器",
-    "network": "网络"
+    "network": "网络",
+    "compose": "compose.yaml",
+    "env": ".env",
+    "service": "服务",
+    "tail": "行数",
+    "version": "版本"
   },
   "boot": {
     "failed": "无法加载面板",

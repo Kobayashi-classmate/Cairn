@@ -28,6 +28,7 @@ export interface TabProps {
 }
 
 export const DOCKER_TABS: readonly DockerTab[] = [
+  { value: 'compose', labelKey: 'docker.tabs.compose', component: defineAsyncComponent(() => import('./ComposeTab.vue')) },
   { value: 'networks', labelKey: 'docker.tabs.networks', component: defineAsyncComponent(() => import('./NetworksTab.vue')) },
   { value: 'volumes', labelKey: 'docker.tabs.volumes', component: defineAsyncComponent(() => import('./VolumesTab.vue')) },
   // Disk usage and the cleanup; after volumes, before the engine.

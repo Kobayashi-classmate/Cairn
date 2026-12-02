@@ -209,7 +209,17 @@
         "create": "Created volume {name}",
         "remove": "Removed volume {name}"
       },
-      "prune": "Cleaned up unused Docker objects"
+      "prune": "Cleaned up unused Docker objects",
+      "compose": {
+        "create": "Made Compose project {name}",
+        "save": "Saved the files of Compose project {name}",
+        "restore": "Restored a version of Compose project {name}",
+        "deploy": "Deployed Compose project {name}",
+        "pull": "Pulled the images of Compose project {name}",
+        "control": "Controlled Compose project {name}",
+        "down": "Took Compose project {name} down",
+        "delete": "Deleted Compose project {name}"
+      }
     },
     "file": {
       "copy": "Copied {path} to {dest}",
@@ -442,6 +452,13 @@
         "start": "Started Docker",
         "stop": "Stopped Docker",
         "restart": "Restarted Docker"
+      },
+      "compose": {
+        "control": {
+          "start": "Started Compose project {name}",
+          "stop": "Stopped Compose project {name}",
+          "restart": "Restarted Compose project {name}"
+        }
       }
     }
   },

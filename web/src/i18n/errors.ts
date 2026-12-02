@@ -123,6 +123,10 @@ export function errorText(code: string, params: ErrorParams = {}): string | null
   if (code === 'pkg.install_removes' && params.software === undefined && params.packages !== undefined) {
     return t('errors.detailed.pkg.install_removes_packages', decorate(params))
   }
+  // What a service of a Compose project asks for that a locked server refuses.
+  if (code === 'docker.compose_locked' && typeof params.what === 'string' && te(`errors.docker.composeLocked.${params.what}`)) {
+    return t(`errors.docker.composeLocked.${params.what}`, decorate(params))
+  }
   // A file operation where every entry failed (the job log lists them).
   if (code === 'op.failed' && typeof params.failed === 'number') return t('errors.op.all_failed', { failed: params.failed }, params.failed)
   const detailed = `errors.detailed.${code}`

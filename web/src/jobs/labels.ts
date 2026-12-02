@@ -24,6 +24,7 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
     case 'db.service':
     case 'software.service':
     case 'docker.service':
+    case 'docker.compose.control':
       return typeof params.action === 'string' && /^[a-z]+$/.test(params.action) ? params.action : null
     case 'db.remote':
     case 'settings.step_up':

@@ -68,7 +68,14 @@
     "docker": {
       "settings": "Change Docker's settings",
       "service": "Control Docker's service",
-      "prune": "Clean up Docker"
+      "prune": "Clean up Docker",
+      "compose": {
+        "deploy": "Deploy Compose project {name}",
+        "pull": "Pull the images of {name}",
+        "control": "Control Compose project {name}",
+        "down": "Take Compose project {name} down",
+        "delete": "Delete Compose project {name}"
+      }
     },
     "file": {
       "copy": "Copy {path} to {dest}",
@@ -196,7 +203,14 @@
     "docker": {
       "settings": "Change Docker's settings",
       "service": "Control Docker's service",
-      "prune": "Clean up Docker"
+      "prune": "Clean up Docker",
+      "compose": {
+        "deploy": "Deploy a Compose project",
+        "pull": "Pull a project's images",
+        "control": "Control a Compose project",
+        "down": "Take a Compose project down",
+        "delete": "Delete a Compose project"
+      }
     },
     "file": {
       "copy": "Copy files",
@@ -313,6 +327,13 @@
         "start": "Start Docker",
         "stop": "Stop Docker",
         "restart": "Restart Docker"
+      },
+      "compose": {
+        "control": {
+          "start": "Start Compose project {name}",
+          "stop": "Stop Compose project {name}",
+          "restart": "Restart Compose project {name}"
+        }
       }
     }
   }

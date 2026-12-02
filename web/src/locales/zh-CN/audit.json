@@ -209,7 +209,17 @@
         "create": "创建了数据卷 {name}",
         "remove": "删除了数据卷 {name}"
       },
-      "prune": "清理了未使用的 Docker 对象"
+      "prune": "清理了未使用的 Docker 对象",
+      "compose": {
+        "create": "创建了 Compose 项目 {name}",
+        "save": "保存了 Compose 项目 {name} 的文件",
+        "restore": "恢复了 Compose 项目 {name} 的历史版本",
+        "deploy": "部署了 Compose 项目 {name}",
+        "pull": "拉取了 Compose 项目 {name} 的镜像",
+        "control": "控制了 Compose 项目 {name}",
+        "down": "撤下了 Compose 项目 {name}",
+        "delete": "删除了 Compose 项目 {name}"
+      }
     },
     "file": {
       "copy": "将 {path} 复制到了 {dest}",
@@ -442,6 +452,13 @@
         "start": "启动了 Docker",
         "stop": "停止了 Docker",
         "restart": "重启了 Docker"
+      },
+      "compose": {
+        "control": {
+          "start": "启动了 Compose 项目 {name}",
+          "stop": "停止了 Compose 项目 {name}",
+          "restart": "重启了 Compose 项目 {name}"
+        }
       }
     }
   },

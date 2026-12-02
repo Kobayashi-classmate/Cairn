@@ -219,7 +219,12 @@
     "labels": "Labels",
     "alias": "Alias",
     "container": "Container",
-    "network": "Network"
+    "network": "Network",
+    "compose": "compose.yaml",
+    "env": ".env",
+    "service": "Service",
+    "tail": "Number of lines",
+    "version": "Version"
   },
   "boot": {
     "failed": "Cannot load the panel",

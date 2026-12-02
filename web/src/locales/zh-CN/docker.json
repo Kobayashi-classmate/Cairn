@@ -4,7 +4,8 @@
     "networks": "网络",
     "volumes": "数据卷",
     "cleanup": "清理",
-    "engine": "引擎"
+    "engine": "引擎",
+    "compose": "Compose 项目"
   },
   "common": {
     "name": "Docker",
@@ -294,6 +295,175 @@
       "logoutTitle": "退出 {server} 的登录？",
       "logoutText": "面板将删除这个登录，之后从该仓库拉取镜像时不再带登录信息。",
       "loggedOut": "已退出 {server} 的登录。"
+    }
+  },
+  "compose": {
+    "intro": "这里建的 /srv/docker 中的项目，以及在服务器上用其他方式启动的 Compose 项目。",
+    "create": "新建项目",
+    "search": "搜索项目",
+    "empty": {
+      "title": "没有 Compose 项目",
+      "text": "可以在这里新建，也可以在服务器上用 docker compose 启动，它同样会显示在这个列表中。"
+    },
+    "column": {
+      "project": "项目",
+      "state": "容器",
+      "services": "服务"
+    },
+    "state": {
+      "none": "未部署"
+    },
+    "count": "{total} 个中 {running} 个运行中 | {total} 个中 {running} 个运行中",
+    "panel": "面板中创建",
+    "external": "面板外创建",
+    "changed": "部署后有改动",
+    "missing": "文件缺失",
+    "engineDown": "无法显示项目的容器：{reason}",
+    "locked": "这台服务器已锁定：会拿到主机 root 权限的服务（特权模式、主机的命名空间、设备、/srv/docker 以外的主机目录）将被拒绝。",
+    "action": {
+      "deploy": "部署",
+      "start": "启动",
+      "stop": "停止",
+      "restart": "重启",
+      "startName": "启动 {name}",
+      "stopName": "停止 {name}",
+      "pull": "拉取镜像",
+      "down": "撤下",
+      "delete": "删除项目",
+      "more": "{name} 的更多操作"
+    },
+    "stop": {
+      "title": "停止 {name}？",
+      "text": "它正在运行的 {running} 个容器会停止；容器保留，可用“启动”再次启动。 | 它正在运行的 {running} 个容器会停止；容器保留，可用“启动”再次启动。"
+    },
+    "restart": {
+      "title": "重启 {name}？",
+      "text": "它的容器会重启，期间提供的服务暂时不可用。 | 它的容器会重启，期间提供的服务暂时不可用。"
+    },
+    "deploy": {
+      "title": "部署 {name}？",
+      "text": "先重新检查文件，再用 docker compose up -d 创建并启动项目的容器。",
+      "textAgain": "先重新检查文件，再用 docker compose up -d 更新配置或镜像有变化的容器，并删除已不存在的服务的容器。",
+      "pull": "先拉取镜像",
+      "pullHint": "获取 compose.yaml 中各标签的最新镜像；不勾选时只拉取缺少的镜像。",
+      "recreate": "重建容器",
+      "recreateHint": "配置没有变化的容器也重建。",
+      "openPorts": "在防火墙放行发布到所有地址的端口",
+      "openPortsHint": "为这个项目添加防火墙规则。发布到 127.0.0.1 的端口始终无法从外部访问。"
+    },
+    "down": {
+      "title": "撤下 {name}？",
+      "text": "会删除它的容器和网络，数据卷、文件和镜像保留；再次部署即可重新启动。",
+      "textVolumes": "会删除它的容器、网络和数据卷，数据卷中的数据将丢失；文件和镜像保留。",
+      "volumes": "同时删除它的数据卷",
+      "confirm": "撤下"
+    },
+    "delete": {
+      "title": "删除 {name}？",
+      "text": "会撤下项目（容器和网络），并删除保存的历史版本。项目目录及其中的全部内容都会删除，包括容器写入那里的数据。",
+      "volumes": "同时删除它的数据卷",
+      "keepFiles": "保留项目目录",
+      "keepFilesHint": "文件留在原处；目录存在期间不能再建同名项目。",
+      "confirm": "删除项目"
+    },
+    "drawer": {
+      "overview": "概况",
+      "files": "文件",
+      "versions": "历史版本",
+      "logs": "日志"
+    },
+    "overview": {
+      "title": "项目",
+      "externalText": "这个项目是在面板外启动的。这里可以启动、停止、重启它和查看日志，但不能编辑或部署。",
+      "missingText": "{dir} 中缺少 compose.yaml。请在“文件”中重新保存，或删除这个项目。",
+      "changedText": "上次部署后文件有改动，需要重新部署才会生效。",
+      "dir": "目录",
+      "configFiles": "Compose 文件",
+      "created": "创建时间",
+      "deployed": "上次部署",
+      "never": "从未部署",
+      "firewall": "防火墙",
+      "firewallOpen": "已放行发布到所有地址的端口",
+      "firewallClosed": "没有这个项目的规则",
+      "versions": "历史版本",
+      "versionsCount": "{count} 个版本 | {count} 个版本",
+      "services": "服务",
+      "noServices": "还没有服务",
+      "noContainers": "没有容器：尚未部署，或已撤下"
+    },
+    "files": {
+      "which": "文件",
+      "readOnly": "你可以在这里查看项目的文件，修改需要管理员。",
+      "envHidden": ".env 只对管理员显示",
+      "envHiddenText": "其中有项目的密码等敏感信息（{size}）。",
+      "save": "检查并保存",
+      "discard": "放弃修改",
+      "saved": "已保存 {name} 的文件，部署项目后生效。",
+      "unchanged": "文件没有变化。",
+      "conflict": "打开后服务器上的文件已被改动，请重新读取后再保存。",
+      "reload": "重新读取文件",
+      "reloadTitle": "重新读取文件？",
+      "reloadText": "编辑器中的修改将被丢弃，并按服务器上当前的内容重新读取文件。",
+      "tooLarge": "{file} 超过了 {max}。",
+      "steps": {
+        "check": "用 docker compose config 检查 compose.yaml 和 .env",
+        "keep": "把当前文件保存为历史版本",
+        "write": "把新文件写入 {dir}",
+        "noDeploy": "部署项目之前，运行中的容器不受影响"
+      }
+    },
+    "versions": {
+      "intro": "每次保存都会留下被替换的文件，保留最近 20 个。可以与当前文件对比，或恢复某个版本（恢复时会像保存一样检查）。",
+      "title": "历史版本",
+      "empty": "还没有历史版本：从第一次修改起开始保存。",
+      "view": "对比",
+      "compare": "此版本与当前文件对比",
+      "stats": "此后新增 {added} 行，删除 {removed} 行",
+      "identical": "与当前文件相同。",
+      "tooLarge": "文件太大，无法在这里对比。",
+      "restore": "恢复",
+      "restoreTitle": "恢复这个版本？",
+      "restoreText": "检查后把它的文件保存为项目文件，当前文件会保存为历史版本。之后需要部署项目才会生效。",
+      "restored": "已恢复 {name} 的一个历史版本，部署项目后生效。"
+    },
+    "logs": {
+      "label": "{name} 的日志",
+      "allServices": "全部服务",
+      "service": "服务",
+      "lines": "行数",
+      "tail": "最近 {count} 行",
+      "refresh": "刷新",
+      "follow": "跟随",
+      "empty": "没有日志。",
+      "count": "{count} 行 | {count} 行",
+      "truncated": "部分容器的日志被截断了。",
+      "engineDown": "Docker 没有响应，无法读取日志。"
+    },
+    "new": {
+      "title": "新建 Compose 项目",
+      "description": "项目会在 /srv/docker 中有自己的目录。之后编辑它的文件，再部署。",
+      "name": "名称",
+      "nameHint": "小写字母、数字、“-”和“_”；目录、容器和网络都以它命名。",
+      "namePlaceholder": "myapp",
+      "nameInvalid": "请使用 1 到 63 个小写字母、数字、“-”或“_”，以字母或数字开头。",
+      "nameTaken": "已有同名项目。",
+      "starterLabel": "起始模板",
+      "starter": {
+        "web": "网站服务器",
+        "webHint": "nginx 提供 ./html 中的文件，发布到 127.0.0.1:8080。",
+        "database": "数据库",
+        "databaseHint": "MariaDB，数据放在数据卷中，随机密码写在 .env，发布到 127.0.0.1:3307。",
+        "blank": "最简服务",
+        "blankHint": "一个 busybox 容器，可替换为你自己的服务。"
+      },
+      "steps": {
+        "dir": "创建 {dir}（属于 root，权限 0750）",
+        "files": "写入 compose.yaml 和 .env（.env 只有 root 可读）",
+        "check": "用 docker compose config 检查",
+        "noDeploy": "暂不启动任何容器"
+      },
+      "submit": "创建项目",
+      "created": "已创建项目 {name}。"
     }
   }
 }

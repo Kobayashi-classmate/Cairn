@@ -4,7 +4,8 @@
     "networks": "Networks",
     "volumes": "Volumes",
     "cleanup": "Clean up",
-    "engine": "Engine"
+    "engine": "Engine",
+    "compose": "Compose"
   },
   "common": {
     "name": "Docker",
@@ -294,6 +295,175 @@
       "logoutTitle": "Log out of {server}?",
       "logoutText": "The panel forgets this login; images from this registry are then pulled without one.",
       "loggedOut": "Logged out of {server}."
+    }
+  },
+  "compose": {
+    "intro": "Projects in /srv/docker made here, and Compose projects started on the server another way.",
+    "create": "New project",
+    "search": "Search projects",
+    "empty": {
+      "title": "No Compose projects",
+      "text": "Make one here, or start one with docker compose on the server: it shows up in this list too."
+    },
+    "column": {
+      "project": "Project",
+      "state": "Containers",
+      "services": "Services"
+    },
+    "state": {
+      "none": "Not deployed"
+    },
+    "count": "{running} of {total} running | {running} of {total} running",
+    "panel": "Made in the panel",
+    "external": "Made outside the panel",
+    "changed": "Changed since deployed",
+    "missing": "Files missing",
+    "engineDown": "The projects' containers are not shown: {reason}",
+    "locked": "This server is locked: services that would give root on the host (privileged, the host's namespaces, devices, host directories outside /srv/docker) are refused.",
+    "action": {
+      "deploy": "Deploy",
+      "start": "Start",
+      "stop": "Stop",
+      "restart": "Restart",
+      "startName": "Start {name}",
+      "stopName": "Stop {name}",
+      "pull": "Pull images",
+      "down": "Take down",
+      "delete": "Delete project",
+      "more": "More actions for {name}"
+    },
+    "stop": {
+      "title": "Stop {name}?",
+      "text": "Its {running} running container stops; the containers stay and start again with Start. | Its {running} running containers stop; the containers stay and start again with Start."
+    },
+    "restart": {
+      "title": "Restart {name}?",
+      "text": "Its containers restart; what they serve is unavailable meanwhile. | Its containers restart; what they serve is unavailable meanwhile."
+    },
+    "deploy": {
+      "title": "Deploy {name}?",
+      "text": "The files are checked again, then docker compose up -d creates and starts the project's containers.",
+      "textAgain": "The files are checked again, then docker compose up -d updates the containers whose configuration or image changed and removes those of services that are gone.",
+      "pull": "Pull the images first",
+      "pullHint": "Gets the newest images of the tags in compose.yaml; otherwise only missing images are pulled.",
+      "recreate": "Recreate the containers",
+      "recreateHint": "Even those whose configuration did not change.",
+      "openPorts": "Let ports published on all addresses in through the firewall",
+      "openPortsHint": "Adds firewall rules for this project. Ports published on 127.0.0.1 are never reachable from outside."
+    },
+    "down": {
+      "title": "Take {name} down?",
+      "text": "Its containers and networks are removed. Its volumes, files and images stay; deploying it again starts it afresh.",
+      "textVolumes": "Its containers, networks and volumes are removed: the data in the volumes is lost. Its files and images stay.",
+      "volumes": "Also remove its volumes",
+      "confirm": "Take down"
+    },
+    "delete": {
+      "title": "Delete {name}?",
+      "text": "The project is taken down (containers and networks) and its kept versions are deleted. Its directory is removed with everything in it, including data that containers wrote there.",
+      "volumes": "Also remove its volumes",
+      "keepFiles": "Keep the directory",
+      "keepFilesHint": "The files stay where they are; a new project of the same name cannot be made while they are there.",
+      "confirm": "Delete project"
+    },
+    "drawer": {
+      "overview": "Overview",
+      "files": "Files",
+      "versions": "Versions",
+      "logs": "Logs"
+    },
+    "overview": {
+      "title": "Project",
+      "externalText": "This project was started outside the panel. It can be started, stopped and restarted here, and its logs read; editing and deploying it are not available here.",
+      "missingText": "compose.yaml is missing from {dir}. Save the files again on the Files tab, or delete the project.",
+      "changedText": "The files changed since the last deployment: deploy to apply them.",
+      "dir": "Directory",
+      "configFiles": "Compose files",
+      "created": "Made",
+      "deployed": "Last deployed",
+      "never": "Never",
+      "firewall": "Firewall",
+      "firewallOpen": "Ports published on all addresses are let in",
+      "firewallClosed": "No rules for this project",
+      "versions": "Kept versions",
+      "versionsCount": "{count} version | {count} versions",
+      "services": "Services",
+      "noServices": "No services yet",
+      "noContainers": "No containers: not deployed, or taken down"
+    },
+    "files": {
+      "which": "File",
+      "readOnly": "You can read the project's files here; changing them needs an administrator.",
+      "envHidden": ".env is shown to administrators only",
+      "envHiddenText": "It holds the project's secrets ({size}).",
+      "save": "Check and save",
+      "discard": "Discard changes",
+      "saved": "Saved the files of {name}. Deploy the project to apply them.",
+      "unchanged": "The files were unchanged.",
+      "conflict": "The files changed on the server since they were opened. Read them again before saving.",
+      "reload": "Read the files again",
+      "reloadTitle": "Read the files again?",
+      "reloadText": "The changes in the editors are discarded and the files are read as they are on the server.",
+      "tooLarge": "{file} is larger than {max}.",
+      "steps": {
+        "check": "Check compose.yaml and .env with docker compose config",
+        "keep": "Keep the current files as a version",
+        "write": "Write the new files to {dir}",
+        "noDeploy": "Nothing runs differently until the project is deployed"
+      }
+    },
+    "versions": {
+      "intro": "Each save keeps the files it replaced; the latest 20 are kept. Compare one with the files now, or restore it (it is checked as a save is).",
+      "title": "Kept versions",
+      "empty": "No versions yet: they are kept from the first change on.",
+      "view": "Compare",
+      "compare": "This version compared with the files now",
+      "stats": "{added} lines added since, {removed} removed",
+      "identical": "The same as the files now.",
+      "tooLarge": "These files are too large to compare here.",
+      "restore": "Restore",
+      "restoreTitle": "Restore this version?",
+      "restoreText": "Its files are checked and saved as the project's files; the files now are kept as a version. Deploy the project afterwards to apply them.",
+      "restored": "Restored a version of {name}. Deploy the project to apply it."
+    },
+    "logs": {
+      "label": "Logs of {name}",
+      "allServices": "All services",
+      "service": "Service",
+      "lines": "Lines",
+      "tail": "Last {count} lines",
+      "refresh": "Refresh",
+      "follow": "Follow",
+      "empty": "No log lines.",
+      "count": "{count} line | {count} lines",
+      "truncated": "Some containers' logs were cut short.",
+      "engineDown": "Docker does not answer: the logs cannot be read."
+    },
+    "new": {
+      "title": "New Compose project",
+      "description": "The project gets a directory in /srv/docker. Edit its files afterwards, then deploy it.",
+      "name": "Name",
+      "nameHint": "Lower-case letters, digits, “-” and “_”; it names the directory, the containers and the networks.",
+      "namePlaceholder": "myapp",
+      "nameInvalid": "Use 1 to 63 lower-case letters, digits, “-” and “_”, starting with a letter or digit.",
+      "nameTaken": "A project of this name exists already.",
+      "starterLabel": "Start from",
+      "starter": {
+        "web": "A web server",
+        "webHint": "nginx serving ./html, published on 127.0.0.1:8080.",
+        "database": "A database",
+        "databaseHint": "MariaDB with a volume for its data, random passwords in .env, published on 127.0.0.1:3307.",
+        "blank": "A minimal service",
+        "blankHint": "One busybox container to replace with your own."
+      },
+      "steps": {
+        "dir": "Make {dir} (root's, 0750)",
+        "files": "Write compose.yaml and .env (.env readable by root only)",
+        "check": "Check them with docker compose config",
+        "noDeploy": "Nothing is started yet"
+      },
+      "submit": "Make project",
+      "created": "Made project {name}."
     }
   }
 }

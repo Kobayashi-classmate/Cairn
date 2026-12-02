@@ -77,6 +77,7 @@ func (m *Module) Routes(r *api.Router) {
 	m.networkRoutes(r)
 	m.volumeRoutes(r)
 	m.cleanupRoutes(r)
+	m.composeRoutes(r)
 }
 
 // doc documents a route of this module.
@@ -103,6 +104,10 @@ func helperError(err error) error {
 	case helperapi.CodeInvalidRequest, "validation.invalid", helperapi.CodeDockerLoginFailed:
 		status = http.StatusBadRequest
 	case helperapi.CodeDockerRegistryUnknown:
+		status = http.StatusNotFound
+	case helperapi.CodeDockerComposeInvalid, helperapi.CodeDockerComposeLocked, helperapi.CodeDockerComposePort:
+		status = http.StatusBadRequest
+	case helperapi.CodeDockerComposeUnknown, helperapi.CodeDockerComposeVersionUnknown:
 		status = http.StatusNotFound
 	case helperapi.CodeUnavailable:
 		status = http.StatusServiceUnavailable

@@ -68,7 +68,14 @@
     "docker": {
       "settings": "修改 Docker 设置",
       "service": "控制 Docker 服务",
-      "prune": "清理 Docker"
+      "prune": "清理 Docker",
+      "compose": {
+        "deploy": "部署 Compose 项目 {name}",
+        "pull": "拉取 {name} 的镜像",
+        "control": "控制 Compose 项目 {name}",
+        "down": "撤下 Compose 项目 {name}",
+        "delete": "删除 Compose 项目 {name}"
+      }
     },
     "file": {
       "copy": "将 {path} 复制到 {dest}",
@@ -196,7 +203,14 @@
     "docker": {
       "settings": "修改 Docker 设置",
       "service": "控制 Docker 服务",
-      "prune": "清理 Docker"
+      "prune": "清理 Docker",
+      "compose": {
+        "deploy": "部署 Compose 项目",
+        "pull": "拉取项目镜像",
+        "control": "控制 Compose 项目",
+        "down": "撤下 Compose 项目",
+        "delete": "删除 Compose 项目"
+      }
     },
     "file": {
       "copy": "复制文件",
@@ -313,6 +327,13 @@
         "start": "启动 Docker",
         "stop": "停止 Docker",
         "restart": "重启 Docker"
+      },
+      "compose": {
+        "control": {
+          "start": "启动 Compose 项目 {name}",
+          "stop": "停止 Compose 项目 {name}",
+          "restart": "重启 Compose 项目 {name}"
+        }
       }
     }
   }
