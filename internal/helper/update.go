@@ -33,15 +33,19 @@ import (
 const (
 	maxPackageSize = 300 << 20
 	installTimeout = 15 * time.Minute
-	logTailBytes   = 8 << 10
+	// simulateTimeout bounds the simulation of a package manager install
+	// (see install).
+	simulateTimeout = 5 * time.Minute
+	logTailBytes    = 8 << 10
 	// serviceTimeout bounds one systemctl call; stopping waits for
 	// systemd's 90 seconds between SIGTERM and SIGKILL.
 	serviceTimeout = 2 * time.Minute
 	// updateRunLimit is the longest a run can take: two installations
-	// (the update and a rollback) of two commands each, two health checks
-	// and the services stopped and started around them, plus copying the
-	// database twice. Its unit is stopped after that (RuntimeMaxSec).
-	updateRunLimit = 4*installTimeout + 2*healthTimeout + 6*serviceTimeout + 5*time.Minute
+	// (the update and a rollback) of two commands and a simulation each,
+	// two health checks and the services stopped and started around them,
+	// plus copying the database twice. Its unit is stopped after that
+	// (RuntimeMaxSec).
+	updateRunLimit = 4*installTimeout + 2*simulateTimeout + 2*healthTimeout + 6*serviceTimeout + 5*time.Minute
 	// staleJobAfter is how long a running job counts as running while
 	// systemd cannot say whether its unit still exists.
 	staleJobAfter = updateRunLimit
@@ -589,18 +593,40 @@ func serviceCtl(action, unit string) error {
 }
 
 // install installs one package file. Only this package is touched; another
-// package changes only if the new version needs a dependency that is missing.
-// installer is replaceable in tests, which must never run dpkg or rpm.
+// package changes only if the new version needs a dependency that is
+// missing, and none is removed. installer is replaceable in tests, which
+// must never run dpkg or rpm.
 var installer = install
+
+// updateCommand runs a command of install within limit and returns its
+// output, standard error after standard output. Tests replace it; they
+// must never run dpkg, rpm, apt-get or dnf.
+var updateCommand = func(limit time.Duration, name string, args ...string) (string, error) {
+	res, err := execx.Run(context.Background(), execx.Cmd{
+		Name: name, Args: args, Timeout: limit, MaxOutput: 256 << 10,
+		Env: []string{"DEBIAN_FRONTEND=noninteractive"},
+	})
+	return string(res.Stdout) + string(res.Stderr), err
+}
 
 func install(file string, downgrade bool, out *strings.Builder) error {
 	run := func(name string, args ...string) error {
-		res, err := execx.Run(context.Background(), execx.Cmd{
-			Name: name, Args: args, Timeout: installTimeout, MaxOutput: 256 << 10,
-			Env: []string{"DEBIAN_FRONTEND=noninteractive"},
-		})
-		fmt.Fprintf(out, "$ %s %s\n%s%s", name, strings.Join(args, " "), res.Stdout, res.Stderr)
+		o, err := updateCommand(installTimeout, name, args...)
+		fmt.Fprintf(out, "$ %s %s\n%s", name, strings.Join(args, " "), o)
 		return err
+	}
+	// The package manager installs the file and what it needs unless that
+	// would remove installed packages: a dependency the new version added
+	// may conflict with one (apt) or obsolete one (dnf). No install by the
+	// panel removes packages (see runInstall).
+	pkgInstall := func(name string, args ...string) error {
+		sim, _ := updateCommand(simulateTimeout, name, withPkgOptions(args, pkgSimulate[name]...)...)
+		if gone := parseRemovals(name, sim); len(gone) > 0 {
+			fmt.Fprintf(out, "Installing %s would remove these installed packages: %s, so it was not completed. "+
+				"If they are no longer needed, remove them yourself, then update again.\n", filepath.Base(file), strings.Join(gone, ", "))
+			return errors.New("installing the package would remove installed packages")
+		}
+		return run(name, withPkgOptions(args, pkgConfirm[name]...)...)
 	}
 	if strings.HasSuffix(file, ".deb") {
 		if run("dpkg", "-i", file) == nil {
@@ -610,11 +636,11 @@ func install(file string, downgrade bool, out *strings.Builder) error {
 		// installs it from the system's repositories, with their lists up
 		// to date.
 		_ = run("apt-get", "update", "-qq")
-		args := []string{"install", "-y", "--no-install-recommends"}
+		args := []string{"install", "--no-install-recommends"}
 		if downgrade {
 			args = append(args, "--allow-downgrades")
 		}
-		return run("apt-get", append(args, file)...)
+		return pkgInstall("apt-get", append(args, file)...)
 	}
 	args := []string{"-U"}
 	if downgrade {
@@ -626,9 +652,9 @@ func install(file string, downgrade bool, out *strings.Builder) error {
 		return nil
 	}
 	if downgrade {
-		return run("dnf", "downgrade", "-y", file)
+		return pkgInstall("dnf", "downgrade", file)
 	}
-	return run("dnf", "install", "-y", file)
+	return pkgInstall("dnf", "install", file)
 }
 
 // pruneUpdates keeps only the current and the previous package files.

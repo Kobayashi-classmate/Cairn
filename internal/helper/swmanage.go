@@ -345,11 +345,13 @@ func (s *Software) extApply(ctx context.Context, _ helperapi.Caller, req helpera
 		}
 	}
 	if len(add) > 0 {
-		_, _ = fmt.Fprintf(log, "Installing %s for PHP %s.\n", strings.Join(add, ", "), o.Line)
+		what := fmt.Sprintf("Installing %s for PHP %s", strings.Join(add, ", "), o.Line)
+		_, _ = fmt.Fprintf(log, "%s.\n", what)
+		// Refused when it would remove installed packages (runInstall).
 		if s.Manager == "apt" {
-			err = runPackageManager(ctx, log, "apt-get", append([]string{"install", "-y", "--no-install-recommends"}, add...)...)
+			_, err = runInstall(ctx, log, "apt-get", append([]string{"install", "--no-install-recommends"}, add...), what)
 		} else {
-			err = runPackageManager(ctx, log, "dnf", append([]string{"install", "-y"}, add...)...)
+			_, err = runInstall(ctx, log, "dnf", append([]string{"install"}, add...), what)
 		}
 		if err != nil {
 			return nil, err

@@ -738,16 +738,18 @@ func (h *Host) installUpdates(ctx context.Context, _ helperapi.Caller, q helpera
 			_, _ = fmt.Fprintf(log, "Nothing to install.\n")
 			break
 		}
-		args := append([]string{"install", "-y", "--only-upgrade", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}, names...)
-		if err := runPackageManager(ctx, log, "apt-get", args...); err != nil {
+		// Refused, like every install, when it would remove installed
+		// packages (runInstall).
+		args := append([]string{"install", "--only-upgrade", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}, names...)
+		if _, err := runInstall(ctx, log, "apt-get", args, "Installing the updates"); err != nil {
 			return nil, err
 		}
 	case "dnf":
-		args := []string{"upgrade", "-y", "--exclude=" + selfPackage}
+		args := []string{"upgrade", "--exclude=" + selfPackage}
 		if q.SecurityOnly {
 			args = append(args, "--security")
 		}
-		if err := runPackageManager(ctx, log, "dnf", args...); err != nil {
+		if _, err := runInstall(ctx, log, "dnf", args, "Installing the updates"); err != nil {
 			return nil, err
 		}
 	default:

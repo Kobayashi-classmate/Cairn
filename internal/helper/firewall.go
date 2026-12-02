@@ -1147,6 +1147,9 @@ func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, l
 		}
 		_, _ = fmt.Fprintf(log, "Installing %s from the system repositories.\n", strings.Join(b.packages(), ", "))
 		if err := f.Software.ensureLibraries(ctx, log, b.packages()); err != nil {
+			if refusedRemovals(err) { // the packages it would remove are named
+				return nil, err
+			}
 			return nil, fwErr(helperapi.CodeFirewallBackendMissing, map[string]any{"backend": sys.backend, "detail": errDetail(err)})
 		}
 	}

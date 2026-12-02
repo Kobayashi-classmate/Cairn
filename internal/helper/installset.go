@@ -145,7 +145,7 @@ func (s *Software) installSet(ctx context.Context, _ helperapi.Caller, req helpe
 	for _, i := range rtIdx {
 		it := items[i]
 		if errs[i] == nil && libErr != nil && len(it.o.Packages) > 0 {
-			errs[i] = libErr
+			errs[i] = lineErr(libErr, it)
 			fetches[i].discard()
 		}
 		if errs[i] == nil {

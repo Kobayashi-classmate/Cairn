@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -229,7 +230,7 @@ func (s *Software) install(ctx context.Context, _ helperapi.Caller, req helperap
 	if o.Method == catalog.MethodStandalone {
 		logf("Installing %s %s (prebuilt build from %s).\n", sw.Name, o.Line, o.Provider)
 		if err := s.ensureLibraries(ctx, log, o.Packages); err != nil {
-			return nil, err
+			return nil, lineErr(err, lineItem{sw: sw, o: o})
 		}
 		v, err := s.Runtimes.Install(ctx, log, sw.ID, o.Provider, o.Line, req.Source, req.Policy)
 		if err != nil {
@@ -432,18 +433,14 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 		}
 		return a
 	}
-	// Software that must not replace anything (NoRemovals) is refused when
-	// the package manager would remove installed packages to install it.
-	ready = slices.DeleteFunc(ready, func(i int) bool {
-		it := items[i]
-		gone := s.installRemoves(ctx, pm, it.sw, args([]int{i}))
-		if len(gone) == 0 {
-			return false
+	// what names the lines and libraries of a transaction in the log.
+	what := func(idx []int, libs []string) string {
+		var names []string
+		for _, i := range idx {
+			names = append(names, items[i].sw.Name+" "+items[i].o.Line)
 		}
-		logf("Installing %s %s would remove %s; nothing of it was installed.\n", it.sw.Name, it.o.Line, strings.Join(gone, ", "))
-		out[i].err = pkgErr(helperapi.CodePkgInstallRemoves, map[string]any{"software": it.sw.ID, "line": it.o.Line, "packages": strings.Join(gone, ", ")})
-		return true
-	})
+		return "Installing " + strings.Join(append(names, libs...), ", ")
+	}
 	all := append(args(ready), missing...)
 	if len(ready) > 0 {
 		logf("Exact versions: %s\n", strings.Join(args(ready), " "))
@@ -456,21 +453,24 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 			fresh[i] = sw.Data != nil && !dataHasAccounts(s.path(sw.Data.Path))
 		}
 	}
+	// A transaction that would remove installed packages is refused
+	// (runInstall); on its own, the line that needs it is, and the others
+	// are installed.
 	var extraErr error
-	if err := s.pkgInstall(ctx, log, pm, all); err != nil {
+	if err := s.pkgInstall(ctx, log, pm, all, what(ready, missing)); err != nil {
 		if len(ready) > 1 || (len(ready) > 0 && len(missing) > 0) {
 			logf("The combined install failed; installing each line on its own.\n")
 			for _, i := range ready {
-				if err := s.pkgInstall(ctx, log, pm, args([]int{i})); err != nil {
-					out[i].err = err
+				if err := s.pkgInstall(ctx, log, pm, args([]int{i}), what([]int{i}, nil)); err != nil {
+					out[i].err = lineErr(err, items[i])
 				}
 			}
 			if len(missing) > 0 {
-				extraErr = s.pkgInstall(ctx, log, pm, missing)
+				extraErr = s.pkgInstall(ctx, log, pm, missing, what(nil, missing))
 			}
 		} else {
 			for _, i := range ready {
-				out[i].err = err
+				out[i].err = lineErr(err, items[i])
 			}
 			extraErr = err
 		}
@@ -545,25 +545,17 @@ func (s *Software) timeSyncInstalled(ctx context.Context, log io.Writer) {
 	}
 }
 
-// installRemoves lists the installed packages the package manager would
-// remove to install args (exact "name=version" arguments) for sw, when sw
-// must not replace anything (catalog NoRemovals): apt removes a package
-// that conflicts with one it installs. Nothing for other software, on dnf
-// (it refuses such an install itself), or when the simulation fails: the
-// install then fails the same way.
-func (s *Software) installRemoves(ctx context.Context, pm *pkgConfig, sw *catalog.Software, args []string) []string {
-	if !sw.NoRemovals || s.Manager != "apt" || len(args) == 0 {
-		return nil
+// lineErr names the line in the refusal of its install
+// (pkg.install_removes, from runInstall); other errors are returned as
+// they are.
+func lineErr(err error, it lineItem) error {
+	var he *helperapi.Error
+	if !errors.As(err, &he) || he.Code != helperapi.CodePkgInstallRemoves {
+		return err
 	}
-	out, _ := queryCommand(ctx, "apt-get", pm.args(append([]string{"install", "-s", "--no-install-recommends"}, args...)...)...)
-	var gone []string
-	for _, l := range strings.Split(out, "\n") {
-		// "Remv chrony [4.3-2+deb12u3]"
-		if f := strings.Fields(l); len(f) >= 2 && f[0] == "Remv" && !slices.Contains(gone, f[1]) {
-			gone = append(gone, f[1])
-		}
-	}
-	return gone
+	params := map[string]any{"software": it.sw.ID, "line": it.o.Line}
+	maps.Copy(params, he.Params)
+	return pkgErr(he.Code, params)
 }
 
 // dropAnonymous has the anonymous accounts of a MariaDB or MySQL line that
@@ -641,23 +633,24 @@ func (l *limitedBuilder) Write(p []byte) (int, error) {
 }
 
 // pkgInstall runs the package manager's install with exact arguments, with
-// the transaction's configuration.
-func (s *Software) pkgInstall(ctx context.Context, log io.Writer, pm *pkgConfig, args []string) error {
+// the transaction's configuration, unless it would remove installed
+// packages (runInstall; what names what it installs in the log).
+func (s *Software) pkgInstall(ctx context.Context, log io.Writer, pm *pkgConfig, args []string, what string) error {
 	if len(args) == 0 {
 		return nil
 	}
 	if s.Manager == "apt" {
-		var out strings.Builder
-		err := runPackageManager(ctx, io.MultiWriter(log, &limitedBuilder{b: &out, max: 1 << 20}), "apt-get", pm.args(append([]string{"install", "-y", "--no-install-recommends",
-			"-o", "Dpkg::Options::=--force-confold"}, args...)...)...)
-		if err != nil {
-			if unmet := aptUnmet(out.String()); unmet != nil {
+		out, err := runInstall(ctx, log, "apt-get", pm.args(append([]string{"install", "--no-install-recommends",
+			"-o", "Dpkg::Options::=--force-confold"}, args...)...), what)
+		if err != nil && !refusedRemovals(err) {
+			if unmet := aptUnmet(out); unmet != nil {
 				return unmet
 			}
 		}
 		return err
 	}
-	return runPackageManager(ctx, log, "dnf", pm.args(append([]string{"install", "-y"}, args...)...)...)
+	_, err := runInstall(ctx, log, "dnf", pm.args(append([]string{"install"}, args...)...), what)
+	return err
 }
 
 // aptUnmetLine is how apt reports a dependency it cannot satisfy with the
@@ -1287,7 +1280,8 @@ func (s *Software) ensureRepo(ctx context.Context, log io.Writer, id string, o c
 		if s.installed(ctx, []string{r.DNF.ReleasePackage})[r.DNF.ReleasePackage] != "" {
 			return nil
 		}
-		return runPackageManager(ctx, log, "dnf", "install", "-y", r.DNF.ReleasePackage)
+		_, err := runInstall(ctx, log, "dnf", []string{"install", r.DNF.ReleasePackage}, "Installing "+r.DNF.ReleasePackage)
+		return err
 	case s.Manager == "dnf" && r.DNF != nil:
 		d := r.DNF
 		keyPath := s.path("/etc/pki/rpm-gpg/RPM-GPG-KEY-" + name)

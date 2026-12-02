@@ -408,7 +408,7 @@ func TestPHPExtensions(t *testing.T) {
 	f.removeSim = "Remv php8.4-redis [6.1.0-1]\n"
 	op, log := runLineOp(t, o, r, helperapi.ActionPkgExtApply, helperapi.ExtApplyRequest{Software: "php", Line: "8.4", Install: []string{"intl"}, Remove: []string{"redis"}})
 	if op.State != helperapi.OpSucceeded || !f.ran("apt-get remove -y php8.4-redis") ||
-		!f.ran("apt-get install -y --no-install-recommends php8.4-intl") || !f.ran("systemctl reload php8.4-fpm") {
+		!f.ran("apt-get install -y --no-remove --no-install-recommends php8.4-intl") || !f.ran("systemctl reload php8.4-fpm") {
 		t.Fatalf("apply: %+v\n%s\n%v", op.Error, log, f.cmds)
 	}
 	var res helperapi.ExtApplyResult

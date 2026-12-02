@@ -216,7 +216,7 @@
     "remove_incomplete": "The version's packages were removed, but another package still provides its service. Its repository was kept so that the service keeps getting updates.",
     "repair_failed": "An earlier package operation was interrupted, and finishing it failed. Nothing else was done; the task log says why.",
     "unmet_depends": "The package manager could not resolve the packages' dependencies: the system and the software's repository may have packages of the same name. Nothing was installed; the task log says which package.",
-    "install_removes": "Installing it would remove other installed packages, such as another time sync service. Nothing was installed.",
+    "install_removes": "Installing this would remove other installed packages, so nothing was installed. If they are no longer needed, remove them yourself, then try again.",
     "in_use": "Sites still use this version; move them to another version first."
   },
   "module": {
@@ -263,7 +263,8 @@
       "remove_incomplete": "The packages of {software} {line} were removed, but {packages} is still installed and provides the service {units}. Its repository was kept so that it keeps getting updates. Remove {packages} with the package manager.",
       "repair_failed": "An earlier package operation was interrupted, and finishing it ({command}) failed: {detail}. Nothing else was done. Run {command} on the command line and check its output.",
       "unmet_depends": "{package} needs {depends}, but the package manager was going to install version {got}: the system and the software's repository have packages of the same name. Nothing was installed.",
-      "install_removes": "Installing {software} {line} would remove these installed packages: {packages}. Nothing was installed. To use {software} instead, remove them first.",
+      "install_removes": "Installing {software} {line} would remove these installed packages: {packages}. Nothing was installed. If they are no longer needed, remove them yourself, then try again.",
+      "install_removes_packages": "Installing this would remove these installed packages: {packages}. Nothing was installed. If they are no longer needed, remove them yourself, then try again.",
       "in_use": "{software} {line} is still used by these sites: {sites}. Move them to another version first."
     },
     "software": {

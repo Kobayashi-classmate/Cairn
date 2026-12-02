@@ -64,6 +64,11 @@ runs=(
 	# refuses that install and leaves it. chrony on EL.
 	"debian:bookworm|sys:+chrony deny:systemd-timesyncd@252=pkg.install_removes sys:-chrony systemd-timesyncd@252 bin:/usr/lib/systemd/systemd-timesyncd systemd-timesyncd@252"
 	"rockylinux:9|chrony@4 bin:/usr/sbin/chronyd chrony@4"
+	# No install removes installed packages, whatever the software: on
+	# Ubuntu 24.04 MariaDB conflicts with the MySQL client, which apt would
+	# remove; the panel refuses, leaves it, and installs MariaDB once the
+	# administrator has removed it.
+	"ubuntu:24.04|sys:+mysql-client-core-8.0 deny:mariadb@10.11=pkg.install_removes sys:-mysql-client-core-8.0 mariadb@10.11 mariadb@10.11"
 )
 targets=${SOFTWARE_TARGETS:-"debian:trixie debian:bookworm ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 rockylinux:9 almalinux:10"}
 failed=()

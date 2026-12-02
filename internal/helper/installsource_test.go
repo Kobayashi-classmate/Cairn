@@ -418,16 +418,20 @@ func TestInstallFromChosenSourceAPT(t *testing.T) {
 		t.Errorf("log:\n%s", log)
 	}
 	// Only the comparison with the system's own indexes reads those.
-	var madison, install bool
+	// The install is simulated first (it must not remove packages) with
+	// the same configuration.
+	var madison, simulated, install bool
 	for _, c := range e.f.cmds {
 		if strings.HasPrefix(c, "apt-get") && configDir(c) == "" {
 			t.Errorf("ran with the system's configuration: %s", c)
 		}
 		madison = madison || strings.HasPrefix(c, "query apt-cache -o Dir::Etc::SourceList=") && strings.HasSuffix(c, " madison nginx")
+		simulated = simulated || strings.HasPrefix(c, "query apt-get -o Dir::Etc::SourceList=") &&
+			strings.HasSuffix(c, " install -s --no-install-recommends -o Dpkg::Options::=--force-confold nginx=1.26.3-3+deb13u10")
 		install = install || strings.HasPrefix(c, "apt-get -o Dir::Etc::SourceList=") &&
-			strings.HasSuffix(c, " install -y --no-install-recommends -o Dpkg::Options::=--force-confold nginx=1.26.3-3+deb13u10")
+			strings.HasSuffix(c, " install -y --no-remove --no-install-recommends -o Dpkg::Options::=--force-confold nginx=1.26.3-3+deb13u10")
 	}
-	if !madison || !install || e.f.installed["nginx"] != "1.26.3-3+deb13u10" {
+	if !madison || !simulated || !install || e.f.installed["nginx"] != "1.26.3-3+deb13u10" {
 		t.Fatalf("commands: %v", e.f.cmds)
 	}
 	sameSnapshot(t, before, snapshot(t, e.root, "etc/apt", "var/lib/apt"))

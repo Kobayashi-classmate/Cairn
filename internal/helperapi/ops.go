@@ -185,9 +185,12 @@ const (
 	// package (param package) needs another in a version (param depends)
 	// other than the one apt was going to install (param got).
 	CodePkgUnmetDepends = "pkg.unmet_depends"
-	// CodePkgInstallRemoves: installing the line would remove installed
-	// packages (param packages), and the software must not replace
-	// anything (another time daemon); nothing of it was installed.
+	// CodePkgInstallRemoves: the package manager would remove installed
+	// packages (param packages) to install or upgrade what was asked for,
+	// so nothing was installed; no install or update the panel runs
+	// removes packages. When a line was being installed, params software
+	// and line name it; a PHP extension, a system library or the system's
+	// updates have neither.
 	CodePkgInstallRemoves = "pkg.install_removes"
 )
 

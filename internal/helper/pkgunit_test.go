@@ -632,8 +632,8 @@ func TestSystemUpdateRunsInThePackageManagerUnit(t *testing.T) {
 		req     helperapi.UpdatesInstallRequest
 		want    string
 	}{
-		{"apt", helperapi.UpdatesInstallRequest{}, "apt-get install -y --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold linux-image-amd64 udev"},
-		{"apt", helperapi.UpdatesInstallRequest{SecurityOnly: true}, "apt-get install -y --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold linux-image-amd64"},
+		{"apt", helperapi.UpdatesInstallRequest{}, "apt-get install -y --no-remove --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold linux-image-amd64 udev"},
+		{"apt", helperapi.UpdatesInstallRequest{SecurityOnly: true}, "apt-get install -y --no-remove --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold linux-image-amd64"},
 		{"dnf", helperapi.UpdatesInstallRequest{}, "dnf upgrade -y --exclude=cairn"},
 		{"dnf", helperapi.UpdatesInstallRequest{SecurityOnly: true}, "dnf upgrade -y --exclude=cairn --security"},
 	} {

@@ -53,6 +53,10 @@ type fakeSystem struct {
 	owners map[string]string
 	// hook sees every command runCommand runs, before it "runs".
 	hook func(cmd string, log io.Writer)
+	// simulate, when set, answers the simulation of an install or upgrade
+	// ("apt-get install -s", "dnf install --assumeno"; args past the
+	// private configuration) instead of installSim and repoquery.
+	simulate func(name string, args []string) string
 }
 
 // withoutConfig drops the private source configuration's options in front
@@ -140,6 +144,9 @@ func (f *fakeSystem) use(t *testing.T) {
 			case args[0] == "remove":
 				return f.removeSim, nil
 			case args[0] == "install" && len(args) > 1 && args[1] == "-s":
+				if f.simulate != nil {
+					return f.simulate(name, args), nil
+				}
 				return f.installSim, nil
 			}
 			return f.printURIs, nil
@@ -161,6 +168,9 @@ func (f *fakeSystem) use(t *testing.T) {
 		case "dnf":
 			if args[0] == "module" {
 				return f.modules, nil
+			}
+			if f.simulate != nil && len(args) > 1 && args[1] == "--assumeno" {
+				return f.simulate(name, args), &execx.ExitError{Name: name, ExitCode: 1}
 			}
 			if private && f.privateRepoquery != "" {
 				return f.privateRepoquery, nil
@@ -260,7 +270,7 @@ func TestInstallSystemLineAndStatus(t *testing.T) {
 	if res.Method != "system" || len(res.Packages) != 2 || res.Packages[0].Version != "8.4.27-1~deb13u1" || !res.ServicesStarted {
 		t.Fatalf("result: %+v", res)
 	}
-	if !f.ran("apt-get update") || !f.ran("apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold php8.4-fpm=8.4.27-1~deb13u1 php8.4-cli=8.4.27-1~deb13u1") ||
+	if !f.ran("apt-get update") || !f.ran("apt-get install -y --no-remove --no-install-recommends -o Dpkg::Options::=--force-confold php8.4-fpm=8.4.27-1~deb13u1 php8.4-cli=8.4.27-1~deb13u1") ||
 		!f.ran("systemctl enable --now php8.4-fpm") {
 		t.Fatalf("commands: %v", f.cmds)
 	}
@@ -409,7 +419,7 @@ services = ["db"]
 	}
 	// The vendor's version is chosen, not the system's older one, and
 	// without systemd the services are left alone.
-	if !f.ran("apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold db-server=2.1.9-1") || f.ran("systemctl") {
+	if !f.ran("apt-get install -y --no-remove --no-install-recommends -o Dpkg::Options::=--force-confold db-server=2.1.9-1") || f.ran("systemctl") {
 		t.Fatalf("commands: %v", f.cmds)
 	}
 	if !strings.Contains(log, "systemd is not running; services not started: db") {

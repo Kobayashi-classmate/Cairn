@@ -216,7 +216,7 @@
     "remove_incomplete": "此版本的软件包已卸载，但它的服务仍由另一个软件包提供。已保留它的软件源，以便这个服务继续获得更新。",
     "repair_failed": "之前有一次软件包操作被打断，把它补完时失败了。没有做别的操作，任务日志里有原因。",
     "unmet_depends": "包管理器无法满足软件包的依赖，可能是系统源和该软件的软件源里有同名软件包。未安装任何内容，任务日志里有具体的软件包。",
-    "install_removes": "安装它会卸载其他已安装的软件包，例如另一个时间同步服务。未安装任何内容。",
+    "install_removes": "安装它会卸载其他已安装的软件包，因此未安装任何内容。如果不再需要它们，请自行卸载后重试。",
     "in_use": "仍有网站在使用此版本，请先把它们切换到其他版本。"
   },
   "module": {
@@ -263,7 +263,8 @@
       "remove_incomplete": "{software} {line} 的软件包已卸载，但 {packages} 仍然安装着，并提供服务 {units}。已保留它的软件源，以便继续获得更新。请用包管理器卸载 {packages}。",
       "repair_failed": "之前有一次软件包操作被打断，把它补完（{command}）时失败了：{detail}。没有做别的操作。请在命令行运行 {command} 并查看输出。",
       "unmet_depends": "{package} 需要 {depends}，但包管理器要安装的是 {got} 版本：系统源和该软件的软件源里有同名软件包。未安装任何内容。",
-      "install_removes": "安装 {software} {line} 会卸载这些已安装的软件包：{packages}。未安装任何内容。如果要改用 {software}，请先卸载它们。",
+      "install_removes": "安装 {software} {line} 会卸载这些已安装的软件包：{packages}。未安装任何内容。如果不再需要它们，请自行卸载后重试。",
+      "install_removes_packages": "安装它会卸载这些已安装的软件包：{packages}。未安装任何内容。如果不再需要它们，请自行卸载后重试。",
       "in_use": "{software} {line} 仍被以下网站使用：{sites}。请先把它们切换到其他版本。"
     },
     "software": {

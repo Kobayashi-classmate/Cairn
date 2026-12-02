@@ -175,7 +175,7 @@ func TestEndOfLifeVendorPHPStaysManaged(t *testing.T) {
 		t.Errorf("extensions: %v %v", ext.Extensions, err)
 	}
 	op, log = runLineOp(t, e.o, e.r, helperapi.ActionPkgExtApply, helperapi.ExtApplyRequest{Software: "php", Line: "8.2", Install: []string{"intl"}})
-	if op.State != helperapi.OpSucceeded || !e.f.ran("apt-get install -y --no-install-recommends php8.2-intl") {
+	if op.State != helperapi.OpSucceeded || !e.f.ran("apt-get install -y --no-remove --no-install-recommends php8.2-intl") {
 		t.Errorf("extension install: %s\n%s", opOutcome(op), log)
 	}
 

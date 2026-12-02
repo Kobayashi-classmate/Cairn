@@ -18,7 +18,8 @@ var bookworm = platform.OSRelease{ID: "debian", VersionID: "12", Codename: "book
 // synchronization service. It conflicts with every other time daemon, and
 // apt would remove one installed outside the panel to make room (it does:
 // "Remv chrony", checked in a Debian 12 container 2026-12-01): that install
-// is refused, and nothing is installed.
+// is refused, like every install that would remove packages, and nothing
+// is installed.
 func TestTimeSyncInstallRemovesNothing(t *testing.T) {
 	cat, err := catalog.Load()
 	if err != nil {
@@ -39,11 +40,12 @@ func TestTimeSyncInstallRemovesNothing(t *testing.T) {
 		op.Error.Params["software"] != "systemd-timesyncd" || op.Error.Params["line"] != "252" {
 		t.Fatalf("refusal: %+v\n%s", op.Error, log)
 	}
-	if !f.ran("query apt-get install -s --no-install-recommends systemd-timesyncd=252.39-1~deb12u2") ||
+	if !f.ran("query apt-get install -s --no-install-recommends -o Dpkg::Options::=--force-confold systemd-timesyncd=252.39-1~deb12u2") ||
 		f.ran("apt-get install -y") || f.ran("systemctl") || f.installed["chrony"] == "" || f.installed["systemd-timesyncd"] != "" {
 		t.Fatalf("installed despite the refusal: %v %v", f.cmds, f.installed)
 	}
-	if !strings.Contains(log, "Installing systemd-timesyncd 252 would remove chrony") {
+	if !strings.Contains(log, "Installing systemd-timesyncd 252 would remove these installed packages: chrony. Nothing was installed") ||
+		!strings.Contains(log, "remove them yourself, then try again") {
 		t.Fatalf("log: %s", log)
 	}
 
@@ -60,33 +62,16 @@ func TestTimeSyncInstallRemovesNothing(t *testing.T) {
 	if res.Software != "systemd-timesyncd" || res.Method != catalog.MethodSystem || len(res.Packages) != 1 || res.Packages[0].Version != "252.39-1~deb12u2" || !res.ServicesStarted {
 		t.Fatalf("result: %+v", res)
 	}
-	if !f.ran("apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold systemd-timesyncd=252.39-1~deb12u2") ||
+	if !f.ran("apt-get install -y --no-remove --no-install-recommends -o Dpkg::Options::=--force-confold systemd-timesyncd=252.39-1~deb12u2") ||
 		!f.ran("systemctl enable --now systemd-timesyncd") || !f.ran("systemctl try-restart systemd-timedated.service") {
 		t.Fatalf("commands: %v", f.cmds)
 	}
 }
 
-// Only software that must not replace anything has its install simulated:
-// other software installs as before, whatever apt would do.
-func TestOnlyNoRemovalsSoftwareIsSimulated(t *testing.T) {
-	cat, err := catalog.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeSystem{systemd: true,
-		madison:    " unar | 1.10.7+ds1+really1.10.1-2+b1 | http://deb.debian.org/debian bookworm/main amd64 Packages",
-		installSim: "Remv something [1]\n"}
-	f.use(t)
-	_, o, r := softwareFor(t, cat, "debian-12", bookworm, "apt")
-	op, log := runSoftwareOp(t, o, r, helperapi.ActionPkgInstall, helperapi.SoftwareRequest{Software: "unar", Line: "1.10"})
-	if op.State != helperapi.OpSucceeded || f.ran("query apt-get install -s") || f.ran("systemctl try-restart") {
-		t.Fatalf("unar: %+v %v\n%s", op.Error, f.cmds, log)
-	}
-}
-
-// On EL, chrony comes from the system's repositories with dnf, which
-// removes nothing for an install by itself: no simulation. Without systemd
-// (containers) nothing is started or restarted.
+// On EL, chrony comes from the system's repositories with dnf; its install
+// is simulated like any other (dnf replaces what it obsoletes), and here
+// replaces nothing. Without systemd (containers) nothing is started or
+// restarted.
 func TestChronyOnEL(t *testing.T) {
 	cat, err := catalog.Load()
 	if err != nil {
@@ -99,7 +84,7 @@ func TestChronyOnEL(t *testing.T) {
 	if op.State != helperapi.OpSucceeded || f.installed["chrony"] != "4.8-1.el9" {
 		t.Fatalf("chrony: %+v %v\n%s", op.Error, f.cmds, log)
 	}
-	if !f.ran("dnf install -y chrony-4.8-1.el9") || f.ran("query apt-get") || f.ran("systemctl") ||
+	if !f.ran("query dnf install --assumeno chrony-4.8-1.el9") || !f.ran("dnf install -y chrony-4.8-1.el9") || f.ran("query apt-get") || f.ran("systemctl") ||
 		!strings.Contains(log, "systemd is not running; services not started: chronyd") {
 		t.Fatalf("commands: %v\n%s", f.cmds, log)
 	}

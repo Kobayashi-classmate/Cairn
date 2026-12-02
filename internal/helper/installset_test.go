@@ -75,7 +75,7 @@ func TestInstallSetOneTransaction(t *testing.T) {
 	// One index refresh and one transaction for both lines and the library
 	// Node.js needs; the runtime downloaded meanwhile.
 	if f.count("apt-get update") != 1 || f.count("apt-get install") != 1 ||
-		!f.ran("apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold nginx=1.26.3-3+deb13u10 libnginx-mod-stream=1.26.3-3+deb13u10 php8.4-fpm=8.4.27-1~deb13u1 php8.4-cli=8.4.27-1~deb13u1 libatomic1") {
+		!f.ran("apt-get install -y --no-remove --no-install-recommends -o Dpkg::Options::=--force-confold nginx=1.26.3-3+deb13u10 libnginx-mod-stream=1.26.3-3+deb13u10 php8.4-fpm=8.4.27-1~deb13u1 php8.4-cli=8.4.27-1~deb13u1 libatomic1") {
 		t.Fatalf("commands: %v", f.cmds)
 	}
 	if !f.ran("systemctl enable --now nginx") || !f.ran("systemctl enable --now php8.4-fpm") {

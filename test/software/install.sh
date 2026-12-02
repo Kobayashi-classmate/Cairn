@@ -11,7 +11,8 @@
 # "pin:sw@line" checks that the package manager's updates keep to the
 # installed line of a repository serving several. "rm:sw@line" removes a
 # line (its packages and services gone) and "deny:sw@line=code" checks an
-# install is refused with that code (the data a removed line left).
+# install is refused with that code (the data a removed line left, or
+# installed packages it would remove).
 # "ext:php@8.4:a,b"
 # installs PHP extensions and removes the first again; "cfg:sw@line" edits
 # every configuration file of a line through the API; "src:sw@line"
@@ -379,7 +380,8 @@ print(sum(1 for s in d["software"] for o in s["offers"] if o["installed"] and o.
 	step "$sw $line removed (configuration kept${services:+, service $services gone}$gone)"
 }
 # deny_case SOFTWARE LINE CODE: installing the line is refused with CODE
-# (the data a removed line left) and nothing is installed.
+# (the data a removed line left, installed packages it would remove) and
+# nothing is installed.
 deny_case() {
 	run_api_job POST "/api/v1/software/$1/install" "{\"line\":\"$2\"}"
 	{ [ "$job_state" = failed ] && [ "$job_error" = "$3" ]; } || fail "$1 $2: install ended $job_state $job_error, not refused with $3"
