@@ -8,6 +8,70 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ## [Unreleased]
 
+### Added
+
+- Administrators set how many hours (1 to 720) a browser keeps access through
+  the entry address under Settings › General, with re-authentication; the
+  change is audited, and a shorter time applies at once to browsers that
+  opened the address earlier. On the server, `cairn panel-url` shows it and
+  `cairn entry-hours -hours N` changes it.
+- When a browser's access through the entry address ends while the panel is
+  open, the page says so and asks to open the saved entry address again,
+  instead of showing errors.
+- The first-run wizard shows the panel's full address with a copy button in
+  its confirm step and goes on only once you confirm that you saved it.
+- Settings › General › Panel certificate can regenerate the self-signed
+  certificate, with re-authentication, optionally under a name of your own;
+  a host name or IP address is also added to the names it covers. The page
+  shows its SHA-256 fingerprint to compare with the one your browser shows,
+  which warns again until you trust the new certificate.
+  `cairn reset-panel-cert --name NAME` does the same from the server's
+  console. The name is kept when the certificate is made anew.
+
+### Changed
+
+- The entry address now lets a browser in for a set number of hours, 12 by
+  default (the longest a sign-in lasts), counted from opening the address or
+  signing in; it is no longer renewed by use. Before, a browser kept access
+  for 30 days after its last use.
+- The update channel has a third choice, Automatic, now the default: a panel
+  running a release candidate is offered the next release candidates, and
+  once it runs a stable release only stable releases. Stable and Beta stay
+  as they are when chosen. Settings › Cloud service shows what Automatic
+  stands for now.
+- No install the panel runs removes installed packages any more. When the
+  package manager would remove some to install software, a PHP extension, a
+  system library or the panel's own update (apt to resolve a conflict, dnf
+  to replace a package another one obsoletes), nothing is installed and the
+  message names the packages, which you can remove yourself before trying
+  again. Before, only systemd-timesyncd was checked; installing MariaDB
+  could remove a MySQL client installed by hand, for example. The system's
+  updates are refused the same way on Debian and Ubuntu; on EL they may
+  replace packages the distribution renamed or split, and the job log names
+  them. The online installer no longer lets apt remove installed packages
+  either.
+- The panel's self-signed certificate no longer names Cairn: its subject is
+  the server's host name alone, so the TLS handshake does not reveal the
+  panel either. Existing installations keep their certificate (and browsers
+  their trust in it) until it is regenerated; Settings › General points out
+  one that still names Cairn.
+
+### Upgrade notes
+
+- Panels running 0.1.0-rc.1 or 0.1.0-rc.2 are offered stable releases only
+  until they run this version: to be offered it, choose Beta under
+  Settings › Cloud service first, or install it with install.sh. After the
+  update, a panel follows Automatic unless its /etc/cairn/config.toml names
+  a channel: those versions write channel = "stable" there whenever they
+  save the file, for example after a change of the default language, the
+  entry address or the panel's port, and that choice is kept like one made
+  by hand. Choose Automatic under Settings › Cloud service to follow the
+  installed version.
+- After the update a browser keeps access through the entry address for 12
+  hours (or the hours you set) from when it was last given its entry
+  cookie, which may already be longer ago: open the saved entry address
+  again when the panel asks for it.
+
 ## [0.1.0-rc.2] - 2026-12-02
 
 ### Added
