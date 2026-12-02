@@ -33,6 +33,15 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   networks, dangling or all unused images and the build cache, with unused
   volumes only when ticked. A network or volume is removed only when no
   container, even a stopped one, uses it.
+- Compose projects on the Docker page: projects in /srv/docker made from a
+  starter, their compose.yaml and .env edited in the code editor and
+  checked with `docker compose config` before they are saved, the last 20
+  versions kept to compare and restore, deployed (pulling and recreating
+  when asked) from the checked copy, started, stopped, taken down and
+  deleted, with their services, containers and logs. Projects started
+  outside the panel are listed and can be started, stopped and restarted.
+  On a locked server, services that would give root on the host are
+  refused.
 
 ### Changed
 
