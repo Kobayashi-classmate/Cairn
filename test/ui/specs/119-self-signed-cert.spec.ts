@@ -63,7 +63,7 @@ test('self-signed certificate: regenerated with a name of one\'s own', async ({ 
   const s = await ApiSession.open()
   try {
     const before = (await s.call('GET', '/certs')).body.selfSigned
-    await expect(page.getByText(t(lang, 'settings.panelCert.fingerprint', { fingerprint: colon(before.fingerprint) }))).toBeVisible()
+    await expect(page.getByText(t(lang, 'settings.panelCert.fingerprint', { fingerprint: colon(before.fingerprint) }), { exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: t(lang, 'settings.panelCert.renew'), exact: true }).click()
     const field = page.getByLabel(t(lang, 'settings.panelCert.renewName'), { exact: true })
@@ -97,7 +97,7 @@ test('self-signed certificate: regenerated with a name of one\'s own', async ({ 
     const after = (await s.call('GET', '/certs')).body.selfSigned
     expect(after.customName).toBe(NAME)
     expect(after.fingerprint).not.toBe(before.fingerprint)
-    await expect(page.getByText(t(lang, 'settings.panelCert.fingerprint', { fingerprint: colon(after.fingerprint) }))).toBeVisible()
+    await expect(page.getByText(t(lang, 'settings.panelCert.fingerprint', { fingerprint: colon(after.fingerprint) }), { exact: true })).toBeVisible()
     await page.screenshot({ path: shot('119-self-signed-renewed'), fullPage: true })
   } finally {
     await s.close()
