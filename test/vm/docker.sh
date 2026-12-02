@@ -43,6 +43,18 @@
 #               through the engine, its files out of reach; on a locked
 #               server (root_access = "never") a privileged service, a
 #               bind mount of / and /etc/shadow as an env file refused
+#   containers  a container created through the panel from an image that
+#               needs no registry, with a port on 127.0.0.1, environment,
+#               host directories and a volume, restart policy and limits;
+#               start, stop, restart, pause; its logs (followed), resources
+#               and processes; a terminal in it over the WebSocket, ended
+#               with its shell when closed; rename, removal; a container
+#               that does not start is removed again; the overview's count
+#   images      the image list and details, removal refused while in use,
+#               a pull from a registry that does not answer refused, one
+#               small real pull from Docker Hub (skipped, and said so, when
+#               the VM cannot reach it), pruning the dangling and then all
+#               unused images
 #   remove      the engine uninstalled through the panel
 #
 # Containers run this host's own programs (probe_image): no registry is
@@ -52,7 +64,7 @@ grep_q() { grep "$@" >/dev/null; }
 R=http://10.0.2.2:8080/releases
 . /etc/os-release
 step() { printf '  - %s\n' "$*"; }
-SECTIONS=(engine compose networks volumes cleanup)
+SECTIONS=(engine containers images compose networks volumes cleanup)
 family=debian
 case " $ID ${ID_LIKE:-} " in *" rhel "* | *" fedora "* | *" rocky "* | *" almalinux "*) family=el ;; esac
 selinux=no
@@ -677,6 +689,200 @@ EOF
 	root_access ""
 	step "root_access = never: a privileged service, a bind mount of / and /etc/shadow as an env file refused"
 	no_denials compose
+}
+
+# ticket PATH: PATH with a one-time ticket, as the page opens a WebSocket.
+ticket() { printf '%s?ticket=%s' "$1" "$(api -X POST "$base/api/v1/auth/tickets" -d "{\"path\":\"$1\"}" | json 'd["ticket"]')"; }
+# container NAME EXPR: EXPR over the panel's list entry c of the container
+# NAME ("" when there is none).
+container() {
+	api "$base/api/v1/docker/containers" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+c = next((c for c in d.get("containers", []) if c["name"] == sys.argv[1]), None)
+v = eval(sys.argv[2]) if c else ""
+print(" ".join(map(str, v)) if isinstance(v, tuple) else v)' "$1" "$2"
+}
+# no_error WHAT ANSWER: the panel's answer carries no error.
+no_error() {
+	case "$2" in *'"error"'*) fail "$1: $2" ;; esac
+}
+# The mounts that let the probe image run this host's programs.
+probe_mounts='{"type":"bind","source":"/usr","target":"/usr","readOnly":true},{"type":"bind","source":"/etc/ld.so.cache","target":"/etc/ld.so.cache","readOnly":true}'
+
+# --- containers -------------------------------------------------------------
+section_containers() {
+	local id r sid out cfg started last want_run want_all
+	need_engine
+	probe_image
+	mkdir -p /srv/docker/cairn-test/www
+	echo cairn-test-page >/srv/docker/cairn-test/www/index.html
+
+	# Created through the panel: a web server on 127.0.0.1:18080 serving a
+	# host directory, with environment, a named volume, restart policy,
+	# limits and a label.
+	follow POST /api/v1/docker/containers '{"image":"cairn-vm/probe:1","name":"cairn-web",
+		"command":["python3","-m","http.server","8000","--directory","/www"],
+		"env":["CAIRN_TEST=hello-env","CAIRN_SECRET=vm-secret-value-1"],
+		"ports":[{"hostIp":"127.0.0.1","hostPort":18080,"containerPort":8000,"protocol":"tcp"}],
+		"mounts":['"$probe_mounts"',{"type":"bind","source":"/srv/docker/cairn-test/www","target":"/www","readOnly":true},
+			{"type":"volume","source":"cairn-test-data","target":"/data"}],
+		"restart":"unless-stopped","memory":134217728,"cpus":0.5,"labels":{"org.cairn.test":"containers"},"start":true}'
+	read -r id r <<<"$(container cairn-web 'c["id"], c["state"]')"
+	[ -n "$id" ] && [ "$r" = running ] || fail "the new container in the panel's list: $id $r"
+	[ "$(container cairn-web '[(p.get("ip"), p.get("publicPort"), p["privatePort"]) for p in c["ports"]]')" = "[('127.0.0.1', 18080, 8000)]" ] ||
+		fail "its ports: $(container cairn-web 'c["ports"]')"
+	for _ in $(seq 30); do curl -fs -m 3 http://127.0.0.1:18080/ | grep_q cairn-test-page && break; sleep 1; done
+	curl -fs -m 3 http://127.0.0.1:18080/ | grep_q cairn-test-page || fail "the published port does not serve the host directory"
+	cfg=$(docker inspect cairn-web --format '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{index .Config.Labels "org.cairn.test"}} {{.HostConfig.Privileged}} {{len .HostConfig.CapAdd}}')
+	[ "$cfg" = "unless-stopped 134217728 500000000 containers false 0" ] || fail "the container as Docker has it: $cfg"
+	[ "$(docker exec cairn-web printenv CAIRN_TEST)" = hello-env ] || fail "its environment"
+	docker volume inspect cairn-test-data >/dev/null || fail "the named volume was not made"
+	r=$(api "$base/api/v1/docker/containers/$id" | show '"CAIRN_SECRET=vm-secret-value-1" in d["env"], len(d["mounts"]), d["restartPolicy"]')
+	[ "$r" = "True 4 unless-stopped" ] || fail "the container's details: $r"
+	step "created through the panel: a web server on 127.0.0.1:18080 from a host directory, environment, a named volume, restart unless stopped, 128 MiB and half a CPU"
+
+	# Start, stop and the rest.
+	act() {
+		no_error "container $1" "$(api -X POST "$base/api/v1/docker/containers/$id/action" -d "{\"action\":\"$1\"${2:+,\"timeout\":$2}}")"
+	}
+	dstate() { docker inspect cairn-web --format '{{.State.Status}}'; }
+	act stop 5
+	[ "$(dstate)" = exited ] && [ "$(container cairn-web 'c["state"]')" = exited ] || fail "after the stop: $(dstate)"
+	act start
+	[ "$(dstate)" = running ] || fail "after the start: $(dstate)"
+	started=$(docker inspect cairn-web --format '{{.State.StartedAt}}')
+	act restart 2
+	[ "$(docker inspect cairn-web --format '{{.State.StartedAt}}')" != "$started" ] || fail "the restart did not restart it"
+	act pause
+	[ "$(dstate)" = paused ] && [ "$(container cairn-web 'c["state"]')" = paused ] || fail "after the pause: $(dstate)"
+	! curl -fs -m 3 -o /dev/null http://127.0.0.1:18080/ || fail "a paused container answered"
+	act unpause
+	[ "$(dstate)" = running ] || fail "after resuming: $(dstate)"
+	for _ in $(seq 30); do curl -fs -m 3 -o /dev/null http://127.0.0.1:18080/ && break; sleep 1; done
+	step "stop (5 s timeout), start, restart, pause and resume through the panel"
+
+	# Logs: the server logs each request to stderr; following asks for
+	# what came after the last line.
+	curl -fs -m 3 -o /dev/null http://127.0.0.1:18080/?first=1 || fail "the server after resuming"
+	r=$(api "$base/api/v1/docker/containers/$id/logs?tail=100")
+	[ "$(printf '%s' "$r" | show 'any(l["stream"] == "stderr" and "GET /?first=1" in l["text"] and l["time"] for l in d["lines"])')" = True ] ||
+		fail "the logs: $r"
+	last=$(printf '%s' "$r" | show 'd["lines"][-1]["time"]')
+	sleep 1
+	curl -fs -m 3 -o /dev/null http://127.0.0.1:18080/?follow=1 || true
+	sleep 1
+	r=$(api "$base/api/v1/docker/containers/$id/logs?since=$last")
+	[ "$(printf '%s' "$r" | show "any('follow=1' in l['text'] for l in d['lines']) and all(l['time'] > '$last' for l in d['lines'])")" = True ] ||
+		fail "following the logs from $last: $r"
+	step "logs with their times and streams; following from the last line"
+
+	# Resources and processes.
+	r=$(api "$base/api/v1/docker/containers/$id/stats" | show 'd["running"], d["memoryLimit"], d["pids"] > 0, d["onlineCpus"] > 0')
+	[ "$r" = "True 134217728 True True" ] || fail "the resources: $r"
+	r=$(api "$base/api/v1/docker/containers/$id/processes" | show 'any("http.server" in " ".join(p) for p in d["processes"])')
+	[ "$r" = True ] || fail "the processes: $(api "$base/api/v1/docker/containers/$id/processes")"
+	step "resources (memory limit 128 MiB) and processes"
+
+	# A terminal in the container, over the WebSocket as the page opens it;
+	# closing it ends its shell, which the engine would leave running.
+	sid=$(api -X POST "$base/api/v1/docker/containers/$id/terminals" -d '{"shell":"/bin/sh","cols":80,"rows":24}' | json 'd.get("id", "")')
+	[ -n "$sid" ] || fail "no terminal: $(api "$base/api/v1/docker/terminals")"
+	out=$(python3 -I /tmp/ws.py "${base/https:/wss:}$(ticket "/api/v1/docker/terminals/$sid/ws")" "$jar" 'echo "x${CAIRN_TEST}x"\n' 'xhello-envx') ||
+		fail "the container terminal: $out"
+	docker top cairn-web -o pid,args | grep_q '/bin/sh' || fail "no shell in the container while the terminal is open"
+	api -X DELETE "$base/api/v1/docker/terminals/$sid" >/dev/null
+	for _ in $(seq 20); do docker top cairn-web -o pid,args | grep_q '/bin/sh' || break; sleep 1; done
+	! docker top cairn-web -o pid,args | grep_q '/bin/sh' || fail "the terminal's shell outlived it: $(docker top cairn-web -o pid,args)"
+	step "a terminal in the container over the WebSocket; closed with its shell"
+
+	# Renamed; a container that does not start (its port is taken) is
+	# removed again.
+	no_error rename "$(api -X POST "$base/api/v1/docker/containers/$id/rename" -d '{"name":"cairn-web-renamed"}')"
+	docker inspect cairn-web-renamed >/dev/null 2>&1 || fail "not renamed"
+	r=$(wait_job "$(start_job POST /api/v1/docker/containers '{"image":"cairn-vm/probe:1","name":"cairn-clash","command":["sleep","60"],
+		"mounts":['"$probe_mounts"'],"ports":[{"hostIp":"127.0.0.1","hostPort":18080,"containerPort":8000,"protocol":"tcp"}],"start":true}')")
+	[ "$r" = "failed docker.container_start_failed" ] || fail "a container on a taken port: $r"
+	! docker inspect cairn-clash >/dev/null 2>&1 || fail "a container that did not start was left behind"
+	step "renamed; a container whose port is taken did not start and was removed again"
+
+	# The overview counts the containers.
+	want_run=$(docker ps -q | wc -l) want_all=$(docker ps -aq | wc -l)
+	r=$(api "$base/api/v1/overview" | show 'next(((c["params"]["running"], c["params"]["count"]) for c in d["counts"] if c["code"] == "docker.containers"), "none")')
+	[ "$r" = "$want_run $want_all" ] || fail "the overview's count: $r, Docker has $want_run of $want_all running"
+
+	# Removed by force with its anonymous volumes; the named one stays.
+	no_error remove "$(api -X DELETE "$base/api/v1/docker/containers/$id?force=1&volumes=1")"
+	! docker inspect "$id" >/dev/null 2>&1 || fail "the container is still there"
+	docker volume inspect cairn-test-data >/dev/null || fail "the named volume went with the container"
+	docker volume rm cairn-test-data >/dev/null
+	rm -rf /srv/docker/cairn-test
+	if grep -rqs vm-secret-value-1 /var/lib/cairn /var/lib/cairn-helper /var/log/journal 2>/dev/null; then
+		fail "an environment variable's value was written to the panel's data or the journal"
+	fi
+	step "overview: $want_run of $want_all running; removed (running, by force), the named volume kept; no environment value in the panel's data"
+	no_denials containers
+}
+
+# --- images -----------------------------------------------------------------
+section_images() {
+	local r id dir jid msg
+	need_engine
+	probe_image
+	# A dangling image: a second import under a tag takes it from the first.
+	dir=$(mktemp -d)
+	mkdir -p "$dir/etc"
+	echo one >"$dir/etc/cairn"
+	tar -C "$dir" -c . | docker import - cairn-vm/dangle:1 >/dev/null
+	echo two >"$dir/etc/cairn"
+	tar -C "$dir" -c . | docker import - cairn-vm/dangle:1 >/dev/null
+	rm -rf "$dir"
+	r=$(api "$base/api/v1/docker/images")
+	id=$(printf '%s' "$r" | show 'next(i["id"] for i in d["images"] if "cairn-vm/probe:1" in i["tags"])')
+	[ "$(printf '%s' "$r" | show 'sum(1 for i in d["images"] if i["dangling"]) >= 1')" = True ] || fail "no dangling image in the list: $r"
+	r=$(api "$base/api/v1/docker/images/cairn-vm%2Fprobe%3A1" | show 'd["id"], len(d["history"]) > 0, d["os"]')
+	[ "$r" = "$id True linux" ] || fail "the image's details: $r"
+
+	# Removal: refused while a container uses it; a tag goes by itself.
+	docker create --name cairn-user cairn-vm/probe:1 true >/dev/null
+	r=$(api -X DELETE "$base/api/v1/docker/images/cairn-vm%2Fprobe%3A1" | json '(d.get("error") or {}).get("code", "")')
+	[ "$r" = docker.image_in_use ] || fail "removing an image in use: $r"
+	docker image inspect cairn-vm/probe:1 >/dev/null || fail "an image in use was removed"
+	docker rm cairn-user >/dev/null
+	docker tag cairn-vm/probe:1 cairn-vm/probe:extra
+	r=$(api -X DELETE "$base/api/v1/docker/images/cairn-vm%2Fprobe%3Aextra" | show 'd["untagged"]')
+	[ "$r" = "['cairn-vm/probe:extra']" ] || fail "removing a tag: $r"
+	docker image inspect cairn-vm/probe:1 >/dev/null || fail "removing a tag removed the image"
+	step "list (a dangling image), details with history; removal refused while a container uses it; a tag removed alone"
+
+	# Pulls: a registry that does not answer; one small real pull from
+	# Docker Hub, which a VM without access to it skips (and says so).
+	r=$(wait_job "$(start_job POST /api/v1/docker/images/pull '{"image":"10.0.2.2:5999/cairn/none:1"}')")
+	[ "$r" = "failed docker.pull_failed" ] || fail "a pull from a registry that does not answer: $r"
+	jid=$(start_job POST /api/v1/docker/images/pull '{"image":"busybox:1.37"}')
+	[ -n "$jid" ] || fail "the pull did not start: $(cat /root/answer)"
+	r=$(wait_job "$jid")
+	if [ "${r%% *}" = succeeded ]; then
+		docker image inspect busybox:1.37 >/dev/null || fail "busybox:1.37 is not there after the pull"
+		grep_q 'Pulled busybox:1.37' /root/job.log || fail "the pull's log: $(cat /root/job.log)"
+		step "pulled busybox:1.37 from Docker Hub, its progress in the job's log"
+	else
+		msg=$(api "$base/api/v1/jobs/$jid/log?offset=0" | show '(d["job"].get("error") or {}).get("params", {}).get("message", "")')
+		[ "$r" = "failed docker.pull_failed" ] || fail "the real pull: $r $msg"
+		printf '%s' "$msg" | grep -E -q 'dial tcp|i/o timeout|TLS handshake|no such host|connection refused|connection reset|deadline exceeded|Client.Timeout|network is unreachable|toomanyrequests' ||
+			fail "the real pull failed for another reason than the network: $msg"
+		step "SKIPPED the real pull: Docker Hub cannot be reached from this VM ($msg)"
+	fi
+
+	# Pruning: the dangling images, then everything unused.
+	follow POST /api/v1/docker/images/prune '{"all":false}'
+	[ "$(api "$base/api/v1/docker/images" | show 'sum(1 for i in d["images"] if i["dangling"])')" = 0 ] || fail "dangling images left after the prune"
+	docker image inspect cairn-vm/probe:1 >/dev/null || fail "pruning the dangling images removed a tagged one"
+	follow POST /api/v1/docker/images/prune '{"all":true}'
+	grep_q 'Reclaimed' /root/job.log || fail "the prune's log: $(cat /root/job.log)"
+	! docker image inspect cairn-vm/dangle:1 >/dev/null 2>&1 || fail "an unused image survived pruning all"
+	step "pruned the dangling images, then all unused ones ($(grep -c '^Deleted' /root/job.log) deleted)"
+	no_denials images
 }
 
 # --- remove -----------------------------------------------------------------
