@@ -131,6 +131,11 @@ fwd="$fwd,hostfwd=tcp:127.0.0.1:18080-:80"
 [ "${KEEP:-0}" = 1 ] && fwd="$fwd,hostfwd=tcp:0.0.0.0:28080-:80,hostfwd=tcp:0.0.0.0:28444-:443"
 # forward.sh: its two port forwards and a container's published port.
 [ "$SCRIPT" = forward.sh ] && fwd="$fwd,hostfwd=tcp:127.0.0.1:18090-:8090,hostfwd=tcp:127.0.0.1:18091-:8091,hostfwd=tcp:127.0.0.1:18093-:8093"
+# docker.sh: containers' published ports (8095 on every address, 8097 on
+# 127.0.0.1) and a port forward (8098).
+case "$SCRIPT" in
+	docker.sh*) fwd="$fwd,hostfwd=tcp:127.0.0.1:18095-:8095,hostfwd=tcp:127.0.0.1:18097-:8097,hostfwd=tcp:127.0.0.1:18098-:8098" ;;
+esac
 qemu-system-x86_64 -machine q35 -accel tcg,thread=multi -cpu max -smp 4 -m 2048 \
 	-drive file=disk.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw \
 	-nic "user,model=virtio-net-pci,$fwd" -monitor unix:/work/qemu.mon,server,nowait \
@@ -205,8 +210,9 @@ while [ $status = 0 ] && [ -n "$next" ]; do
 				break
 			fi
 			echo "   the VM restarted ($(($(date +%s) - t0))s)"
-			# /tmp does not keep the scripts over a reboot everywhere.
-			scp -q -P 2222 -i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "/t/$SCRIPT" tester@127.0.0.1:/tmp/ || { status=1; break; }
+			# /tmp does not keep the scripts over a reboot everywhere. (SCRIPT
+			# may name sections after the script: "docker.sh engine".)
+			scp -q -P 2222 -i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "/t/${SCRIPT%% *}" tester@127.0.0.1:/tmp/ || { status=1; break; }
 			;;
 		*)
 			echo "FAIL: the guest asked for '$next'"

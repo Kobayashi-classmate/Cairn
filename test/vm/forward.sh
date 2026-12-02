@@ -31,7 +31,8 @@
 #            back; Docker (nftables); firewalld restarted (EL)
 #   late     the forwards from outside after the reboot; Docker started
 #            before a forward to another host (nftables)
-#   finish   what that forward answers from outside (nftables)
+#   finish   that forward answers from outside, past Docker's FORWARD
+#            policy (its rule in DOCKER-USER; nftables)
 set -euo pipefail
 grep_q() { grep "$@" >/dev/null; }
 R=http://10.0.2.2:8080/releases
@@ -255,6 +256,11 @@ docker_up() {
 	crun -d --name cairn-pub -p 8093:80 cairn-vm/probe:1 python3 -m http.server 80 --directory /www >/dev/null || fail "the container with port 8093"
 	crun -d --name cairn-a --network cairn-t cairn-vm/probe:1 python3 -m http.server 80 --directory /www >/dev/null || fail "the container on cairn-t"
 	docker_wait
+	# Published ports follow the firewall (the guard of the published
+	# ports, in force with this change, now that Docker is here): 8093 is
+	# let in by a rule.
+	change POST /api/v1/firewall/rules '{"action":"allow","protocol":"tcp","ports":["8093"],"note":"vm docker"}' "rule 8093"
+	nft list table inet cairn_docker >/dev/null 2>&1 || fail "no guard of the published ports with Docker here"
 }
 docker_wait() {
 	for _ in $(seq 60); do
@@ -368,7 +374,7 @@ part_setup() {
 		docker_up
 		docker_checks "Docker installed after the forwards"
 		policy=$(forward_policy)
-		step "Docker (docker.io) installed after the forwards, forwarding already on (iptables: $policy): a container reaches 10.0.2.2:8080, a container reaches another by name on a user network, the published port 8093 answers here"
+		step "Docker (docker.io) installed after the forwards, forwarding already on (iptables: $policy): a container reaches 10.0.2.2:8080, a container reaches another by name on a user network, the published port 8093 answers here and is let in by a rule (the guard of the published ports in force)"
 		echo "== NEXT probe saved 8090 8091 8093"
 	else
 		step "Docker next to the forwards: for the nftables backend (Debian), skipped with $backend"
@@ -505,16 +511,22 @@ part_late() {
 	[ ! -e "$mark" ] || fail "the panel took forwarding as its own although Docker switched it on"
 	! nft list chain inet cairn forward >/dev/null 2>&1 || fail "a forward chain although Docker switched forwarding on"
 	nat_rules
-	step "Docker started with forwarding off (it switched it on; iptables: $policy), then a forward to another host: the panel leaves forwarding to Docker (no mark, no forward chain)"
+	# Docker's FORWARD policy would drop the forwarded connections: the
+	# panel lets them past it in DOCKER-USER, and has the rule put back
+	# whenever Docker starts.
+	iptables -S DOCKER-USER 2>&1 | grep -- '--ctorigdstport 8091' | grep_q 'cairn:' ||
+		fail "no rule of the forward in DOCKER-USER: $(iptables -S DOCKER-USER 2>&1)"
+	[ "$(systemctl is-enabled cairn-docker-forward.service)" = enabled ] || fail "cairn-docker-forward.service is not enabled"
+	step "Docker started with forwarding off (it switched it on; iptables: $policy), then a forward to another host: the panel leaves forwarding to Docker (no mark, no forward chain) and lets the forward past Docker's policy in DOCKER-USER (cairn-docker-forward.service enabled)"
 	echo "== NEXT probe finish 8090 8091"
 }
 
 part_finish() {
-	local a policy
+	local policy
 	[ "$(outside 8090)" = 200 ] || fail "from outside the VM the forward to this host answered $(outside 8090)"
 	policy=$(cat /root/fwd-policy)
-	if [ "$(outside 8091)" = 200 ]; then a="answers"; else a="does not answer ($(outside 8091))"; fi
-	step "recorded, not checked: with Docker's \"$policy\" the forward to another host $a from outside the VM; the forward to this host answers"
+	[ "$(outside 8091)" = 200 ] || fail "with Docker's \"$policy\" the forward to another host answered $(outside 8091) from outside the VM"
+	step "with Docker's \"$policy\" the forward to another host answers from outside the VM (its rule in DOCKER-USER); the forward to this host answers"
 	echo "== PASS: ${PRETTY_NAME} (VM, port forwards)"
 }
 

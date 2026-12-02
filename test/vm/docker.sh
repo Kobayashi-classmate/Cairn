@@ -55,16 +55,39 @@
 #               small real pull from Docker Hub (skipped, and said so, when
 #               the VM cannot reach it), pruning the dangling and then all
 #               unused images
+#   firewall    published ports and the panel's firewall: closed to other
+#               hosts until opened from the firewall page, open after,
+#               closed again; a 127.0.0.1 publish never reachable; the host
+#               and other containers reach them all along; blocked addresses
+#               and rules limited to sources hold; IPv4 and IPv6; a port
+#               forward to another host added after Docker switched IPv4
+#               forwarding on (and set iptables' FORWARD policy to DROP),
+#               across restarts of Docker and of the firewall; the panel's,
+#               SSH's and the apps' ports refused (with the container
+#               routes). It is run after the other sections and goes on in
+#               parts (see below), which probe the ports from outside the VM,
+#               reboot it, and end with "remove".
 #   remove      the engine uninstalled through the panel
 #
 # Containers run this host's own programs (probe_image): no registry is
 # needed. On EL, nothing Docker or the panel did may be denied by SELinux.
+#
+# The firewall section ends with "== NEXT probe" (host.sh connects to the
+# guest's ports 8095, 8097 and 8098 from outside the VM) and goes on in
+# parts, given as the first argument after the sections:
+#
+#   fw-closed   8095 and 8097 closed from outside, the forward 8098 answers;
+#               8095 opened from the firewall page
+#   fw-opened   8095 answers from outside, 8097 not; closed again; a reboot
+#   fw-booted   after the reboot: the guard and the forwards' rules back in
+#               place before anyone asks
+#   fw-final    8095 closed from outside, 8098 answers; cleaned up, "remove"
 set -euo pipefail
 grep_q() { grep "$@" >/dev/null; }
 R=http://10.0.2.2:8080/releases
 . /etc/os-release
 step() { printf '  - %s\n' "$*"; }
-SECTIONS=(engine containers images compose networks volumes cleanup)
+SECTIONS=(engine containers images compose networks volumes cleanup firewall)
 family=debian
 case " $ID ${ID_LIKE:-} " in *" rhel "* | *" fedora "* | *" rocky "* | *" almalinux "*) family=el ;; esac
 selinux=no
@@ -81,7 +104,7 @@ avcs() {
 # The denials that concern the engine and the panel.
 denials() {
 	[ "$selinux" = yes ] || return 0
-	avcs | grep -E 'comm="(dockerd|containerd|containerd-shim[^"]*|runc|docker|docker-proxy|cairn-helper|cairn-web)"' || true
+	avcs | grep -E 'comm="(dockerd|containerd|containerd-shim[^"]*|runc|docker|docker-proxy|cairn-helper|cairn-web|nft|iptables|xtables-nft-mul)"' || true
 }
 fail() {
 	printf 'FAIL: %s\n' "$*" >&2
@@ -897,6 +920,376 @@ section_images() {
 	no_denials images
 }
 
+# --- firewall ---------------------------------------------------------------
+# Published ports and the panel's firewall (P2 plan 1.5). Another host is
+# the network namespace cairn-probe (10.99.0.2 and fd00:99::2), which
+# reaches this host at 10.99.0.1 and fd00:99::1; the parts after this
+# section probe from outside the VM as well (QEMU forwards 8095, 8097 and
+# 8098 to the guest).
+#
+#   8095  cairn-fw-all: published on every address (IPv4 and IPv6)
+#   8096  cairn-fw-v6: on an IPv6 network of its own, every address
+#   8097  cairn-fw-local: published on 127.0.0.1 only
+#   8098  a port forward of the panel's to 10.0.2.2:8080 (another host),
+#         added after Docker switched IPv4 forwarding on itself
+#
+# The containers serve the directory listing of their /tmp.
+
+# panel_again: the panel's address and a fresh sign-in, in a part.
+panel_again() {
+	port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
+	base="https://127.0.0.1:${port}"
+	entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+	for _ in $(seq 300); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 1; done
+	rm -f "$jar" "$jar.key" "$elevated"
+	req -X POST "$base/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key | grep_q '"username":"admin"' ||
+		fail "login"
+	elevate
+}
+# outside PORT: what host.sh got from outside the VM ("000": no answer).
+outside() {
+	local a
+	for a in "${probes[@]}"; do
+		[ "${a%%=*}" != "$1" ] || { printf '%s\n' "${a#*=}"; return 0; }
+	done
+	echo none
+}
+# confirm ID WHAT: a firewall change kept, over a connection opened after
+# it, as the page does.
+confirm() {
+	local r tries
+	sleep 1
+	for tries in $(seq 20); do
+		r=$(api -X POST "$base/api/v1/firewall/confirm" -d "{\"id\":\"$1\"}")
+		printf '%s' "$r" | grep_q '^{}' && return 0
+		printf '%s' "$r" | grep_q '"firewall.confirm_retry"' || fw_fail "$2: confirm: $r"
+		sleep 1.5
+	done
+	fw_fail "$2: still asked to retry the confirmation after $tries tries: $r"
+}
+# change METHOD PATH BODY WHAT: a firewall change, confirmed; its answer
+# is left in $answer.
+change() {
+	local id
+	answer=$(api -X "$1" "$base$2" ${3:+-d "$3"})
+	id=$(printf '%s' "$answer" | json 'd["pending"]["id"]') || fw_fail "$4: $answer"
+	confirm "$id" "$4"
+}
+fw_fail() {
+	{
+		echo "--- table inet cairn_docker:"
+		nft list table inet cairn_docker 2>&1 || true
+		echo "--- iptables FORWARD and DOCKER-USER:"
+		iptables -S FORWARD 2>&1 | head -5 || true
+		iptables -S DOCKER-USER 2>&1 || true
+		echo "--- ip_forward=$(cat /proc/sys/net/ipv4/ip_forward), IPv6 forwarding=$(cat /proc/sys/net/ipv6/conf/all/forwarding)"
+		echo "--- the firewall page's containers:"
+		api "$base/api/v1/firewall/docker" 2>&1 || true
+		echo
+		docker ps -a 2>&1 || true
+		journalctl -b -u cairn-dockerguard -u cairn-docker-forward --no-pager -n 20 2>&1 || true
+	} >&2
+	fail "$@"
+}
+# The other host, on a network of its own.
+ns() { ip netns exec cairn-probe "$@"; }
+netns_up() {
+	ip netns del cairn-probe 2>/dev/null || true
+	ip link del cairn-p0 2>/dev/null || true
+	ip netns add cairn-probe
+	ip link add cairn-p0 type veth peer name cairn-p1
+	ip link set cairn-p1 netns cairn-probe
+	ip addr add 10.99.0.1/30 dev cairn-p0
+	ip -6 addr add fd00:99::1/64 dev cairn-p0 nodad
+	ip link set cairn-p0 up
+	ns ip addr add 10.99.0.2/30 dev cairn-p1
+	ns ip -6 addr add fd00:99::2/64 dev cairn-p1 nodad
+	ns ip link set lo up
+	ns ip link set cairn-p1 up
+	ns ip route add default via 10.99.0.1
+}
+# from_ns URL: what it answers the other host (nothing when nothing
+# answers).
+from_ns() { ns curl -gs -m 5 "$1" 2>/dev/null || true; }
+# answers URL: the other host gets the directory listing.
+answers() { from_ns "$1" | grep_q 'Directory listing'; }
+# exposure CONTAINER PORT: what the firewall page says of the port the
+# container publishes on 0.0.0.0 or 127.0.0.1 ("closed", "open managed").
+exposure() {
+	api "$base/api/v1/firewall/docker" | show "next((p['exposure'] + (' managed' if p.get('managed') else '')
+		for p in d['ports'] if p['container'] == '$1' and p['hostPort'] == $2 and p['hostIp'] in ('0.0.0.0', '127.0.0.1')), 'none')"
+}
+# fw_run NAME ARGS...: a container serving its /tmp on port 80; the one on
+# the IPv6 network on IPv6 as well (python binds IPv4 only unless told).
+fw_run() {
+	local name=$1 bind=()
+	shift
+	[ "$name" != cairn-fw-v6 ] || bind=(--bind ::)
+	crun -d --name "$name" "$@" cairn-vm/probe:1 python3 -m http.server 80 ${bind[@]+"${bind[@]}"} --directory /tmp >/dev/null ||
+		fw_fail "the container $name"
+}
+# wait_local PORT: the published port answers on this host.
+wait_local() {
+	for _ in $(seq 60); do
+		curl -gs -m 2 "http://127.0.0.1:$1/" | grep_q 'Directory listing' && return 0
+		sleep 1
+	done
+	fw_fail "the published port $1 does not answer on this host: $(docker ps -a 2>&1)"
+}
+host_ip() { ip -4 route get 10.0.2.2 | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
+# containers_work WHEN: this host reaches the published ports (whatever
+# the firewall says), a container reaches another on the default bridge by
+# its address and one on a user network by name, and a container reaches
+# out. (A container that connects to a published port through this host's
+# address, from the bridge of the container behind it, meets docker-proxy
+# in the input chain: the firewall's rules for the port hold for it as for
+# any other host, guard or not.)
+containers_work() {
+	local out ip peer
+	ip=$(host_ip)
+	curl -s -m 5 "http://127.0.0.1:8095/" | grep_q 'Directory listing' || fw_fail "this host does not reach 8095 on 127.0.0.1 ($1)"
+	curl -s -m 5 "http://$ip:8095/" | grep_q 'Directory listing' || fw_fail "this host does not reach 8095 on $ip ($1)"
+	curl -s -m 5 "http://127.0.0.1:8097/" | grep_q 'Directory listing' || fw_fail "this host does not reach 8097 on 127.0.0.1 ($1)"
+	peer=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' cairn-fw-all)
+	out=$(crun --rm cairn-vm/probe:1 curl -s -m 10 --retry 3 --retry-connrefused "http://$peer/" 2>&1 || true)
+	printf '%s' "$out" | grep_q 'Directory listing' || fw_fail "a container does not reach another on the default bridge at $peer ($1): $out"
+	out=$(crun --rm --network cairn-fw-net cairn-vm/probe:1 curl -s -m 10 --retry 5 --retry-connrefused http://cairn-fw-b/ 2>&1 || true)
+	printf '%s' "$out" | grep_q 'Directory listing' || fw_fail "a container does not reach another by name on a user network ($1): $out"
+	out=$(crun --rm cairn-vm/probe:1 curl -s -m 10 -o /dev/null -w '%{http_code}' http://10.0.2.2:8080/ 2>&1 || true)
+	[ "$out" = 200 ] || fw_fail "a container's connection out to 10.0.2.2:8080 ($1): '$out'"
+}
+# docker_user: whether Docker's DOCKER-USER chain has the forward's rule
+# ("none": Docker has no such chain, with its nftables backend).
+docker_user() {
+	local s
+	s=$(iptables -S DOCKER-USER 2>/dev/null) || { echo none; return 0; }
+	if printf '%s' "$s" | grep -- '--ctorigdstport 8098' | grep_q 'cairn:'; then echo yes; else echo no; fi
+}
+fw_reboot() { # the part after the boot
+	local r=""
+	for _ in $(seq 30); do
+		r=$(api -X POST "$base/api/v1/host/reboot")
+		printf '%s' "$r" | grep_q '"at"' && break
+		printf '%s' "$r" | grep_q '"host.reboot_busy"' || fw_fail "reboot: $r"
+		sleep 2
+	done
+	printf '%s' "$r" | grep_q '"at"' || fw_fail "reboot: $r"
+	step "the machine restarts (through the panel)"
+	echo "== NEXT reboot $1 $(cat /proc/sys/kernel/random/boot_id)"
+}
+
+section_firewall() {
+	local fw backend r id policy ip6 rule what refused
+	fw=$(api "$base/api/v1/firewall")
+	backend=$(printf '%s' "$fw" | json 'd["backend"] if d["enabled"] and d["loaded"] else ""')
+	case "$backend" in nftables | ufw | firewalld) ;; *) fw_fail "the installer did not switch the firewall on: $fw" ;; esac
+	printf '%s\n' "$backend" >/root/fw-backend
+	# Docker came with the engine section: the guard came with it.
+	[ "$(printf '%s' "$fw" | json 'd["dockerGuard"]["docker"], d["dockerGuard"]["active"], d["dockerGuard"].get("stale", False)')" = "True True False" ] ||
+		fw_fail "the guard after Docker's installation: $(printf '%s' "$fw" | json 'd["dockerGuard"]')"
+	nft list table inet cairn_docker >/dev/null 2>&1 || fw_fail "no table inet cairn_docker"
+	[ "$(systemctl is-enabled cairn-dockerguard.service)" = enabled ] || fw_fail "cairn-dockerguard.service is not enabled"
+	step "firewall on ($backend): the guard of the published ports (table inet cairn_docker) came with Docker, loaded at boot by cairn-dockerguard.service"
+
+	probe_image
+	docker network create cairn-fw-net >/dev/null || fw_fail "docker network create"
+	docker network create --ipv6 --subnet fd00:cafe::/64 cairn-fw-v6 >/dev/null || fw_fail "docker network create --ipv6"
+	fw_run cairn-fw-all -p 8095:80
+	fw_run cairn-fw-local -p 127.0.0.1:8097:80
+	fw_run cairn-fw-b --network cairn-fw-net
+	fw_run cairn-fw-v6 --network cairn-fw-v6 -p 8096:80
+	wait_local 8095
+	wait_local 8096
+	wait_local 8097
+	r=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.GlobalIPv6Address}}{{end}}' cairn-fw-v6)
+	curl -gs -m 5 "http://[$r]/" | grep_q 'Directory listing' || fw_fail "the container on the IPv6 network does not answer at $r"
+	ip6=$(cat /proc/sys/net/ipv6/conf/all/forwarding)
+	if [ "$ip6" != 1 ]; then
+		# The connections to the IPv6 network's published port from
+		# another host are routed: the test needs IPv6 forwarding.
+		sysctl -qw net.ipv6.conf.all.forwarding=1
+		ip6="switched on by the test"
+	else
+		ip6="on (Docker)"
+	fi
+	netns_up
+	! answers http://10.99.0.1:8095/ || fw_fail "8095 answers another host before it was opened"
+	! answers 'http://[fd00:99::1]:8095/' || fw_fail "8095 answers another host over IPv6 before it was opened"
+	! answers 'http://[fd00:99::1]:8096/' || fw_fail "8096 (an IPv6 network) answers another host over IPv6 before it was opened"
+	! answers http://10.99.0.1:8096/ || fw_fail "8096 answers another host before it was opened"
+	! answers http://10.99.0.1:8097/ || fw_fail "8097 (127.0.0.1 only) answers another host"
+	[ "$(exposure cairn-fw-all 8095)" = closed ] && [ "$(exposure cairn-fw-local 8097)" = local ] ||
+		fw_fail "the firewall page: 8095 $(exposure cairn-fw-all 8095), 8097 $(exposure cairn-fw-local 8097)"
+	[ "$(api "$base/api/v1/docker/exposure" | json 'len([p for p in d["ports"] if p["exposure"] == "closed"]) >= 3')" = True ] ||
+		fw_fail "the Docker page's exposure: $(api "$base/api/v1/docker/exposure")"
+	containers_work "with the ports closed"
+	step "published on every address (8095; 8096 on an IPv6 network, IPv6 forwarding $ip6) and on 127.0.0.1 (8097): none answers another host (IPv4 and IPv6); the firewall page says closed and local; this host reaches them, containers reach each other and out"
+
+	# Refused publishes, through the container routes (D2) where they are.
+	refused=""
+	for r in 22 "$port" 20000; do
+		id=$(start_job POST /api/v1/docker/containers "{\"image\":\"cairn-vm/probe:1\",\"name\":\"cairn-fw-bad\",\"command\":[\"sleep\",\"60\"],\"ports\":[{\"hostPort\":$r,\"containerPort\":80,\"protocol\":\"tcp\"}],\"start\":false}")
+		if [ -z "$id" ]; then
+			grep_q -E '"request.not_found"|404 page not found|"code":"not_found"' /root/answer || fw_fail "publishing $r: $(cat /root/answer)"
+			refused="skipped (no container routes in this build)"
+			break
+		fi
+		what=$(wait_job "$id")
+		case "$r:$what" in
+			"22:failed docker.port_ssh" | "$port:failed docker.port_panel" | "20000:failed docker.port_app_range") ;;
+			*) fw_fail "publishing $r ended $what" ;;
+		esac
+		refused="${refused:+$refused, }$r (${what#failed })"
+	done
+	docker rm -f cairn-fw-bad >/dev/null 2>&1 || true
+	step "publishing the SSH, panel and app ports: $refused"
+
+	# Opened from the firewall page: a rule of the container's, confirmed.
+	change POST /api/v1/firewall/docker/open '{"container":"cairn-fw-all","port":8095,"protocol":"tcp"}' "opening 8095"
+	answers http://10.99.0.1:8095/ || fw_fail "8095 does not answer another host once opened"
+	answers 'http://[fd00:99::1]:8095/' || fw_fail "8095 does not answer another host over IPv6 once opened"
+	! answers http://10.99.0.1:8097/ || fw_fail "8097 answers another host"
+	[ "$(exposure cairn-fw-all 8095)" = "open managed" ] || fw_fail "the firewall page once 8095 was opened: $(exposure cairn-fw-all 8095)"
+	rule=$(api "$base/api/v1/firewall" | json '[r["id"] for r in d["rules"] if r.get("owner") == "docker:container:cairn-fw-all" and r["ports"] == ["8095"]][0]') ||
+		fw_fail "no rule of docker:container:cairn-fw-all: $(api "$base/api/v1/firewall")"
+	change POST /api/v1/firewall/docker/open '{"container":"cairn-fw-v6","port":8096,"protocol":"tcp"}' "opening 8096"
+	answers 'http://[fd00:99::1]:8096/' || fw_fail "8096 (an IPv6 network) does not answer another host over IPv6 once opened"
+	answers http://10.99.0.1:8096/ || fw_fail "8096 does not answer another host once opened"
+	containers_work "with the ports open"
+	r=$(crun --rm cairn-vm/probe:1 curl -s -m 10 --retry 3 --retry-connrefused "http://$(host_ip):8095/" 2>&1 || true)
+	printf '%s' "$r" | grep_q 'Directory listing' || fw_fail "a container does not reach the opened port 8095 through this host's address: $r"
+	step "8095 and 8096 opened from the firewall page (rules of docker:container:cairn-fw-all and docker:container:cairn-fw-v6, confirmed): they answer another host over IPv4 and IPv6, and a container through this host's address; 8097 still does not"
+
+	# The same sources and blocked addresses as every other port.
+	r=$(api -X POST "$base/api/v1/firewall/addresses" -d '{"address":"10.99.0.2","action":"deny","note":"vm docker"}')
+	id=$(printf '%s' "$r" | json 'd["pending"]["id"]') || fw_fail "blocking 10.99.0.2: $r"
+	! answers http://10.99.0.1:8095/ || fw_fail "a blocked address reaches 8095"
+	answers 'http://[fd00:99::1]:8095/' || fw_fail "blocking 10.99.0.2 closed 8095 to fd00:99::2"
+	r=$(api -X POST "$base/api/v1/firewall/rollback" -d "{\"id\":\"$id\"}")
+	printf '%s' "$r" | grep_q '^{}' || fw_fail "rolling the block back: $r"
+	answers http://10.99.0.1:8095/ || fw_fail "8095 closed after the block was rolled back"
+	change PUT "/api/v1/firewall/rules/$rule" '{"action":"allow","protocol":"tcp","ports":["8095"],"sources":["fd00:99::2"]}' "limiting 8095"
+	! answers http://10.99.0.1:8095/ || fw_fail "8095 limited to fd00:99::2 answers 10.99.0.2"
+	answers 'http://[fd00:99::1]:8095/' || fw_fail "8095 limited to fd00:99::2 does not answer it"
+	[ "$(exposure cairn-fw-all 8095)" = "limited managed" ] || fw_fail "the firewall page with 8095 limited: $(exposure cairn-fw-all 8095)"
+	change PUT "/api/v1/firewall/rules/$rule" '{"action":"allow","protocol":"tcp","ports":["8095"],"sources":[]}' "8095 for every host"
+	answers http://10.99.0.1:8095/ || fw_fail "8095 does not answer 10.99.0.2 again"
+	step "8095 from a blocked address: not answered while the block waited (fd00:99::2 still was), again once it was rolled back; limited to fd00:99::2 on the rule: only that source"
+
+	change POST /api/v1/firewall/docker/close '{"container":"cairn-fw-all","port":8095,"protocol":"tcp"}' "closing 8095"
+	change POST /api/v1/firewall/docker/close '{"container":"cairn-fw-v6","port":8096,"protocol":"tcp"}' "closing 8096"
+	! answers http://10.99.0.1:8095/ || fw_fail "8095 answers another host once closed"
+	! answers 'http://[fd00:99::1]:8096/' || fw_fail "8096 answers another host over IPv6 once closed"
+	[ "$(exposure cairn-fw-all 8095)" = closed ] || fw_fail "the firewall page once 8095 was closed: $(exposure cairn-fw-all 8095)"
+	[ "$(api "$base/api/v1/firewall" | json 'len([r for r in d["rules"] if r.get("owner", "").startswith("docker:")])')" = 0 ] ||
+		fw_fail "rules of containers left: $(api "$base/api/v1/firewall")"
+	step "8095 and 8096 closed from the firewall page: they do not answer another host, their rules are gone"
+
+	# A port forward to another host, added after Docker switched IPv4
+	# forwarding on (and, with iptables, set FORWARD's policy to DROP).
+	[ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || fw_fail "Docker did not switch IPv4 forwarding on"
+	[ ! -e /var/lib/cairn-helper/firewall/ip-forward-on ] || fw_fail "the panel took IPv4 forwarding as its own before any forward"
+	policy=$(iptables -S FORWARD 2>/dev/null | sed -n 1p || true)
+	printf '%s\n' "${policy:-no iptables}" >/root/fw-policy
+	change POST /api/v1/firewall/forwards '{"protocol":"tcp","port":8098,"toAddress":"10.0.2.2","toPort":8080,"note":"vm docker"}' "forward 8098"
+	answers http://10.99.0.1:8098/ || fw_fail "the forward to another host does not answer, with Docker's \"$policy\""
+	r=$(docker_user)
+	case "$r" in
+		yes) [ "$(systemctl is-enabled cairn-docker-forward.service)" = enabled ] || fw_fail "cairn-docker-forward.service is not enabled" ;;
+		none) ;;
+		*) fw_fail "no rule of the forward in DOCKER-USER: $(iptables -S DOCKER-USER)" ;;
+	esac
+	step "a forward to another host (8098 to 10.0.2.2:8080) after Docker switched forwarding on (iptables: ${policy:-none}): it answers another host; its rule in DOCKER-USER: $r"
+	systemctl restart docker.service
+	for _ in $(seq 60); do systemctl is-active --quiet docker.service && break; sleep 1; done
+	docker start cairn-fw-all cairn-fw-local cairn-fw-b cairn-fw-v6 >/dev/null || fw_fail "starting the containers again"
+	wait_local 8095
+	[ "$(docker_user)" = "$r" ] || fw_fail "DOCKER-USER after Docker restarted: $(docker_user)"
+	answers http://10.99.0.1:8098/ || fw_fail "the forward does not answer after Docker restarted"
+	! answers http://10.99.0.1:8095/ || fw_fail "8095 answers another host after Docker restarted"
+	containers_work "after Docker restarted"
+	case "$backend" in
+		nftables) systemctl restart cairn-firewall.service; what="cairn-firewall.service restarted" ;;
+		ufw) ufw reload >/dev/null; what="ufw reloaded" ;;
+		firewalld)
+			systemctl restart firewalld.service
+			what="firewalld restarted"
+			;;
+	esac
+	# Docker puts its zone back into firewalld when that restarts.
+	for _ in $(seq 30); do
+		[ "$(crun --rm cairn-vm/probe:1 curl -s -m 5 -o /dev/null -w '%{http_code}' http://10.0.2.2:8080/ 2>/dev/null || true)" = 200 ] && break
+		sleep 2
+	done
+	nft list table inet cairn_docker >/dev/null 2>&1 || fw_fail "the guard went when the firewall restarted ($what)"
+	! answers http://10.99.0.1:8095/ || fw_fail "8095 answers another host after: $what"
+	for _ in $(seq 20); do answers http://10.99.0.1:8098/ && break; sleep 1; done
+	answers http://10.99.0.1:8098/ || fw_fail "the forward does not answer after: $what"
+	containers_work "after: $what"
+	step "Docker restarted, then $what: the guard and the forward's rule stay, 8095 stays closed, the forward and the containers work"
+	no_denials firewall
+	echo "== NEXT probe fw-closed 8095 8097 8098"
+}
+
+part_fw_closed() {
+	[ "$(outside 8095)" = 000 ] && [ "$(outside 8097)" = 000 ] ||
+		fw_fail "from outside the VM 8095 answered $(outside 8095), 8097 $(outside 8097) (want none)"
+	[ "$(outside 8098)" = 200 ] || fw_fail "from outside the VM the forward 8098 answered $(outside 8098), with Docker's $(cat /root/fw-policy)"
+	change POST /api/v1/firewall/docker/open '{"container":"cairn-fw-all","port":8095,"protocol":"tcp"}' "opening 8095"
+	step "from outside the VM: 8095 and 8097 closed, the forward 8098 answers; 8095 opened"
+	echo "== NEXT probe fw-opened 8095 8097"
+}
+
+part_fw_opened() {
+	[ "$(outside 8095)" = 200 ] || fw_fail "from outside the VM 8095 answered $(outside 8095) once opened"
+	[ "$(outside 8097)" = 000 ] || fw_fail "from outside the VM 8097 (127.0.0.1) answered $(outside 8097)"
+	change POST /api/v1/firewall/docker/close '{"container":"cairn-fw-all","port":8095,"protocol":"tcp"}' "closing 8095"
+	step "from outside the VM: 8095 answers once opened, 8097 does not; 8095 closed again"
+	docker update --restart unless-stopped cairn-fw-all cairn-fw-local cairn-fw-b cairn-fw-v6 >/dev/null || fw_fail "docker update"
+	fw_reboot fw-booted
+}
+
+part_fw_booted() {
+	local s u r
+	for _ in $(seq 120); do systemctl is-active --quiet docker.service && break; sleep 1; done
+	s="$(systemctl show cairn-dockerguard.service -p ActiveState --value) ($(systemctl show cairn-dockerguard.service -p SubState --value))"
+	[ "$s" = "active (exited)" ] || fw_fail "cairn-dockerguard.service after the reboot: $s"
+	nft list table inet cairn_docker >/dev/null 2>&1 || fw_fail "no guard after the reboot"
+	[ "$(api "$base/api/v1/firewall" | json 'd["dockerGuard"]["active"], d["dockerGuard"].get("stale", False)')" = "True False" ] ||
+		fw_fail "the guard's status after the reboot: $(api "$base/api/v1/firewall" | json 'd["dockerGuard"]')"
+	wait_local 8095
+	r=$(docker_user)
+	if [ "$r" != none ]; then
+		[ "$r" = yes ] || fw_fail "DOCKER-USER after the reboot lacks the forward's rule: $(iptables -S DOCKER-USER)"
+		u="$(systemctl show cairn-docker-forward.service -p ActiveState --value)"
+		[ "$u" = active ] || fw_fail "cairn-docker-forward.service after the reboot: $u"
+	fi
+	netns_up
+	sysctl -qw net.ipv6.conf.all.forwarding=1
+	! answers http://10.99.0.1:8095/ || fw_fail "8095 answers another host after the reboot"
+	answers http://10.99.0.1:8098/ || fw_fail "the forward does not answer another host after the reboot"
+	containers_work "after the reboot"
+	step "after the reboot: cairn-dockerguard.service $s loaded the guard before the containers came back (8095 closed to another host), the forward answers (its rule in DOCKER-USER: $r); IPv4 forwarding $(cat /proc/sys/net/ipv4/ip_forward), iptables $(iptables -S FORWARD 2>/dev/null | sed -n 1p || echo none)"
+	no_denials "firewall, after the reboot"
+	echo "== NEXT probe fw-final 8095 8098"
+}
+
+part_fw_final() {
+	local id
+	[ "$(outside 8095)" = 000 ] || fw_fail "from outside the VM 8095 answered $(outside 8095) after the reboot"
+	[ "$(outside 8098)" = 200 ] || fw_fail "from outside the VM the forward 8098 answered $(outside 8098) after the reboot"
+	step "from outside the VM after the reboot: 8095 closed, the forward 8098 answers"
+	id=$(api "$base/api/v1/firewall" | json '[f["id"] for f in d["forwards"] if f["port"] == 8098][0]') || fw_fail "the forward 8098 is gone"
+	change DELETE "/api/v1/firewall/forwards/$id" "" "removing forward 8098"
+	[ "$(docker_user)" != yes ] || fw_fail "the forward's rule stayed in DOCKER-USER"
+	docker rm -f cairn-fw-all cairn-fw-local cairn-fw-b cairn-fw-v6 >/dev/null
+	docker network rm cairn-fw-net cairn-fw-v6 >/dev/null
+	ip netns del cairn-probe 2>/dev/null || true
+	step "the forward removed (its rule in DOCKER-USER with it), the containers and networks too"
+	section_remove
+	echo "== PASS: ${PRETTY_NAME} (Docker: $(cat /root/docker-sections 2>/dev/null))"
+}
+
 # --- remove -----------------------------------------------------------------
 section_remove() {
 	local line origin gone=""
@@ -923,13 +1316,37 @@ no_denials() {
 	step "no SELinux denials for Docker or the panel ($1)"
 }
 
+# The arguments: sections, then perhaps a part of the firewall section
+# with what host.sh got from outside the VM.
+sections=() part="" probes=()
+args=("$@")
+for i in "${!args[@]}"; do
+	case "${args[$i]}" in
+		fw-closed | fw-opened | fw-booted | fw-final)
+			part=${args[$i]}
+			probes=("${args[@]:$((i + 1))}")
+			break
+			;;
+		*) sections+=("${args[$i]}") ;;
+	esac
+done
+if [ -n "$part" ]; then
+	panel_again
+	"part_${part//-/_}"
+	exit 0
+fi
 setup_panel
-sections=("$@")
 [ ${#sections[@]} -gt 0 ] || sections=("${SECTIONS[@]}")
+printf '%s\n' "${sections[*]}" >/root/docker-sections
 for s in "${sections[@]}"; do
-	[ "$s" != remove ] || continue
+	[ "$s" != remove ] && [ "$s" != firewall ] || continue
 	declare -F "section_$s" >/dev/null || fail "no section $s"
 	"section_$s"
 done
+if [[ " ${sections[*]} " == *" firewall "* ]]; then
+	# Goes on in parts (fw-closed ...), which end with "remove".
+	section_firewall
+	exit 0
+fi
 section_remove
 echo "== PASS: ${PRETTY_NAME} (Docker: ${sections[*]})"
