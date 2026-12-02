@@ -125,7 +125,6 @@ func run(cfgPath string, log *slog.Logger) error {
 	notifyStore := &notify.Store{DB: db, Box: box}
 	notifier := notify.New(notifyStore, messages, log)
 	bus.Subscribe(notifier.Handle)
-	go notifier.Run(ctx)
 
 	jobManager := &jobs.Manager{DB: db, Dir: filepath.Join(cfg.Paths.DataDir, "jobs"), Helper: helper, Events: bus, Log: log}
 	if err := jobManager.Init(ctx); err != nil {
@@ -172,6 +171,10 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err := settings.LoadBranding(ctx, db, filepath.Join(cfg.Paths.DataDir, "branding"), log); err != nil {
 		return err
 	}
+	// Messages start with the panel's title; the notifier sends nothing
+	// before it runs, and queued events wait in the outbox.
+	notifier.Panel = func() string { return settings.Branding().Title }
+	go notifier.Run(ctx)
 	authenticate := core.Authenticator(db)
 	// The secret entry path: without it, only API tokens get past the
 	// gate. The gate follows the config file, so that cairn reset-entry

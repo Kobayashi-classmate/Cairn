@@ -77,7 +77,7 @@
     "title": "面板外观",
     "description": "面板的名称和标识，对所有用户生效，登录页也会显示。",
     "sidebarTitle": "侧边栏标题",
-    "sidebarTitleHint": "显示在侧边栏顶部和登录页。留空则为 {name}。",
+    "sidebarTitleHint": "显示在侧边栏顶部、登录页和通知标题的开头。留空则为 {name}。",
     "saveTitle": "保存标题",
     "tabTitle": "浏览器标签页标题",
     "tabTitleHint": "浏览器标签页和书签中的名称。留空则与侧边栏标题相同。",

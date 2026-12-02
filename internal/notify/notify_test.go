@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -324,5 +325,41 @@ func TestEveryEventHasText(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Every message's title starts with the panel's title in brackets, Cairn
+// while none is set, and the e-mail signature names it too.
+func TestTitlesStartWithThePanelTitle(t *testing.T) {
+	catalog, err := i18n.NewCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &Notifier{Catalog: catalog, Host: "web1"}
+	for _, tc := range []struct {
+		panel func() string
+		name  string
+	}{
+		{nil, "Cairn"},
+		{func() string { return "" }, "Cairn"},
+		// A title is data, not part of the template.
+		{func() string { return "Ops {{.host}} <1>" }, "Ops {{.host}} <1>"},
+	} {
+		n.Panel = tc.panel
+		for _, typ := range events.Types {
+			for _, loc := range []string{"en", "zh-CN"} {
+				m := n.Render(loc, events.Event{Type: typ, Params: map[string]any{}})
+				if !strings.HasPrefix(m.Title, "["+tc.name+"] ") || m.Panel != tc.name {
+					t.Errorf("%s %s: title %q panel %q, want [%s]", loc, typ, m.Title, m.Panel, tc.name)
+				}
+			}
+		}
+	}
+	msg := string(buildMail(&mail.Address{Address: "cairn@example.com"}, []string{"ops@example.com"},
+		Message{Event: events.SystemTest, Title: "[Ops] x", Body: "b", Host: "web1", Panel: "Ops"}))
+	parts := strings.SplitN(msg, "\r\n\r\n", 2)
+	text, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(parts[1], "\r\n", ""))
+	if !strings.HasSuffix(string(text), "\n-- \nOps @ web1\n") {
+		t.Errorf("signature: %q", text)
 	}
 }

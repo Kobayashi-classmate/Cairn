@@ -31,8 +31,9 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   the title at the top of the sidebar (Cairn by default), the browser tab's
   title (by default the sidebar title) and a logo of their own (PNG or JPEG,
   at most 512 KiB and 1024 × 1024 pixels), which also becomes the tab's
-  icon. The sign-in and first-run pages show them too, and the changes are
-  audited.
+  icon. The sign-in and first-run pages show them too, notification and
+  e-mail titles start with the sidebar title instead of [Cairn], and the
+  changes are audited.
 - The browser tab shows an icon, the Cairn mark, when no logo of your own
   is set.
 

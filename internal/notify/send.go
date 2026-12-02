@@ -36,6 +36,8 @@ type Message struct {
 	Body   string         `json:"body"`
 	Params map[string]any `json:"params"`
 	Host   string         `json:"host"` // panel host name, to tell servers apart
+	// Panel is the panel's title, which starts Title ("[Panel] ...").
+	Panel string `json:"panel"`
 }
 
 // Sender delivers a message on one channel. Errors are short technical
@@ -142,7 +144,11 @@ func buildMail(from *mail.Address, to []string, m Message) []byte {
 	hdr("Content-Transfer-Encoding", "base64")
 	hdr("X-Cairn-Event", m.Event)
 	b.WriteString("\r\n")
-	body := base64.StdEncoding.EncodeToString([]byte(m.Body + "\n\n-- \nCairn @ " + m.Host + "\n"))
+	panel := m.Panel
+	if panel == "" {
+		panel = DefaultPanel
+	}
+	body := base64.StdEncoding.EncodeToString([]byte(m.Body + "\n\n-- \n" + panel + " @ " + m.Host + "\n"))
 	for len(body) > 76 {
 		b.WriteString(body[:76] + "\r\n")
 		body = body[76:]

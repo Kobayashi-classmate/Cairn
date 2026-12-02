@@ -23,6 +23,9 @@ const (
 	pollInterval = 5 * time.Second
 )
 
+// DefaultPanel names the panel in messages while no title is set.
+const DefaultPanel = "Cairn"
+
 // backoff is the wait after the n-th failed attempt (1-based).
 var backoff = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute, 30 * time.Minute, time.Hour}
 
@@ -33,6 +36,10 @@ type Notifier struct {
 	Senders map[string]Sender
 	Log     *slog.Logger
 	Host    string
+	// Panel returns the panel's title (the sidebar title an administrator
+	// set), which starts every message's title; nil or "" means Cairn. Set
+	// it before Run.
+	Panel func() string
 
 	wake chan struct{}
 	now  func() time.Time
@@ -200,6 +207,8 @@ func (n *Notifier) Render(locale string, e events.Event) Message {
 		data[k] = v
 	}
 	data["host"] = n.Host
+	panel := n.panel()
+	data["panel"] = panel
 	// Codes inside parameters are translated too, so a message never shows
 	// a raw identifier in another language.
 	if a, ok := e.Params["action"].(string); ok {
@@ -215,10 +224,21 @@ func (n *Notifier) Render(locale string, e events.Event) Message {
 		data["title"] = title
 	}
 	return Message{
-		Event: e.Type, Level: string(e.Level), TS: e.TS, Params: e.Params, Host: n.Host,
+		Event: e.Type, Level: string(e.Level), TS: e.TS, Params: e.Params, Host: n.Host, Panel: panel,
 		Title: n.Catalog.T(locale, "notify."+e.Type+".title", data),
 		Body:  n.Catalog.T(locale, "notify."+e.Type+".body", data),
 	}
+}
+
+// panel is the name that starts message titles: the panel's title, or
+// Cairn.
+func (n *Notifier) panel() string {
+	if n.Panel != nil {
+		if p := n.Panel(); p != "" {
+			return p
+		}
+	}
+	return DefaultPanel
 }
 
 // Test sends a system.test message on one channel right away and records
