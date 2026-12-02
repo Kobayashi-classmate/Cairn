@@ -79,6 +79,18 @@ Then open that link, create the administrator and follow the first-run wizard (t
 > [!IMPORTANT]
 > **Keep the panel's address.** A new installation hides the panel behind a random entry address, `https://<server>:<port>/<entry>`: every other address answers a plain 404. A browser that opened it keeps access for 12 hours by default, so bookmark the address or save it in a password manager. `sudo cairn panel-url` prints it again on the server.
 
+Lost access? On the server's console:
+
+| Lost | Command |
+|---|---|
+| The panel's address | `sudo cairn panel-url` |
+| Your password | `sudo cairn reset-password` |
+| Your two-step device and recovery codes | `sudo cairn reset-2fa` |
+| The page, after a panel certificate browsers refuse | `sudo cairn reset-panel-cert` |
+| The panel or SSH behind the firewall | `sudo cairn-helper firewall panel-open`, `sudo cairn-helper firewall ssh-open` |
+
+`cairn -h` lists every command, and `cairn <command> -h` its flags.
+
 Options of `install.sh`:
 
 | Option | Effect |

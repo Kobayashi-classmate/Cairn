@@ -79,6 +79,18 @@ curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.1.0
 > [!IMPORTANT]
 > **记下面板的地址。** 新装的面板藏在一个随机的安全入口后面：`https://<服务器>:<端口>/<入口>`，其他地址一律返回 404。打开过这个地址的浏览器默认保持访问 12 小时，所以请把它加入书签或存进密码管理器。忘了可以在服务器上用 `sudo cairn panel-url` 再查。
 
+进不去了？在服务器的控制台上：
+
+| 丢了什么 | 命令 |
+|---|---|
+| 面板的地址 | `sudo cairn panel-url` |
+| 密码 | `sudo cairn reset-password` |
+| 两步验证的设备和恢复码 | `sudo cairn reset-2fa` |
+| 换了浏览器不接受的面板证书后打不开页面 | `sudo cairn reset-panel-cert` |
+| 被防火墙挡在外面的面板或 SSH | `sudo cairn-helper firewall panel-open`、`sudo cairn-helper firewall ssh-open` |
+
+`cairn -h` 列出所有命令，`cairn <命令> -h` 列出该命令的参数。
+
 `install.sh` 的选项：
 
 | 选项 | 作用 |

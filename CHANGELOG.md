@@ -8,6 +8,23 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ## [Unreleased]
 
+### Added
+
+- The account menu shows the panel's version and links to its source code
+  (the release's tag on GitHub).
+
+### Changed
+
+- The sign-in and first-run pages no longer name the software or its
+  version: the version and the license moved to the account menu, and the
+  password hint no longer names the console command (the README lists the
+  commands for lost access).
+- A new self-signed certificate covers only localhost, the host name, the
+  loopback addresses and the name you give it, no longer every address of
+  the server, which anyone connecting could read. Regenerating it under
+  Settings › General › Panel certificate suggests the address the browser
+  opened the panel at. Existing certificates stay until regenerated.
+
 ## [0.1.0-rc.3] - 2026-12-02
 
 ### Added
