@@ -4,93 +4,80 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/Kobayashi-classmate/Cairn/internal/execx"
 )
 
-// On a host, the module tree the helper's sandbox hides is looked at by
-// modinfo in a unit of its own that can read it; only what modinfo says
-// decides, since systemd-run exits 1 on its own failures too.
-func TestDockerIptablesCompatUnit(t *testing.T) {
-	modinfo := filepath.Join(t.TempDir(), "modinfo")
-	if err := os.WriteFile(modinfo, nil, 0o600); err != nil {
+// On EL the RPM database tells whether the running kernel's packages have
+// xt_addrtype: the helper's sandbox hides the module tree. EL 9 has it in
+// kernel-modules-core; EL 10 only in kernel-modules-extra, which may be
+// there for a newer kernel not yet booted.
+func TestDockerIptablesCompatRPM(t *testing.T) {
+	const running = "6.12.0-264.16.1.el10_3.x86_64"
+	release := filepath.Join(t.TempDir(), "osrelease")
+	if err := os.WriteFile(release, []byte(running+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldRun, oldSystemd, oldPaths, oldLoaded := dbRun, systemdRunning, modinfoPaths, xtAddrtypeLoaded
-	t.Cleanup(func() {
-		dbRun, systemdRunning, modinfoPaths, xtAddrtypeLoaded = oldRun, oldSystemd, oldPaths, oldLoaded
-	})
-	xtAddrtypeLoaded = filepath.Join(t.TempDir(), "xt_addrtype")
-	unitRetryWait = time.Millisecond
-	systemdRunning = func() bool { return true }
-	modinfoPaths = []string{filepath.Join(t.TempDir(), "none"), modinfo}
-	var args []string
-	var res execx.Result
-	var result error
-	dbRun = func(_ context.Context, c execx.Cmd) (execx.Result, error) {
-		if c.Name != "systemd-run" {
-			return execx.Result{}, nil // stopping the unit after a failure
+	oldQuery, oldLoaded, oldRelease := queryCommand, xtAddrtypeLoaded, osReleasePath
+	t.Cleanup(func() { queryCommand, xtAddrtypeLoaded, osReleasePath = oldQuery, oldLoaded, oldRelease })
+	xtAddrtypeLoaded, osReleasePath = filepath.Join(t.TempDir(), "xt_addrtype"), release
+	var known bool
+	var providers string
+	var calls []string
+	queryCommand = func(_ context.Context, name string, args ...string) (string, error) {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		switch {
+		case name == "rpm" && args[len(args)-1] == "kernel-core-uname-r = "+running:
+			if !known {
+				return "", errors.New("no package provides kernel-core-uname-r")
+			}
+			return "kernel-core-6.12.0-264.16.1.el10_3.x86_64\n", nil
+		case name == "rpm" && args[len(args)-1] == "kmod(xt_addrtype.ko)":
+			if providers == "" {
+				return "no package provides kmod(xt_addrtype.ko)\n", errors.New("exit status 1")
+			}
+			return providers, nil
 		}
-		args = append([]string{c.Name}, c.Args...)
-		return res, result
+		t.Fatalf("unexpected command %s %v", name, args)
+		return "", nil
 	}
-	d := &Docker{Log: slog.New(slog.DiscardHandler)}
+	d := &Docker{Software: &Software{Manager: "dnf"}, Log: slog.New(slog.DiscardHandler)}
 	for _, tc := range []struct {
-		name   string
-		stdout string
-		err    error
-		want   bool
+		name      string
+		known     bool
+		providers string
+		want      bool
 	}{
-		{"a module", "/lib/modules/5.14.0-611.el9.x86_64/kernel/net/netfilter/xt_addrtype.ko.xz\n", nil, true},
-		{"built in", "(builtin)\n", nil, true},
-		{"not there", "", &execx.ExitError{Name: "systemd-run", ExitCode: 1, Stderr: "modinfo: ERROR: Module xt_addrtype not found.\n"}, false},
-		// systemd-run's own failure, or a module tree that could not be
-		// read: no answer, Docker's default stays.
-		{"systemd-run failed", "", &execx.ExitError{Name: "systemd-run", ExitCode: 1, Stderr: "Failed to start transient service unit\n"}, true},
-		{"no module tree", "", &execx.ExitError{Name: "systemd-run", ExitCode: 1,
-			Stderr: "modinfo: ERROR: could not open moddep file '/lib/modules/x/modules.dep.bin'\nmodinfo: ERROR: Module xt_addrtype not found.\n"}, true},
+		{"EL 9: in kernel-modules-core", true, "5.14.0-611.el9.x86_64\n" + running + "\n", true},
+		{"EL 10: only for the kernel not yet booted", true, "6.12.0-264.22.1.el10_3.x86_64\n", false},
+		{"EL 10: nowhere", true, "", false},
+		{"a kernel the RPM database does not know", false, "", true},
 	} {
-		res, result = execx.Result{Stdout: []byte(tc.stdout)}, tc.err
+		known, providers = tc.known, tc.providers
 		if got := d.iptablesCompat(context.Background()); got != tc.want {
 			t.Errorf("%s: %v", tc.name, got)
 		}
 	}
-	cmd := strings.Join(args, " ")
-	if !strings.HasPrefix(cmd, "systemd-run ") || strings.Contains(cmd, "ProtectKernelModules") ||
-		!strings.Contains(cmd, "--property=DynamicUser=yes") || !strings.HasSuffix(cmd, modinfo+" -F filename xt_addrtype") {
-		t.Fatalf("command: %s", cmd)
+	// Loaded already: nothing to ask.
+	if err := os.WriteFile(xtAddrtypeLoaded, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	// systemd reloading right after the packages: tried again.
-	calls := 0
-	dbRun = func(_ context.Context, c execx.Cmd) (execx.Result, error) {
-		if c.Name != "systemd-run" {
-			return execx.Result{}, nil
-		}
-		calls++
-		if calls < 3 {
-			return execx.Result{}, &execx.ExitError{Name: "systemd-run", ExitCode: 1, Stderr: "Failed to start transient service unit: Connection reset by peer\n"}
-		}
-		return execx.Result{}, &execx.ExitError{Name: "systemd-run", ExitCode: 1, Stderr: "modinfo: ERROR: Module xt_addrtype not found.\n"}
+	calls = nil
+	known, providers = true, ""
+	if !d.iptablesCompat(context.Background()) || calls != nil {
+		t.Fatalf("loaded: %v", calls)
 	}
-	if d.iptablesCompat(context.Background()) || calls != 3 {
-		t.Fatalf("after a reset: %d calls", calls)
+	// Debian and Ubuntu: their kernels have it; the RPM database is not
+	// asked.
+	if err := os.Remove(xtAddrtypeLoaded); err != nil {
+		t.Fatal(err)
 	}
-	// It gives up after a few: no answer.
-	calls = -100
-	if !d.iptablesCompat(context.Background()) || calls != -95 {
-		t.Fatalf("giving up: %d", calls)
-	}
-
-	// No modinfo at all: no answer either.
-	modinfoPaths = []string{filepath.Join(t.TempDir(), "none")}
-	args = nil
-	if !d.iptablesCompat(context.Background()) || args != nil {
-		t.Fatalf("without modinfo: %v", args)
+	d.Software.Manager = "apt"
+	if !d.iptablesCompat(context.Background()) || calls != nil {
+		t.Fatalf("apt: %v", calls)
 	}
 }

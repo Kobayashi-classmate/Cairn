@@ -37,10 +37,6 @@ type unitRun struct {
 	CredentialEnv map[string]string
 	// Properties are more unit properties ("ReadWritePaths=/srv/x").
 	Properties []string
-	// ReadModules leaves the kernel's module tree readable (unitBase hides
-	// it with ProtectKernelModules); loading modules stays refused by the
-	// rest of the sandbox (no capabilities for a dynamic user).
-	ReadModules bool
 }
 
 // unitCredDir keeps the credential files while their unit starts
@@ -78,13 +74,7 @@ func runInUnit(ctx context.Context, u unitRun) (execx.Result, error) {
 	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=" + unit,
 		// A backstop: the unit stops even if systemd-run is killed.
 		fmt.Sprintf("--property=RuntimeMaxSec=%d", int((timeout+time.Minute)/time.Second))}
-	props := make([]string, 0, len(unitBase)+len(u.Properties)+2)
-	for _, p := range unitBase {
-		if u.ReadModules && strings.HasPrefix(p, "ProtectKernelModules=") {
-			continue
-		}
-		props = append(props, p)
-	}
+	props := append([]string{}, unitBase...)
 	switch {
 	case u.DynamicUser:
 		props = append(props, "DynamicUser=yes")

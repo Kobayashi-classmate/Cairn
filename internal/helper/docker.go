@@ -90,72 +90,43 @@ const dockerSysctlConf = "/etc/sysctl.d/60-cairn-docker.conf"
 // EL 10 moved them into kernel-modules-extra, which is not installed by
 // default; installing it would bring a newer kernel along and need a
 // reboot, so there the engine makes its rules with nftables instead
-// (Docker 29, still marked experimental by Docker). The helper's own
-// sandbox hides the module tree (ProtectKernelModules), so modinfo looks
-// in a unit of its own. When that cannot tell, Docker's default stays.
+// (Docker 29, still marked experimental by Docker). The helper's sandbox
+// hides the module tree (ProtectKernelModules), so on EL the RPM database
+// answers: the kernel packages provide kmod(<module>.ko), per kernel
+// version. Debian's and Ubuntu's kernels always have the module. When it
+// cannot tell (a kernel the RPM database does not know), Docker's
+// default stays.
 func (d *Docker) iptablesCompat(ctx context.Context) bool {
 	if _, err := os.Stat(filepath.Join(d.Root, xtAddrtypeLoaded)); err == nil { //nolint:gosec // G703: a fixed path below the test root.
 		return true
 	}
-	if d.Root != "" || !systemdRunning() {
+	if d.Root != "" || d.Software == nil || d.Software.Manager != "dnf" {
 		return iptablesCompatFiles(d.Root)
 	}
-	modinfo := ""
-	for _, p := range modinfoPaths {
-		if _, err := os.Stat(p); err == nil {
-			modinfo = p
-			break
-		}
-	}
-	if modinfo == "" {
-		d.Log.Warn("docker: no modinfo to tell whether iptables' extensions are there")
+	rel, err := os.ReadFile(osReleasePath)
+	if err != nil {
 		return true
 	}
-	// Only what modinfo says counts: systemd-run exits 1 on its own
-	// failures as well. Right after the engine's packages are in, systemd
-	// may still be reloading (the packages' scriptlets, a new SELinux
-	// policy) and drop the request to start the unit: it is tried again.
-	var res execx.Result
-	var err error
-	for try := 0; ; try++ {
-		res, err = runInUnit(ctx, unitRun{Cmd: execx.Cmd{Name: modinfo, Args: []string{"-F", "filename", "xt_addrtype"}, Timeout: 30 * time.Second},
-			DynamicUser: true, ReadModules: true})
-		var ee *execx.ExitError
-		if try >= 4 || err == nil || !errors.As(err, &ee) || !strings.Contains(ee.Stderr, "Failed to start transient service unit") {
-			break
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(unitRetryWait):
-		}
-	}
-	out := strings.TrimSpace(string(res.Stdout))
-	stderr := string(res.Stderr)
-	var ee *execx.ExitError
-	if errors.As(err, &ee) {
-		stderr += ee.Stderr
-	}
-	switch {
-	case err == nil && (strings.Contains(out, "xt_addrtype") || strings.Contains(out, "(builtin)")):
+	running := strings.TrimSpace(string(rel))
+	if _, err := queryCommand(ctx, "rpm", "-q", "--whatprovides", "kernel-core-uname-r = "+running); err != nil {
+		d.Log.Warn("docker: the running kernel is not in the RPM database; Docker keeps its iptables rules", "kernel", running)
 		return true
-	case strings.Contains(stderr, "moddep"):
-		// The module tree could not be read: no answer.
-	case strings.Contains(stderr, "xt_addrtype not found"):
-		return false
 	}
-	d.Log.Warn("docker: cannot tell whether iptables' extensions are there", "err", err, "out", out, "stderr", strings.TrimSpace(stderr))
-	return true
+	out, _ := queryCommand(ctx, "rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}\\n", "--whatprovides", "kmod(xt_addrtype.ko)")
+	for _, l := range strings.Split(out, "\n") {
+		if strings.TrimSpace(l) == running {
+			return true
+		}
+	}
+	return false
 }
 
-// unitRetryWait is the pause before starting a unit again that systemd
-// refused while it reloaded (tests shorten it).
-var unitRetryWait = 3 * time.Second
-
-// xtAddrtypeLoaded is there while the module is loaded (tests replace it).
-var xtAddrtypeLoaded = "/sys/module/xt_addrtype"
-
-// modinfoPaths are where modinfo may be (tests replace them).
-var modinfoPaths = []string{"/usr/sbin/modinfo", "/sbin/modinfo", "/usr/bin/modinfo", "/bin/modinfo"}
+// xtAddrtypeLoaded is there while the module is loaded, osReleasePath
+// names the running kernel (tests replace them).
+var (
+	xtAddrtypeLoaded = "/sys/module/xt_addrtype"
+	osReleasePath    = "/proc/sys/kernel/osrelease"
+)
 
 // iptablesCompatFiles is iptablesCompat from the running kernel's module
 // lists below root (no module tree to look in, a container: true).
