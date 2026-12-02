@@ -12,6 +12,18 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 - The account menu shows the panel's version and links to its source code
   (the release's tag on GitHub).
+- Docker Engine in the software catalog: Docker's own repository on every
+  supported release, pinned to its major version (29), and the
+  distribution's docker.io where it maintains a line (Ubuntu 29, Debian 13
+  26). The Compose and Buildx plugins come with it, and an engine the panel
+  installs rotates container logs from the start.
+- A Docker page, starting with the engine: its version, source and state;
+  start, stop and restart; registry mirrors, log rotation and live restore
+  (checked with `dockerd --validate`, the previous file put back if Docker
+  does not start); and logins to private registries. Docker is managed by
+  administrators only, since access to it is access to root; operators and
+  auditors can view it. On a server locked with `root_access = "never"`,
+  the panel refuses containers that would reach root on the host.
 
 ### Changed
 
@@ -24,6 +36,11 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   the server, which anyone connecting could read. Regenerating it under
   Settings › General › Panel certificate suggests the address the browser
   opened the panel at. Existing certificates stay until regenerated.
+
+### Fixed
+
+- On Enterprise Linux, software whose packages state an epoch of 0 is no
+  longer reported as a version mismatch after it is installed.
 
 ## [0.1.0-rc.3] - 2026-12-02
 
