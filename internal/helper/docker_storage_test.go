@@ -164,7 +164,7 @@ func (s *storeEngine) withNetworks() {
 	s.answer("GET /networks", 200, testNetworks)
 	s.answer("GET /containers/json", 200, testContainers)
 	// The list leaves the aliases out; a container's details have them.
-	s.answer("GET /containers/c1"+strings.Repeat("a", 62)+"/json", 200, map[string]any{"NetworkSettings": map[string]any{"Networks": map[string]any{
+	s.answer("GET /containers/c1"+strings.Repeat("a", 62)+"/json", 200, map[string]any{"State": map[string]any{"Status": "running"}, "NetworkSettings": map[string]any{"Networks": map[string]any{
 		"shop_default": map[string]any{"Aliases": []string{"web"}}}}})
 	for _, n := range testNetworks {
 		s.answer("GET /networks/"+n["Name"].(string), 200, n)

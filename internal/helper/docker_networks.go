@@ -132,7 +132,15 @@ func withAliases(ctx context.Context, c *docker.Client, refs []ctrRefs) {
 		if len(refs[i].NetworkSettings.Networks) == 0 {
 			continue
 		}
-		var detail ctrRefs
+		// Only the endpoints: a container's details have its state as an
+		// object, where the list has a word.
+		var detail struct {
+			NetworkSettings struct {
+				Networks map[string]struct {
+					Aliases []string `json:"Aliases"`
+				} `json:"Networks"`
+			} `json:"NetworkSettings"`
+		}
 		if err := c.GetJSON(ctx, "/containers/"+refs[i].ID+"/json", nil, &detail); err != nil {
 			continue // gone meanwhile: listed without aliases
 		}
