@@ -118,12 +118,12 @@ const ActionSetCloud = "config.set_cloud"
 type SetCloudRequest struct {
 	Enabled bool   `json:"enabled"`
 	BaseURL string `json:"baseUrl"`
-	Channel string `json:"channel"`
+	Channel string `json:"channel"` // auto | stable | beta
 }
 
 // Validate implements the helper's request validation hook.
 func (r SetCloudRequest) Validate() error {
-	if r.Channel != "stable" && r.Channel != "beta" {
+	if !config.ValidChannel(r.Channel) {
 		return &Error{Code: "validation.invalid", Params: map[string]any{"field": "channel", "rule": "enum"}}
 	}
 	u, err := url.Parse(r.BaseURL)

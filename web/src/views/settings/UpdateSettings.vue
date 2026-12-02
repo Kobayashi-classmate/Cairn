@@ -21,6 +21,7 @@ import { confirmAction } from '@/composables/useConfirmDialog'
 import { pickLocalized } from '@/i18n'
 import { errorMessage } from '@/i18n/errors'
 import { formatDate } from '@/i18n/format'
+import { channelLabel } from '@/settings/channel'
 import { useSessionStore } from '@/stores/session'
 
 // Online update of the panel itself. Installing is not a regular job: the
@@ -164,10 +165,6 @@ function reasonText(reason: string): string {
   return te(key) ? t(key) : t('updates.reason.unknown', { reason })
 }
 
-function channelText(channel: string): string {
-  return te(`updates.channel.${channel}`) ? t(`updates.channel.${channel}`) : channel
-}
-
 /** An interrupted update can be tried again unless its version got installed after all. */
 const canRetry = computed(
   () => canManage.value && job.value?.state === 'interrupted' && !!job.value.version && job.value.version !== status.value?.current,
@@ -209,7 +206,7 @@ function reload() {
     <KeyValueList v-else>
       <KeyValueRow :label="t('updates.current')" mono>{{ status.current }}</KeyValueRow>
       <KeyValueRow :label="t('common.field.channel')">
-        {{ channelText(status.channel) }}
+        {{ channelLabel(status.channel, status.effectiveChannel) }}
         <RouterLink :to="{ name: 'settings-cloud' }" class="text-detail text-link underline underline-offset-2 hover:no-underline tap-y">
           {{ t('updates.changeChannel') }}
         </RouterLink>

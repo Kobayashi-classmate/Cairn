@@ -45,7 +45,10 @@ export interface UpdateJob {
 
 export interface UpdateStatus {
   current: string
+  /** The channel as chosen: auto, stable or beta. */
   channel: string
+  /** The channel updates come from now: stable or beta (what auto stands for). */
+  effectiveChannel: string
   status: 'up_to_date' | 'available' | 'unavailable'
   reason: string
   latest: ReleaseInfo | null

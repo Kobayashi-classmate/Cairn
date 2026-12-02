@@ -22,8 +22,13 @@
     "unknown": "Updates are unavailable ({reason})."
   },
   "channel": {
+    "auto": "Automatic",
     "stable": "Stable",
     "beta": "Beta"
+  },
+  "channelAuto": {
+    "stable": "Automatic (now: stable)",
+    "beta": "Automatic (now: beta)"
   },
   "job": {
     "running": "Installing version {version}…",

@@ -122,7 +122,7 @@ func TestUpdateStartVerifiesEverything(t *testing.T) {
 	for version, want := range map[string]string{
 		"9.9.9":        helperapi.CodeUpdateNotAvailable, // not in the index
 		"0.1.0":        helperapi.CodeUpdateNotAvailable, // not newer
-		"0.3.0-beta.1": helperapi.CodeUpdateNotAvailable, // beta while on stable
+		"0.3.0-beta.1": helperapi.CodeUpdateNotAvailable, // beta, while auto on a stable release means stable
 	} {
 		if _, err := env.u.Start(ctx, version); code(err) != want {
 			t.Errorf("%s: want %s, got %v", version, want, err)
@@ -183,6 +183,40 @@ func TestUpdateRefusals(t *testing.T) {
 	_ = config.Save(beta.cfgPath, cfg, 0o640, -1, -1)
 	if _, err := beta.u.Start(ctx, "0.3.0-beta.1"); err != nil {
 		t.Fatalf("beta channel should accept the beta release: %v", err)
+	}
+}
+
+// The auto channel (the default) follows the running version: a
+// pre-release takes beta releases, a stable release only stable ones. A
+// channel chosen by hand decides on its own.
+func TestUpdateAutoChannel(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		channel, running string
+		beta             bool // 0.3.0-beta.1 may be installed
+	}{
+		{config.ChannelAuto, "0.1.0-rc.1", true},
+		{config.ChannelAuto, "0.1.0", false},
+		{config.ChannelStable, "0.1.0-rc.1", false},
+		{config.ChannelBeta, "0.1.0", true},
+	} {
+		env := newUpdateEnv(t, false)
+		env.u.Version = tc.running
+		cfg, _ := config.Load(env.cfgPath)
+		if cfg.Cloud.Channel != config.ChannelAuto {
+			t.Fatalf("default channel %q", cfg.Cloud.Channel)
+		}
+		cfg.Cloud.Channel = tc.channel
+		if err := config.Save(env.cfgPath, cfg, 0o640, -1, -1); err != nil {
+			t.Fatal(err)
+		}
+		_, err := env.u.Start(ctx, "0.3.0-beta.1")
+		switch {
+		case tc.beta && err != nil:
+			t.Errorf("%s on %s: beta release refused: %v", tc.channel, tc.running, err)
+		case !tc.beta && code(err) != helperapi.CodeUpdateNotAvailable:
+			t.Errorf("%s on %s: beta release not refused: %v", tc.channel, tc.running, err)
+		}
 	}
 }
 

@@ -182,14 +182,16 @@ func (c *Client) FetchAnnouncements(ctx context.Context, notOlderThan int64) (*A
 	return &a, nil
 }
 
-// channelIncludes reports whether a subscriber of channel receives r:
-// the beta channel receives stable releases too.
-func channelIncludes(channel, r string) bool {
+// ChannelIncludes reports whether a panel on channel is offered a release
+// of channel r: the beta channel receives stable releases too. channel is
+// the effective one, stable or beta (config.Cloud.EffectiveChannel).
+func ChannelIncludes(channel, r string) bool {
 	return r == "stable" || (channel == "beta" && r == "beta")
 }
 
 // Latest returns the newest release above current for the channel that has
-// a package for format/arch, or nil.
+// a package for format/arch, or nil. channel is the effective one, stable
+// or beta (config.Cloud.EffectiveChannel).
 func (r *Releases) Latest(current semver.Version, channel, format, arch string) (*Release, *Package) {
 	var best *Release
 	var bestPkg *Package
@@ -197,7 +199,7 @@ func (r *Releases) Latest(current semver.Version, channel, format, arch string) 
 	for i := range r.Releases {
 		rel := &r.Releases[i]
 		v, err := semver.Parse(rel.Version)
-		if err != nil || !channelIncludes(channel, rel.Channel) || semver.Compare(v, current) <= 0 {
+		if err != nil || !ChannelIncludes(channel, rel.Channel) || semver.Compare(v, current) <= 0 {
 			continue
 		}
 		pkg := rel.Package(format, arch)

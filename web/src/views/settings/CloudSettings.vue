@@ -4,7 +4,14 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { LoaderCircle } from '@lucide/vue'
 import { isStepUpRequired } from '@/api/client'
-import { CLOUD_CHANNELS, fetchCloudSettings, saveCloudSettings, type CloudChannel, type CloudSettings } from '@/api/settings'
+import {
+  CLOUD_CHANNELS,
+  fetchCloudSettings,
+  saveCloudSettings,
+  type CloudChannel,
+  type CloudSettings,
+  type EffectiveChannel,
+} from '@/api/settings'
 import Card from '@/components/common/Card.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import Notice from '@/components/common/Notice.vue'
@@ -17,6 +24,7 @@ import { Switch } from '@/components/ui/switch'
 import { isHttpsUrl } from '@/forms/rules'
 import { errorMessage, validationMessage } from '@/i18n/errors'
 import { notifySuccess } from '@/lib/notify'
+import { channelLabel } from '@/settings/channel'
 import { useSessionStore } from '@/stores/session'
 import SettingRow from './SettingRow.vue'
 import SettingRows from './SettingRows.vue'
@@ -30,9 +38,11 @@ const session = useSessionStore()
 
 const canManage = computed(() => session.can('settings.manage'))
 const saved = ref<CloudSettings | null>(null)
-const form = reactive({ enabled: true, baseUrl: '', channel: 'stable' as string })
+const form = reactive({ enabled: true, baseUrl: '', channel: 'auto' as string })
 /** The address of the official service. */
 const officialUrl = ref('')
+/** What the automatic channel stands for on the installed version. */
+const autoChannel = ref<EffectiveChannel | undefined>()
 /**
  * Whether the address field is shown although it holds the official
  * address: asked for, or being edited (it must not vanish under the
@@ -49,8 +59,9 @@ const error = ref<unknown>(null)
 async function load() {
   loadError.value = null
   try {
-    const { defaultBaseUrl, ...settings } = await fetchCloudSettings()
+    const { defaultBaseUrl, autoChannel: auto, effectiveChannel: _effective, ...settings } = await fetchCloudSettings()
     officialUrl.value = defaultBaseUrl
+    autoChannel.value = auto
     saved.value = settings
     Object.assign(form, settings)
     urlOpen.value = false
@@ -62,7 +73,7 @@ async function load() {
 onMounted(load)
 
 const channelOptions = computed<SelectOption[]>(() =>
-  CLOUD_CHANNELS.map((value) => ({ value, label: t(`updates.channel.${value}`) })),
+  CLOUD_CHANNELS.map((value) => ({ value, label: channelLabel(value, autoChannel.value) })),
 )
 
 const changed = computed(
@@ -186,7 +197,7 @@ function useOfficial() {
             v-model="form.channel"
             :options="channelOptions"
             :disabled="!canManage || saving"
-            class="w-full @lg:w-48"
+            class="w-full @lg:w-56"
           />
         </SettingRow>
       </SettingRows>

@@ -287,7 +287,7 @@ func (m *Module) refreshReleases(ctx context.Context) {
 		return
 	}
 	m.kvSet(ctx, "cloud.releases.generated", strconv.FormatInt(idx.GeneratedAt, 10))
-	rel, _ := idx.Latest(*cur, cfg.Channel, m.Format, m.Arch)
+	rel, _ := idx.Latest(*cur, cfg.EffectiveChannel(m.Version), m.Format, m.Arch)
 	if rel == nil {
 		m.setStatus("up_to_date", "", nil)
 		return
@@ -381,13 +381,14 @@ type latestInfo struct {
 }
 
 type updatesResponse struct {
-	Current   string              `json:"current"`
-	Channel   string              `json:"channel"`
-	Status    string              `json:"status"`
-	Reason    string              `json:"reason"`
-	Latest    *latestInfo         `json:"latest"`
-	CheckedAt int64               `json:"checkedAt"`
-	Job       helperapi.UpdateJob `json:"job"`
+	Current          string              `json:"current"`
+	Channel          string              `json:"channel"`          // as configured: auto | stable | beta
+	EffectiveChannel string              `json:"effectiveChannel"` // where updates come from now: stable | beta
+	Status           string              `json:"status"`
+	Reason           string              `json:"reason"`
+	Latest           *latestInfo         `json:"latest"`
+	CheckedAt        int64               `json:"checkedAt"`
+	Job              helperapi.UpdateJob `json:"job"`
 }
 
 func (m *Module) job(ctx context.Context) helperapi.UpdateJob {
@@ -402,8 +403,10 @@ func (m *Module) updates(r *http.Request) updatesResponse {
 	ctx := r.Context()
 	job := m.job(ctx)
 	m.auditFinished(r, job)
+	cfg := m.Settings.Get()
 	m.mu.Lock()
-	resp := updatesResponse{Current: m.Version, Channel: m.Settings.Get().Channel, Status: m.status, Reason: m.reason, CheckedAt: m.checkedAt, Job: job}
+	resp := updatesResponse{Current: m.Version, Channel: cfg.Channel, EffectiveChannel: cfg.EffectiveChannel(m.Version),
+		Status: m.status, Reason: m.reason, CheckedAt: m.checkedAt, Job: job}
 	if m.latest != nil {
 		resp.Latest = &latestInfo{Version: m.latest.Version, PublishedAt: m.latest.PublishedAt, Security: m.latest.Security, Notes: m.latest.Notes}
 	}
@@ -498,20 +501,25 @@ func (m *Module) applyUpdate(w http.ResponseWriter, r *http.Request) error {
 type cloudSettings struct {
 	Enabled bool   `json:"enabled"`
 	BaseURL string `json:"baseUrl"`
-	Channel string `json:"channel"`
+	Channel string `json:"channel"` // auto | stable | beta
 }
 
 // cloudView is the cloud settings as read, with the official address: the
-// page names it rather than showing it while it is the one in use.
+// page names it rather than showing it while it is the one in use. It says
+// which channel updates come from now (stable or beta) and what the auto
+// channel stands for on the running version, so that the page need not
+// work that out.
 type cloudView struct {
 	cloudSettings
-	DefaultBaseURL string `json:"defaultBaseUrl"`
+	DefaultBaseURL   string `json:"defaultBaseUrl"`
+	EffectiveChannel string `json:"effectiveChannel"`
+	AutoChannel      string `json:"autoChannel"`
 }
 
 func (m *Module) getCloud(w http.ResponseWriter, _ *http.Request) error {
 	c := m.Settings.Get()
 	return api.WriteJSON(w, http.StatusOK, cloudView{cloudSettings: cloudSettings{Enabled: c.Enabled, BaseURL: c.BaseURL, Channel: c.Channel},
-		DefaultBaseURL: config.DefaultCloudURL})
+		DefaultBaseURL: config.DefaultCloudURL, EffectiveChannel: c.EffectiveChannel(m.Version), AutoChannel: config.AutoChannel(m.Version)})
 }
 
 func (m *Module) setCloud(w http.ResponseWriter, r *http.Request) error {

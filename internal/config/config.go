@@ -18,6 +18,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/i18n"
+	"github.com/Kobayashi-classmate/Cairn/internal/semver"
 )
 
 // DefaultPath is the location of the configuration file.
@@ -149,10 +150,51 @@ func RandomEntry() (string, error) {
 type Cloud struct {
 	Enabled bool   `toml:"enabled"`
 	BaseURL string `toml:"base_url"`
-	Channel string `toml:"channel"` // stable | beta
+	// Channel is the update channel: ChannelAuto (the default), or
+	// ChannelStable or ChannelBeta as an administrator chose it. Save
+	// leaves auto out of the file (see Save).
+	Channel string `toml:"channel,omitempty"`
 	// TrustedKeys adds ed25519 public keys (base64) to the built-in release
 	// keys, for self-hosted mirrors and tests.
 	TrustedKeys []string `toml:"trusted_keys"`
+}
+
+// Update channels. The signed release index lists every release as stable
+// or beta (a pre-release); a panel on the beta channel is offered both.
+const (
+	// ChannelAuto follows the running version: beta while it is a
+	// pre-release (0.1.0-rc.2), stable once it is a stable release.
+	ChannelAuto   = "auto"
+	ChannelStable = "stable"
+	ChannelBeta   = "beta"
+)
+
+// ValidChannel reports whether s is an update channel the configuration
+// accepts.
+func ValidChannel(s string) bool {
+	return s == ChannelAuto || s == ChannelStable || s == ChannelBeta
+}
+
+// EffectiveChannel returns the channel that a panel running version takes
+// its updates from: stable or beta as chosen; for auto, beta while version
+// is a pre-release and stable otherwise.
+func (c Cloud) EffectiveChannel(version string) string {
+	if c.Channel != ChannelAuto {
+		return c.Channel
+	}
+	return AutoChannel(version)
+}
+
+// AutoChannel returns what ChannelAuto stands for on version. Development
+// builds are pre-releases as well (0.0.0-dev without a version from the
+// Makefile, 0.0.0-dev.g<commit> or 0.1.0-rc.2-3-g<commit> with one), so auto
+// means beta there. A version that does not parse counts as stable; such a
+// build is not offered updates at all.
+func AutoChannel(version string) string {
+	if v, err := semver.Parse(version); err == nil && len(v.Pre) > 0 {
+		return ChannelBeta
+	}
+	return ChannelStable
 }
 
 // DefaultCloudURL serves the signed feed until the Cairn cloud is online.
@@ -183,7 +225,7 @@ func Default() Config {
 		Server:   Server{Listen: "0.0.0.0:28443"},
 		UI:       UI{DefaultLocale: i18n.Default},
 		Paths:    Paths{DataDir: "/var/lib/cairn", HelperSocket: "/run/cairn/helper.sock"},
-		Cloud:    Cloud{Enabled: true, BaseURL: DefaultCloudURL, Channel: "stable"},
+		Cloud:    Cloud{Enabled: true, BaseURL: DefaultCloudURL, Channel: ChannelAuto},
 		Security: Security{RootAccess: "panel"},
 	}
 }
@@ -239,8 +281,8 @@ func (c Config) Validate() error {
 		// The value is a secret: the error does not repeat it.
 		return fmt.Errorf("config: security.entry: %w", &EntryError{Rule: EntryRuleFormat})
 	}
-	if c.Cloud.Channel != "stable" && c.Cloud.Channel != "beta" {
-		return fmt.Errorf("config: cloud.channel %q must be stable or beta", c.Cloud.Channel)
+	if !ValidChannel(c.Cloud.Channel) {
+		return fmt.Errorf("config: cloud.channel %q must be auto, stable or beta", c.Cloud.Channel)
 	}
 	return ValidateCloudURL(c.Cloud.BaseURL)
 }
@@ -249,9 +291,17 @@ const header = "# SPDX-License-Identifier: AGPL-3.0-only\n# Cairn configuration.
 
 // Save writes c to path atomically (temporary file, fsync, rename) with the
 // given mode and ownership. Pass uid or gid -1 to leave it unchanged.
+//
+// The auto update channel is written as no channel at all: it is the
+// default, and a version from before it (0.1.0-rc.2 and older), installed
+// again over this one, would refuse to start on a value it does not know.
+// Without the key it reads its own default, stable.
 func Save(path string, c Config, mode fs.FileMode, uid, gid int) error {
 	if err := c.Validate(); err != nil {
 		return err
+	}
+	if c.Cloud.Channel == ChannelAuto {
+		c.Cloud.Channel = ""
 	}
 	body, err := toml.Marshal(c)
 	if err != nil {

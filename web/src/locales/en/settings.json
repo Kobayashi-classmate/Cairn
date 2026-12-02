@@ -218,7 +218,7 @@
     "view": "View"
   },
   "cloud": {
-    "channelHint": "Which releases the panel offers to install.",
+    "channelHint": "Which releases the panel offers to install. Automatic follows the installed version: beta while a pre-release is installed, stable otherwise.",
     "discard": "Discard changes",
     "official": "Official (default)",
     "changeUrl": "Change address",

@@ -243,7 +243,9 @@ func (u *Updater) Start(ctx context.Context, version string) (helperapi.UpdateJo
 	if err != nil || semver.Compare(target, current) <= 0 {
 		return helperapi.UpdateJob{}, apiErr(helperapi.CodeUpdateNotAvailable, "not newer than the running version")
 	}
-	if rel.Channel != "stable" && (rel.Channel != "beta" || cfg.Cloud.Channel != "beta") {
+	// The auto channel follows the version that runs now, as the panel's
+	// own check does.
+	if !cloud.ChannelIncludes(cfg.Cloud.EffectiveChannel(u.Version), rel.Channel) {
 		return helperapi.UpdateJob{}, apiErr(helperapi.CodeUpdateNotAvailable, "release is not on the configured channel")
 	}
 	pkg := rel.Package(u.Format, u.Arch)

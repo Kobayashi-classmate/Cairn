@@ -124,3 +124,144 @@ func TestLoadEntry(t *testing.T) {
 		t.Fatalf("after save: %+v %v", c.Security, err)
 	}
 }
+
+func TestUpdateChannels(t *testing.T) {
+	for _, s := range []string{ChannelAuto, ChannelStable, ChannelBeta} {
+		if !ValidChannel(s) {
+			t.Errorf("%q refused", s)
+		}
+	}
+	for _, s := range []string{"", "nightly", "Beta", "auto "} {
+		if ValidChannel(s) {
+			t.Errorf("%q accepted", s)
+		}
+	}
+
+	// What auto stands for: beta on a pre-release, stable otherwise.
+	for version, want := range map[string]string{
+		"0.1.0-rc.2":   ChannelBeta,
+		"v0.1.0-rc.1":  ChannelBeta,
+		"0.2.0-beta.1": ChannelBeta,
+		"0.1.0":        ChannelStable,
+		"v1.2.3":       ChannelStable,
+		// A hyphen in the build metadata makes no pre-release.
+		"1.2.3+build-1": ChannelStable,
+		// Development builds: without a version from the Makefile
+		// (buildinfo's default), and with one from git describe.
+		"0.0.0-dev":                   ChannelBeta,
+		"0.0.0-dev.g19d645d":          ChannelBeta,
+		"0.1.0-rc.2-3-g19d645d-dirty": ChannelBeta,
+		"0.1.0-3-g19d645d":            ChannelBeta,
+		// No release version at all.
+		"8772440-dirty": ChannelStable,
+		"dev":           ChannelStable,
+		"":              ChannelStable,
+	} {
+		if got := AutoChannel(version); got != want {
+			t.Errorf("AutoChannel(%q) = %s, want %s", version, got, want)
+		}
+	}
+
+	// A channel chosen by hand stays as it is, whatever the version.
+	for _, tc := range []struct{ channel, version, want string }{
+		{ChannelAuto, "0.1.0-rc.2", ChannelBeta},
+		{ChannelAuto, "0.1.0", ChannelStable},
+		{ChannelAuto, "0.0.0-dev", ChannelBeta},
+		{ChannelStable, "0.1.0-rc.2", ChannelStable},
+		{ChannelStable, "0.1.0", ChannelStable},
+		{ChannelBeta, "0.1.0", ChannelBeta},
+		{ChannelBeta, "0.1.0-rc.2", ChannelBeta},
+	} {
+		if got := (Cloud{Channel: tc.channel}).EffectiveChannel(tc.version); got != tc.want {
+			t.Errorf("%s on %s: %s, want %s", tc.channel, tc.version, got, tc.want)
+		}
+	}
+
+	// Validation of the whole configuration.
+	for _, s := range []string{ChannelAuto, ChannelStable, ChannelBeta} {
+		c := Default()
+		c.Cloud.Channel = s
+		if err := c.Validate(); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+	for _, s := range []string{"", "nightly"} {
+		c := Default()
+		c.Cloud.Channel = s
+		if err := c.Validate(); err == nil {
+			t.Errorf("%q accepted", s)
+		}
+	}
+}
+
+func TestLoadSaveChannel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func() string {
+		t.Helper()
+		c, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Cloud.Channel
+	}
+	if Default().Cloud.Channel != ChannelAuto {
+		t.Fatalf("default channel %q", Default().Cloud.Channel)
+	}
+	// A first install writes no [cloud] section: auto.
+	write("[server]\nlisten = \"0.0.0.0:28443\"\n\n[security]\nentry = \"mp5nwpv8atey\"\n")
+	if got := load(); got != ChannelAuto {
+		t.Fatalf("first install: %q", got)
+	}
+	// A channel in the file, as earlier versions saved it or someone
+	// wrote it, is kept as it is.
+	for _, s := range []string{ChannelStable, ChannelBeta, ChannelAuto} {
+		write("[cloud]\nenabled = true\nchannel = \"" + s + "\"\n")
+		if got := load(); got != s {
+			t.Fatalf("channel %s: %q", s, got)
+		}
+	}
+	for _, s := range []string{"nightly", ""} {
+		write("[cloud]\nchannel = \"" + s + "\"\n")
+		if _, err := Load(path); err == nil {
+			t.Fatalf("channel %q accepted", s)
+		}
+	}
+
+	// Saved, auto leaves no channel in the file (a version from before
+	// auto then reads its default, stable, instead of refusing to start);
+	// the others are written.
+	c := Default()
+	if err := Save(path, c, 0o600, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(path)
+	if strings.Contains(string(body), "channel") {
+		t.Fatalf("auto written to the file:\n%s", body)
+	}
+	if got := load(); got != ChannelAuto {
+		t.Fatalf("auto after save: %q", got)
+	}
+	if c.Cloud.Channel != ChannelAuto {
+		t.Fatal("Save changed the caller's configuration")
+	}
+	for _, s := range []string{ChannelStable, ChannelBeta} {
+		c.Cloud.Channel = s
+		if err := Save(path, c, 0o600, -1, -1); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := os.ReadFile(path)
+		if !strings.Contains(string(body), "channel = '"+s+"'") {
+			t.Fatalf("%s not written:\n%s", s, body)
+		}
+		if got := load(); got != s {
+			t.Fatalf("%s after save: %q", s, got)
+		}
+	}
+}

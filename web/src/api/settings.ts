@@ -32,8 +32,14 @@ export async function setStepUp(enabled: boolean): Promise<{ enabled: boolean }>
   return answer
 }
 
-export type CloudChannel = 'stable' | 'beta'
-export const CLOUD_CHANNELS: readonly CloudChannel[] = ['stable', 'beta']
+/**
+ * The update channel as chosen. `auto` (the default) follows the installed
+ * version: beta while it is a pre-release, stable otherwise.
+ */
+export type CloudChannel = 'auto' | 'stable' | 'beta'
+export const CLOUD_CHANNELS: readonly CloudChannel[] = ['auto', 'stable', 'beta']
+/** A channel releases come from: what `auto` stands for is one of these. */
+export type EffectiveChannel = 'stable' | 'beta'
 
 /** Where the panel downloads signed public data (messages, release information). */
 export interface CloudSettings {
@@ -46,6 +52,10 @@ export interface CloudSettings {
 /** The cloud settings as read, with the address of the official service. */
 export interface CloudSettingsView extends CloudSettings {
   defaultBaseUrl: string
+  /** The channel updates come from now. */
+  effectiveChannel: EffectiveChannel
+  /** What `auto` stands for on the installed version. */
+  autoChannel: EffectiveChannel
 }
 
 export function fetchCloudSettings(): Promise<CloudSettingsView> {

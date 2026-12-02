@@ -22,8 +22,13 @@
     "unknown": "暂时无法更新（{reason}）。"
   },
   "channel": {
+    "auto": "自动",
     "stable": "稳定版",
     "beta": "测试版"
+  },
+  "channelAuto": {
+    "stable": "自动（当前：稳定版）",
+    "beta": "自动（当前：测试版）"
   },
   "job": {
     "running": "正在安装版本 {version}…",

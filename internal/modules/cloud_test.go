@@ -182,10 +182,55 @@ func TestCloudMessagesAndUpdates(t *testing.T) {
 	}
 }
 
+// The auto channel (the default) follows the running version: beta while
+// it is a pre-release, stable once it is a stable release. A channel set
+// by hand stays.
+func TestCloudUpdatesAutoChannel(t *testing.T) {
+	e := newEnv(t)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	now := time.Now().Unix()
+	deb := []cloud.Package{{Format: "deb", Arch: "amd64", URL: "https://example.com/cairn.deb", SHA256: strings.Repeat("a", 64)}}
+	feed := signedFeed(t, priv, map[string]any{
+		cloud.AnnouncementsFile: cloud.Announcements{Type: "cairn.announcements", GeneratedAt: now},
+		cloud.ReleasesFile: cloud.Releases{Type: "cairn.releases", GeneratedAt: now, Releases: []cloud.Release{
+			{Version: "0.1.0-rc.2", Channel: "beta", Packages: deb},
+			{Version: "0.1.0-rc.3", Channel: "beta", Packages: deb},
+		}},
+	})
+	admin := e.setupAdmin("admin")
+	check := func(version, channel, effective, latest string) {
+		t.Helper()
+		e.cloud.Version = version
+		c := config.Default().Cloud
+		c.BaseURL, c.TrustedKeys, c.Channel = feed.URL, []string{base64.StdEncoding.EncodeToString(pub)}, channel
+		e.cloud.Settings = cloudsvc.NewSettings(c)
+		r := admin.expect(admin.do("POST", "/api/v1/updates/check", nil), 200, "")
+		got, _ := r.body["latest"].(map[string]any)
+		if r.body["channel"] != channel || r.body["effectiveChannel"] != effective || (latest == "") != (got == nil) ||
+			(got != nil && got["version"] != latest) {
+			t.Fatalf("%s on %s: %v", channel, version, r.body)
+		}
+		s := admin.expect(admin.do("GET", "/api/v1/settings/cloud", nil), 200, "")
+		if s.body["channel"] != channel || s.body["effectiveChannel"] != effective || s.body["autoChannel"] != config.AutoChannel(version) {
+			t.Fatalf("settings, %s on %s: %v", channel, version, s.body)
+		}
+	}
+	check("0.1.0-rc.2", config.ChannelAuto, "beta", "0.1.0-rc.3")
+	check("0.1.0-rc.2", config.ChannelStable, "stable", "")
+	check("0.1.0-rc.2", config.ChannelBeta, "beta", "0.1.0-rc.3")
+	// Updated to a stable release, auto goes back to stable.
+	check("0.1.0", config.ChannelAuto, "stable", "")
+	check("0.1.0", config.ChannelBeta, "beta", "")
+	if config.AutoChannel("0.1.0-rc.2") != "beta" || config.AutoChannel("0.1.0") != "stable" {
+		t.Fatal("AutoChannel")
+	}
+}
+
 func TestCloudSettings(t *testing.T) {
 	e := newEnv(t)
 	admin := e.setupAdmin("admin")
-	if r := admin.expect(admin.do("GET", "/api/v1/settings/cloud", nil), 200, ""); r.body["baseUrl"] != config.DefaultCloudURL || r.body["defaultBaseUrl"] != config.DefaultCloudURL || r.body["enabled"] != true {
+	if r := admin.expect(admin.do("GET", "/api/v1/settings/cloud", nil), 200, ""); r.body["baseUrl"] != config.DefaultCloudURL || r.body["defaultBaseUrl"] != config.DefaultCloudURL || r.body["enabled"] != true ||
+		r.body["channel"] != "auto" || r.body["effectiveChannel"] != "stable" || r.body["autoChannel"] != "stable" {
 		t.Fatalf("defaults: %v", r.body)
 	}
 	admin.elevate("")
@@ -196,8 +241,18 @@ func TestCloudSettings(t *testing.T) {
 	admin.expect(admin.do("PUT", "/api/v1/settings/cloud", map[string]any{"enabled": true, "baseUrl": "https://mirror.example/feed", "channel": "nightly"}), 400, "validation.invalid")
 	admin.expect(admin.do("PUT", "/api/v1/settings/cloud", map[string]any{"enabled": false, "baseUrl": "https://mirror.example/feed", "channel": "beta"}), 204, "")
 	if r := admin.do("GET", "/api/v1/settings/cloud", nil); r.body["channel"] != "beta" || r.body["enabled"] != false ||
-		r.body["baseUrl"] != "https://mirror.example/feed" || r.body["defaultBaseUrl"] != config.DefaultCloudURL {
+		r.body["baseUrl"] != "https://mirror.example/feed" || r.body["defaultBaseUrl"] != config.DefaultCloudURL ||
+		r.body["effectiveChannel"] != "beta" || r.body["autoChannel"] != "stable" {
 		t.Fatalf("after update: %v", r.body)
+	}
+	// Back to automatic: the helper is asked for auto, which follows the
+	// running version (0.1.0, stable).
+	admin.expect(admin.do("PUT", "/api/v1/settings/cloud", map[string]any{"enabled": false, "baseUrl": "https://mirror.example/feed", "channel": "auto"}), 204, "")
+	if req := string(e.helper.requests[helperapi.ActionSetCloud]); !strings.Contains(req, `"channel":"auto"`) {
+		t.Fatalf("helper request: %s", req)
+	}
+	if r := admin.do("GET", "/api/v1/updates", nil); r.body["channel"] != "auto" || r.body["effectiveChannel"] != "stable" {
+		t.Fatalf("updates after auto: %v", r.body)
 	}
 	if r := admin.do("POST", "/api/v1/updates/check", nil); r.body["reason"] != "cloud_disabled" {
 		t.Fatalf("disabled cloud: %v", r.body)
