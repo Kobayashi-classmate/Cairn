@@ -40,6 +40,7 @@
 | **证书** | ACME 签发（Let's Encrypt、ZeroSSL、Google Trust Services 或自定义 CA），HTTP-01，或经 Cloudflare、DNSPod、阿里云、华为云、Route 53、GoDaddy、火山引擎、西部数码、RFC 2136 做 DNS-01；也可以上传；自动续期，网站和面板自己都能用 |
 | **软件** | nginx、PHP 及其扩展、MariaDB、MySQL、PostgreSQL、Redis、Valkey、Node.js、Python、Go、Java（Temurin）、.NET。来自发行版的软件源或上游官方软件源，锁定确切版本；运行时按各项目官方的校验值核对。安装时从不卸掉别的软件包 |
 | **数据库** | MariaDB 或 MySQL、PostgreSQL、Redis 或 Valkey：库、用户和授权、远程访问、转储和恢复，以及 Redis 的键浏览器 |
+| **Docker** | 从 Docker 官方或发行版的软件源安装 Docker 引擎；容器（日志、资源、终端）、镜像、带版本记录的 Compose 项目、网络、数据卷和清理；对外发布的端口服从面板防火墙。能访问 Docker 就等于拿到 root，所以只有管理员能管理；锁定的服务器拒绝能拿到主机 root 的容器 |
 | **文件和终端** | 文件管理器，支持断点续传、在线编辑、压缩解压、回收站和从网址下载；Web 终端，可以保存常用命令，也能在任意目录打开 |
 | **任务、日志、备份** | 基于 systemd timer 的计划任务；系统日志、网站日志和 SSH 登录记录；网站、数据库和目录备份到本地或 S3 兼容存储，可选 age 加密，按日、周、月规则保留 |
 | **防火墙和 SSH** | 在 nftables、firewalld 或 ufw 上管理端口规则、信任和封禁的地址、端口转发，没有确认的修改 60 秒后回滚；SSH 设置、公钥、端口和会话，以及限制谁能访问 SSH 和面板 |
@@ -141,7 +142,7 @@ sudo apt purge cairn      # 连配置和数据一起删除，但保留本地备�
 sudo dnf remove cairn     # Rocky Linux、AlmaLinux、RHEL：保留配置和数据
 ```
 
-卸载 Cairn 不会碰网站：网站的文件、账号、单元（`cairn-app-*`）和 server 配置，数据库，从面板安装的软件，网站要用的文件（`/etc/nginx/cairn`，nginx.org 的 nginx 在 `nginx.conf` 里会 include 它；`/var/lib/cairn-acme`、`/opt/cairn/runtimes`），以及 firewalld 或 ufw 里的规则都会留下，网站照常运行。证书不再自动续期。系统账号 `cairn` 和 `cairn-unpack` 也会留下；面板为安装软件添加的软件源同样留下（`/etc/apt/sources.list.d`、`/etc/apt/keyrings`、`/etc/apt/preferences.d` 里的 `cairn-*` 文件，或者 `/etc/yum.repos.d` 里的 `cairn-*.repo` 及其在 `/etc/pki/rpm-gpg` 里的公钥 `RPM-GPG-KEY-cairn-*`）。
+卸载 Cairn 不会碰网站：网站的文件、账号、单元（`cairn-app-*`）和 server 配置，数据库，从面板安装的软件，网站要用的文件（`/etc/nginx/cairn`，nginx.org 的 nginx 在 `nginx.conf` 里会 include 它；`/var/lib/cairn-acme`、`/opt/cairn/runtimes`），Docker 及其容器和 Compose 项目（`/srv/docker`），以及 firewalld 或 ufw 里的规则都会留下，网站照常运行。证书不再自动续期。系统账号 `cairn` 和 `cairn-unpack` 也会留下；面板为安装软件添加的软件源同样留下（`/etc/apt/sources.list.d`、`/etc/apt/keyrings`、`/etc/apt/preferences.d` 里的 `cairn-*` 文件，或者 `/etc/yum.repos.d` 里的 `cairn-*.repo` 及其在 `/etc/pki/rpm-gpg` 里的公钥 `RPM-GPG-KEY-cairn-*`）。
 
 <details>
 <summary><b>每条命令保留什么，以及怎样删掉其余内容</b></summary>
@@ -154,7 +155,7 @@ sudo dnf remove cairn     # Rocky Linux、AlmaLinux、RHEL：保留配置和数�
 | 本地备份和数据库转储（`/var/lib/cairn/backups`） | 保留 | **保留**（设置 `CAIRN_PURGE_BACKUPS=1` 时删除） | 保留 |
 | 助手进程的状态（`/var/lib/cairn-helper`：备份计划及其存储桶设置、证书、更新包） | 保留 | 删除 | 保留 |
 | 计划任务（`/etc/cairn-cron`、`cairn-cron-*` 单元） | 保留，已停止 | 删除 | 保留，已停止 |
-| Cairn 的防火墙（nftables 表 `cairn` 和 `cairn_forward`、`/etc/cairn-firewall`） | 表在重启前仍然生效，文件保留 | 删除 | 同 `apt remove` |
+| Cairn 的防火墙（nftables 表 `cairn`、`cairn_forward` 和 `cairn_docker`、`/etc/cairn-firewall`，单元 `cairn-dockerguard` 和 `cairn-docker-forward`） | 表在重启前仍然生效，文件保留 | 删除 | 同 `apt remove` |
 | 面板和应用端口的端口防护（`cairn-appguard.service`、nftables 表 `cairn_appguard`） | 停止，删除它的表；应用照常运行 | 连同它的 drop-in 一起删除 | 同 `apt remove` |
 | 终端配色脚本（`/etc/profile.d/cairn-term.sh`，只在面板的终端里起作用） | 保留 | 删除 | 删除（改动过的保留为 `.rpmsave`） |
 
@@ -166,7 +167,7 @@ sudo dnf remove cairn     # Rocky Linux、AlmaLinux、RHEL：保留配置和数�
 ```sh
 sudo rm -rf /etc/cairn-cron /etc/systemd/system/cairn-cron-*.service /etc/systemd/system/cairn-cron-*.timer
 sudo systemctl daemon-reload
-sudo nft delete table inet cairn; sudo nft delete table inet cairn_forward; sudo nft delete table inet cairn_appguard
+sudo nft delete table inet cairn; sudo nft delete table inet cairn_forward; sudo nft delete table inet cairn_docker; sudo nft delete table inet cairn_appguard
 sudo rm -rf /etc/systemd/system/cairn-appguard.service.d
 sudo rm -rf /var/lib/cairn-helper /var/lib/cairn-unpack /etc/cairn-firewall /etc/sysctl.d/60-cairn-forward.conf
 # 保留应用网站的环境变量文件（/etc/cairn/apps）和备份；
@@ -181,7 +182,7 @@ sudo find /var/lib/cairn -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {}
 
 已有设计，尚未实现：
 
-- Docker、应用商店、WordPress 管理
+- 应用商店、WordPress 管理；面板的数据库和缓存改在 Docker 里运行
 - AI 只通过 API 接入（云厂商的服务或你自己部署的推理引擎）：AI 网关、运维助手和 MCP 服务端；Cairn 不会自带模型
 - 监控告警、更多通知渠道、安全中心、WAF、日志分析、邮局、FTP 和 SFTP 账号、DNS 解析记录、迁移工具
 - 节点管理：一个面板管理其他面板，每台服务器仍然可以从自己的地址管理

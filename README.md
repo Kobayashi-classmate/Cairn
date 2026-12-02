@@ -40,6 +40,7 @@ English | [简体中文](README.zh-CN.md)
 | **Certificates** | ACME (Let's Encrypt, ZeroSSL, Google Trust Services or your own CA) by HTTP-01 or DNS-01 through Cloudflare, DNSPod, Alibaba Cloud, Huawei Cloud, Route 53, GoDaddy, Volcengine, West.cn or RFC 2136; uploaded certificates; automatic renewal, for the sites and for the panel |
 | **Software** | nginx, PHP and its extensions, MariaDB, MySQL, PostgreSQL, Redis, Valkey, Node.js, Python, Go, Java (Temurin), .NET. From the distribution's repositories or the official upstream ones, exact versions pinned, runtimes checked against the projects' official checksums. An install never removes other packages |
 | **Databases** | MariaDB or MySQL, PostgreSQL, Redis or Valkey: databases, users and grants, remote access, dumps and restores, a key browser for Redis |
+| **Docker** | Docker Engine from Docker's or the distribution's repository; containers with logs, resources and a terminal; images, Compose projects with versions, networks, volumes and cleanup; published ports follow the panel's firewall. Access to Docker is access to root, so it is managed by administrators only, and a locked server refuses containers that would reach root on the host |
 | **Files and terminal** | A file manager with resumable uploads, an editor, archives, a trash and downloads from a URL; a web terminal with saved commands, also opened in any folder |
 | **Tasks, logs, backups** | Scheduled tasks on systemd timers; the system journal, site logs and SSH sign-ins; backups of sites, databases and folders to local disk or S3-compatible storage, optionally encrypted with age, with daily, weekly and monthly retention |
 | **Firewall and SSH** | Port rules, trusted and blocked addresses and port forwards on nftables, firewalld or ufw, rolled back after 60 seconds unless confirmed; SSH settings, keys, port and sessions, and limits on who may reach SSH and the panel |
@@ -141,7 +142,7 @@ sudo apt purge cairn      # also deletes them, except local backups
 sudo dnf remove cairn     # Rocky Linux, AlmaLinux, RHEL: keeps configuration and data
 ```
 
-Removing Cairn never touches the websites: their files, accounts, units (`cairn-app-*`) and server blocks, the databases, the software installed from the panel, the files the sites use (`/etc/nginx/cairn`, which the `nginx.conf` of nginx.org's nginx includes, `/var/lib/cairn-acme`, `/opt/cairn/runtimes`) and the rules in firewalld or ufw all stay, and the sites keep running. Certificates are no longer renewed. The `cairn` and `cairn-unpack` system accounts stay as well, and so do the package repositories the panel added for software (the `cairn-*` files in `/etc/apt/sources.list.d`, `/etc/apt/keyrings` and `/etc/apt/preferences.d`, or `cairn-*.repo` in `/etc/yum.repos.d` with its key `RPM-GPG-KEY-cairn-*` in `/etc/pki/rpm-gpg`).
+Removing Cairn never touches the websites: their files, accounts, units (`cairn-app-*`) and server blocks, the databases, the software installed from the panel, the files the sites use (`/etc/nginx/cairn`, which the `nginx.conf` of nginx.org's nginx includes, `/var/lib/cairn-acme`, `/opt/cairn/runtimes`), Docker with its containers and Compose projects (`/srv/docker`) and the rules in firewalld or ufw all stay, and the sites keep running. Certificates are no longer renewed. The `cairn` and `cairn-unpack` system accounts stay as well, and so do the package repositories the panel added for software (the `cairn-*` files in `/etc/apt/sources.list.d`, `/etc/apt/keyrings` and `/etc/apt/preferences.d`, or `cairn-*.repo` in `/etc/yum.repos.d` with its key `RPM-GPG-KEY-cairn-*` in `/etc/pki/rpm-gpg`).
 
 <details>
 <summary><b>What each command keeps, and deleting the rest</b></summary>
@@ -154,7 +155,7 @@ Removing Cairn never touches the websites: their files, accounts, units (`cairn-
 | Local backups and database dumps (`/var/lib/cairn/backups`) | kept | **kept** (removed with `CAIRN_PURGE_BACKUPS=1`) | kept |
 | Helper state (`/var/lib/cairn-helper`: backup plans with their bucket settings, certificates, update packages) | kept | removed | kept |
 | Scheduled tasks (`/etc/cairn-cron`, `cairn-cron-*` units) | kept, stopped | removed | kept, stopped |
-| Cairn's firewall (nftables tables `cairn` and `cairn_forward`, `/etc/cairn-firewall`) | tables stay loaded until reboot, files kept | removed | as with `apt remove` |
+| Cairn's firewall (nftables tables `cairn`, `cairn_forward` and `cairn_docker`, `/etc/cairn-firewall`, the units `cairn-dockerguard` and `cairn-docker-forward`) | tables stay loaded until reboot, files kept | removed | as with `apt remove` |
 | The port guard of the panel's and the apps' ports (`cairn-appguard.service`, nftables table `cairn_appguard`) | stopped, its table deleted; the apps keep running | removed, with its drop-in | as with `apt remove` |
 | Terminal colours (`/etc/profile.d/cairn-term.sh`, which acts only in the panel's terminal) | kept | removed | removed (kept as `.rpmsave` if you changed it) |
 
@@ -166,7 +167,7 @@ Removing Cairn never touches the websites: their files, accounts, units (`cairn-
 ```sh
 sudo rm -rf /etc/cairn-cron /etc/systemd/system/cairn-cron-*.service /etc/systemd/system/cairn-cron-*.timer
 sudo systemctl daemon-reload
-sudo nft delete table inet cairn; sudo nft delete table inet cairn_forward; sudo nft delete table inet cairn_appguard
+sudo nft delete table inet cairn; sudo nft delete table inet cairn_forward; sudo nft delete table inet cairn_docker; sudo nft delete table inet cairn_appguard
 sudo rm -rf /etc/systemd/system/cairn-appguard.service.d
 sudo rm -rf /var/lib/cairn-helper /var/lib/cairn-unpack /etc/cairn-firewall /etc/sysctl.d/60-cairn-forward.conf
 # Keeps app sites' environment files (/etc/cairn/apps) and the backups;
@@ -181,7 +182,7 @@ sudo find /var/lib/cairn -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {}
 
 Designed, not yet implemented:
 
-- Docker, an app store and WordPress management
+- An app store and WordPress management; the panel's databases and caches running in Docker
 - AI through APIs only (cloud providers or inference engines you run): an AI gateway, an ops assistant and an MCP server; Cairn will not ship a model of its own
 - Monitoring and alerts, more notification channels, a security center, a WAF, log analysis, a mail server, FTP and SFTP accounts, DNS records and migration tools
 - Node management: one panel managing others, every server still manageable at its own address
