@@ -469,7 +469,7 @@ func (s *Software) notOlder(ctx context.Context, cfg *pkgConfig, o catalog.Offer
 	if err != nil {
 		return nil //nolint:nilerr // the system's indexes do not have the line: nothing to compare
 	}
-	for _, p := range o.Packages {
+	for _, p := range lineAndExtras(o) {
 		if have := own[p]; have != "" && have != chosen[p] && s.versionLess(chosen[p], have) {
 			return sourceUnusable(cfg.source.cand.ID, unusableOlder, map[string]any{"package": p, "version": chosen[p], "system": have})
 		}

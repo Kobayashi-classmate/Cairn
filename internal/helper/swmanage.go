@@ -80,6 +80,8 @@ func (s *Software) lineLocks(software, line string) []string {
 		return []string{"db-" + helperapi.DBPostgreSQL + "-" + line}
 	case sw.ProvidesCap(catalog.CapRedis):
 		return []string{"db-" + helperapi.DBRedis}
+	case sw.ProvidesCap(catalog.CapContainerEngine):
+		return []string{LockDocker}
 	}
 	return []string{"line-" + software + "-" + line}
 }
@@ -133,8 +135,11 @@ func unitActive(ctx context.Context, unit string) string {
 
 // waitActive waits until unit is active; it fails when the unit stops
 // trying (failed or inactive) or does not settle in time.
-func waitActive(ctx context.Context, unit string) bool {
-	deadline := time.Now().Add(serviceWait)
+func waitActive(ctx context.Context, unit string) bool { return waitActiveFor(ctx, unit, serviceWait) }
+
+// waitActiveFor is waitActive with a time of its own.
+func waitActiveFor(ctx context.Context, unit string, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
 	for {
 		switch unitActive(ctx, unit) {
 		case "active":
@@ -181,7 +186,7 @@ func (s *Software) service(ctx context.Context, _ helperapi.Caller, req helperap
 	for _, u := range o.Services {
 		_, _ = fmt.Fprintf(log, "%s %s (%s %s)\n", serviceVerb(req.Action), u, sw.Name, o.Line)
 		started := time.Now()
-		if err := runCommand(ctx, log, "systemctl", req.Action, u); err != nil {
+		if err := runCommand(ctx, log, "systemctl", serviceArgs(req.Action, u)...); err != nil {
 			return nil, pkgErr(helperapi.CodePkgServiceFailed, map[string]any{"service": u, "output": journalTail(ctx, u, started)})
 		}
 		if req.Action == helperapi.ServiceStart || req.Action == helperapi.ServiceRestart {
@@ -192,6 +197,20 @@ func (s *Software) service(ctx context.Context, _ helperapi.Caller, req helperap
 	}
 	s.Log.Info("service action", "software", sw.ID, "line", o.Line, "action", req.Action)
 	return nil, nil
+}
+
+// serviceSockets are the socket units that start a catalog service on
+// demand: stopping the service alone would leave its socket to start it
+// again at the next connection, so the two stop together, and start
+// together (the service takes its listening socket from the socket unit).
+var serviceSockets = map[string]string{"docker": dockerSocket}
+
+// serviceArgs is the systemctl command line of an action on a service.
+func serviceArgs(action, unit string) []string {
+	if sock, ok := serviceSockets[unit]; ok && (action == helperapi.ServiceStart || action == helperapi.ServiceStop) {
+		return []string{action, sock, unit}
+	}
+	return []string{action, unit}
 }
 
 func serviceVerb(action string) string {

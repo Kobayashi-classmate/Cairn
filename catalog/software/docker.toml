@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Docker Engine with its Compose and Buildx plugins: Docker's own builds on
+# every release, and the distributions' docker.io where they maintain a
+# line the panel supports (Docker 25 and later, with Compose v2). Debian 12
+# has docker.io 20.10 with Compose v1 only and EL has none (RHEL ships
+# Podman), so they take Docker's. Checked in containers 2026-12-02: Docker's
+# repositories 29.10.1, Ubuntu's docker.io 29.1.3 (its -updates on 22.04 and
+# 24.04) with docker-compose-v2 2.40.3 and docker-buildx 0.30.1, Debian 13's
+# docker.io 26.1.5 with docker-compose 2.26.1 and docker-buildx 0.13.1.
+#
+# The plugins and containerd are numbered apart from the engine: they are
+# extras, installed in the newest version the source has. On Debian 13 the
+# docker command is in docker-cli, which apt would only recommend.
+# Ubuntu's and Docker's dockerd is /usr/bin/dockerd, Debian's
+# /usr/sbin/dockerd; "dockerd --validate" checks daemon.json (Docker 23 and
+# later).
+id = "docker"
+name = "Docker"
+category = "container"
+homepage = "https://www.docker.com/"
+provides = ["container-engine"]
+single = true
+
+lines = [
+  { version = "29" },
+  { version = "26" },
+]
+
+[[sources]]
+method = "system"
+releases = ["ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"]
+lines = ["29"]
+packages = ["docker.io"]
+extras = ["docker-compose-v2", "docker-buildx"]
+services = ["docker"]
+configs = [
+  { id = "daemon.json", path = "/etc/docker/daemon.json", check = ["/usr/bin/dockerd", "--validate", "--config-file", "/etc/docker/daemon.json"], apply = "restart" },
+]
+
+[[sources]]
+method = "system"
+releases = ["debian-13"]
+lines = ["26"]
+packages = ["docker.io", "docker-cli"]
+extras = ["docker-compose", "docker-buildx"]
+services = ["docker"]
+configs = [
+  { id = "daemon.json", path = "/etc/docker/daemon.json", check = ["/usr/sbin/dockerd", "--validate", "--config-file", "/etc/docker/daemon.json"], apply = "restart" },
+]
+
+# Docker's repositories: docker-ce and docker-ce-cli carry the engine's
+# version (epochs 5 on Debian and Ubuntu, 3 and 1 on EL); on EL docker-ce
+# needs container-selinux from AppStream.
+[[sources]]
+method = "vendor"
+repo = "docker"
+releases = ["debian-12", "debian-13", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04", "el-9", "el-10"]
+lines = ["29"]
+packages = ["docker-ce", "docker-ce-cli"]
+extras = ["containerd.io", "docker-buildx-plugin", "docker-compose-plugin"]
+services = ["docker"]
+configs = [
+  { id = "daemon.json", path = "/etc/docker/daemon.json", check = ["/usr/bin/dockerd", "--validate", "--config-file", "/etc/docker/daemon.json"], apply = "restart" },
+]

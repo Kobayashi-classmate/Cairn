@@ -79,6 +79,10 @@ type Software struct {
 	// drops the anonymous accounts the packages made (nil: nothing to do;
 	// see DBs.DropAnonymous).
 	MySQLInstalled func(ctx context.Context, log io.Writer) *helperapi.AnonymousCleanup
+	// ContainerEngineInstalled is called, with the docker lock held, once
+	// a container engine line was installed (nil: nothing to do; see
+	// Docker.Installed).
+	ContainerEngineInstalled func(ctx context.Context, log io.Writer)
 
 	probing sync.Mutex
 	// originsMu guards the record of where installed lines came from.
@@ -107,12 +111,14 @@ func RegisterSoftware(r *Registry, o *Ops, s *Software) {
 	}
 	// Installing a web server changes what sites run on: sites follow it
 	// afterwards (WebServerChanged), and no site change may run meanwhile.
+	// A container engine's packages restart it: nothing else may change
+	// the engine meanwhile.
 	installLocks := func(req helperapi.SoftwareRequest) []string {
 		l := locks(req)
 		if sw, ok := s.Catalog.Find(req.Software); ok && sw.ProvidesCap(catalog.CapWebServer) {
 			l = append(l, LockWeb)
 		}
-		return l
+		return append(l, engineLocks(s.Catalog, req.Software)...)
 	}
 	RegisterOp(r, o, helperapi.ActionPkgInstall, OpSpec[helperapi.SoftwareRequest]{Locks: installLocks, Run: s.install})
 	RegisterOp(r, o, helperapi.ActionPkgInstallSet, OpSpec[helperapi.InstallSetRequest]{Locks: s.setLocks, Run: s.installSet})
@@ -123,10 +129,19 @@ func RegisterSoftware(r *Registry, o *Ops, s *Software) {
 		if sw, ok := s.Catalog.Find(req.Software); ok && servesSites(sw) {
 			l = append(l, LockWeb)
 		}
-		return l
+		return append(l, engineLocks(s.Catalog, req.Software)...)
 	}
 	RegisterOp(r, o, helperapi.ActionPkgRemove, OpSpec[helperapi.SoftwareRequest]{Locks: removeLocks, Run: s.remove})
 	registerLineActions(r, o, s)
+}
+
+// engineLocks is the docker lock for a container engine's lines, none for
+// other software.
+func engineLocks(c *catalog.Catalog, software string) []string {
+	if sw, ok := c.Find(software); ok && sw.ProvidesCap(catalog.CapContainerEngine) {
+		return []string{LockDocker}
+	}
+	return nil
 }
 
 func pkgErr(code string, params map[string]any) error {
@@ -421,7 +436,7 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 	args := func(idx []int) []string {
 		var a []string
 		for _, i := range idx {
-			for _, p := range items[i].o.Packages {
+			for _, p := range lineAndExtras(items[i].o) {
 				if !slices.Contains(a, p+"="+versions[i][p]) && !slices.Contains(a, p+"-"+versions[i][p]) {
 					if s.Manager == "apt" {
 						a = append(a, p+"="+versions[i][p])
@@ -478,7 +493,7 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 
 	var names []string
 	for _, i := range ready {
-		names = append(names, items[i].o.Packages...)
+		names = append(names, lineAndExtras(items[i].o)...)
 	}
 	installed := s.installed(ctx, names)
 	timeSync := false // a time synchronization service was installed
@@ -488,7 +503,7 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 		}
 		sw, o := items[i].sw, items[i].o
 		res := helperapi.InstallResult{Software: sw.ID, Line: o.Line, Method: o.Method, Repo: o.Repo, Origin: o.Origin, Services: o.Services}
-		for _, p := range o.Packages {
+		for _, p := range lineAndExtras(o) {
 			if installed[p] != versions[i][p] {
 				out[i].err = pkgErr(helperapi.CodePkgVersionMismatch, map[string]any{"package": p, "want": versions[i][p], "got": installed[p]})
 				break
@@ -516,6 +531,9 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 		}
 		if isFresh, ok := fresh[i]; ok && s.MySQLInstalled != nil {
 			res.Anonymous = s.dropAnonymous(ctx, log, sw, o, isFresh, res.ServicesStarted)
+		}
+		if sw.ProvidesCap(catalog.CapContainerEngine) && s.ContainerEngineInstalled != nil {
+			s.ContainerEngineInstalled(ctx, log)
 		}
 		out[i].res = res
 		s.Log.Info("software installed", "software", sw.ID, "line", o.Line, "method", o.Method, "repo", o.Repo)
@@ -708,7 +726,7 @@ func (s *Software) remove(ctx context.Context, _ helperapi.Caller, req helperapi
 		return helperapi.InstallResult{Software: sw.ID, Line: o.Line, Method: o.Method,
 			Packages: []helperapi.InstalledPackage{{Name: sw.ID, Version: v}}}, nil
 	}
-	installed := s.installed(ctx, append(slices.Clone(o.Packages), o.Companions...))
+	installed := s.installed(ctx, slices.Concat(o.Packages, o.Companions, o.Extras))
 	var present []string
 	var res []helperapi.InstalledPackage
 	for _, p := range o.Packages {
@@ -720,8 +738,9 @@ func (s *Software) remove(ctx context.Context, _ helperapi.Caller, req helperapi
 	if len(present) == 0 || !lineMatches(installed[o.Packages[0]], o.Line) {
 		return nil, pkgErr(helperapi.CodePkgNotInstalled, map[string]any{"software": req.Software, "line": req.Line})
 	}
-	// Companions depend on the line's packages: they go with them.
-	for _, p := range o.Companions {
+	// Companions depend on the line's packages, and extras came with them:
+	// they go with them.
+	for _, p := range slices.Concat(o.Companions, o.Extras) {
 		if installed[p] != "" && !slices.Contains(present, p) {
 			present = append(present, p)
 		}
@@ -1118,6 +1137,11 @@ func (s *Software) installed(ctx context.Context, names []string) map[string]str
 	for _, line := range strings.Split(text, "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) == 3 && len(f[2]) >= 2 && f[2][0] == 'i' && strings.ContainsRune("itW", rune(f[2][1])) && f[1] != "" {
+			// rpm prints an epoch of 0 that a package states explicitly
+			// (Docker's plugins), dnf never: it is the same as none.
+			if s.Manager != "apt" {
+				f[1] = strings.TrimPrefix(f[1], "0:")
+			}
 			out[f[0]] = f[1]
 		}
 	}
@@ -1131,8 +1155,14 @@ func (s *Software) installed(ctx context.Context, names []string) map[string]str
 // configuration (nil: the system's own).
 func (s *Software) candidates(ctx context.Context, o catalog.Offer, cacheOnly bool, pm *pkgConfig) (map[string]string, error) {
 	out := map[string]string{}
+	all := lineAndExtras(o)
+	// ofLine reports whether a version is one the package may take: one of
+	// the line for its own packages, any for an extra.
+	ofLine := func(name, version string) bool {
+		return slices.Contains(o.Extras, name) || lineMatches(version, o.Line)
+	}
 	if s.Manager == "apt" {
-		text, err := queryCommand(ctx, "apt-cache", pm.args(append([]string{"madison"}, o.Packages...)...)...)
+		text, err := queryCommand(ctx, "apt-cache", pm.args(append([]string{"madison"}, all...)...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -1149,13 +1179,13 @@ func (s *Software) candidates(ctx context.Context, o catalog.Offer, cacheOnly bo
 			}
 			name, version := strings.TrimSpace(f[0]), strings.TrimSpace(f[1])
 			src := strings.Fields(strings.TrimSpace(f[2]))
-			if len(src) == 0 || out[name] != "" || !slices.Contains(o.Packages, name) {
+			if len(src) == 0 || out[name] != "" || !slices.Contains(all, name) {
 				continue
 			}
 			host := hostOf(src[0])
 			fromVendor := slices.Contains(vendorHosts, host)
 			fromSource := (o.Method == catalog.MethodVendor && host == wantHost) || (o.Method == catalog.MethodSystem && !fromVendor)
-			if fromSource && lineMatches(version, o.Line) {
+			if fromSource && ofLine(name, version) {
 				out[name] = version
 			}
 		}
@@ -1173,19 +1203,19 @@ func (s *Software) candidates(ctx context.Context, o catalog.Offer, cacheOnly bo
 		} else {
 			args = append(args, "--disablerepo", "cairn-*")
 		}
-		text, err := queryCommand(ctx, "dnf", pm.args(append(args, o.Packages...)...)...)
+		text, err := queryCommand(ctx, "dnf", pm.args(append(args, all...)...)...)
 		if err != nil {
 			return nil, err
 		}
 		f := strings.Fields(text)
 		for i := 0; i+1 < len(f); i += 2 {
 			name, evr := f[i], f[i+1]
-			if slices.Contains(o.Packages, name) && lineMatches(evr, o.Line) && (out[name] == "" || rpmEVRCompare(evr, out[name]) > 0) {
+			if slices.Contains(all, name) && ofLine(name, evr) && (out[name] == "" || rpmEVRCompare(evr, out[name]) > 0) {
 				out[name] = evr
 			}
 		}
 	}
-	for _, p := range o.Packages {
+	for _, p := range all {
 		if out[p] == "" {
 			return nil, pkgErr(helperapi.CodePkgVersionUnknown, map[string]any{"package": p, "line": o.Line})
 		}
@@ -1298,6 +1328,9 @@ func (s *Software) ensureRepo(ctx context.Context, log io.Writer, id string, o c
 			for i, p := range pinned {
 				globs[i] = p + "-" + line + ".*"
 			}
+			// The line's extras are numbered on their own: every version
+			// of theirs stays visible.
+			globs = append(globs, o.Extras...)
 			repo += "# Updates keep to the installed line.\nincludepkgs=" + strings.Join(globs, " ") + "\n"
 		}
 		if err := writeIfChanged(log, s.path("/etc/yum.repos.d/"+name+".repo"), repo); err != nil {
@@ -1306,6 +1339,12 @@ func (s *Software) ensureRepo(ctx context.Context, log io.Writer, id string, o c
 		return runPackageManager(ctx, log, "dnf", "makecache", "--assumeyes", "--repo", name)
 	}
 	return pkgErr(helperapi.CodePkgNotAvailable, map[string]any{"repo": id})
+}
+
+// lineAndExtras lists the packages a line installs: its own, then its
+// extras (catalog.Source.Extras).
+func lineAndExtras(o catalog.Offer) []string {
+	return slices.Concat(o.Packages, o.Extras)
 }
 
 // aptLinePattern is an apt preferences version pattern for the versions

@@ -63,7 +63,7 @@ const (
 )
 
 // Categories group software in the UI.
-var Categories = []string{"web", "runtime", "database", "cache", "tool"}
+var Categories = []string{"web", "runtime", "database", "cache", "container", "tool"}
 
 // Capabilities the panel itself looks software up by (Provides). Sites,
 // databases and extensions ask for a capability, never for a software ID.
@@ -76,6 +76,9 @@ const (
 	// CapTimeSync keeps the clock synchronized (systemd-timesyncd,
 	// chrony): the host page offers it where the system has none.
 	CapTimeSync = "time-sync"
+	// CapContainerEngine runs containers (Docker): the Docker page
+	// manages the engine that provides it.
+	CapContainerEngine = "container-engine"
 )
 
 // Software is one installable product.
@@ -246,6 +249,14 @@ type Source struct {
 	// (MariaDB-server-compat). They are removed with the line when
 	// installed, and play no part in whether it is.
 	Companions []string `toml:"companions"`
+	// Extras are packages (templates) installed with the line whose
+	// versions are numbered apart from the line's: Docker's containerd.io
+	// and its Compose and Buildx plugins. The newest version the line's
+	// source has is chosen when the line is installed and installed
+	// exactly, like the line's own packages; updates move them on freely
+	// (a repository pinned to the line lets them through). They are
+	// removed with the line, and play no part in whether it is installed.
+	Extras []string `toml:"extras"`
 	// Prefer are package name templates, apt globs allowed ("php{line}-*"),
 	// that a line from an apt vendor repository takes from that repository
 	// whenever it has them, over the system's packages of the same names:
@@ -322,7 +333,9 @@ type Repo struct {
 	// PinLine is for a repository that serves every line in one place
 	// (Redis): the packages of the installed line are pinned to that line,
 	// so that system updates keep to it. On EL that hides the repository's
-	// other packages, so a line must list every package it needs from it.
+	// other packages, so a line must list every package it needs from it:
+	// its own, and its extras (Source.Extras), of which every version stays
+	// visible.
 	PinLine bool `toml:"pin_line" json:"-"`
 	// APT and DNF say how to add the repository. Templates may use
 	// {distro} (os-release ID), {codename}, {major} (major version) and
@@ -901,7 +914,15 @@ func (c *Catalog) checkSource(src Source, versions []string) error {
 			return fmt.Errorf("bad prefer %q", p)
 		}
 	}
-	templates := append(append(append(append(slices.Clone(src.Packages), src.Companions...), src.Services...), src.Prefer...), src.Stream)
+	for _, p := range src.Extras {
+		if !packagePattern.MatchString(p) || slices.Contains(src.Packages, p) || slices.Contains(src.Companions, p) {
+			return fmt.Errorf("bad extra %q, or one that is the line's own package or a companion", p)
+		}
+	}
+	if len(src.Extras) > 0 && src.Method != MethodSystem && src.Method != MethodVendor {
+		return fmt.Errorf("extras are for sources from the package manager")
+	}
+	templates := append(append(append(append(append(slices.Clone(src.Packages), src.Companions...), src.Extras...), src.Services...), src.Prefer...), src.Stream)
 	if p := src.PHP; p != nil {
 		if p.FPM == nil || !strings.HasPrefix(p.CLI, "/") {
 			return fmt.Errorf("php needs fpm and an absolute cli path")
@@ -1013,6 +1034,9 @@ type Offer struct {
 	Packages []string `json:"packages,omitempty"`
 	// Companions are removed with the line (Source.Companions).
 	Companions []string `json:"-"`
+	// Extras are installed and removed with the line, in versions of
+	// their own (Source.Extras).
+	Extras []string `json:"extras,omitempty"`
 	// Prefer are the package names and globs the line takes from its
 	// vendor repository (Source.Prefer).
 	Prefer   []string `json:"-"`
@@ -1128,6 +1152,9 @@ func (sw *Software) resolve(l Line, src *Source, sys System) Offer {
 	}
 	for _, p := range src.Companions {
 		o.Companions = append(o.Companions, expand(p, l.Version))
+	}
+	for _, p := range src.Extras {
+		o.Extras = append(o.Extras, expand(p, l.Version))
 	}
 	for _, p := range src.Prefer {
 		o.Prefer = append(o.Prefer, expand(p, l.Version))

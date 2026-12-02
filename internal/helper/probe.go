@@ -590,7 +590,7 @@ func (s *Software) estimate(ctx context.Context, items []lineItem, libs []string
 			est.Partial = true
 			continue
 		}
-		names = append(names, it.o.Packages...)
+		names = append(names, lineAndExtras(it.o)...)
 	}
 	names = append(names, s.missing(ctx, libs)...)
 	switch {

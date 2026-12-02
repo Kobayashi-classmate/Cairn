@@ -41,6 +41,12 @@ func (s *Software) setLocks(req helperapi.InstallSetRequest) []string {
 			break
 		}
 	}
+	for _, it := range req.Items {
+		if l := engineLocks(s.Catalog, it.Software); len(l) > 0 {
+			locks = append(locks, l...)
+			break
+		}
+	}
 	if rt {
 		locks = append(locks, LockRuntimes)
 	}

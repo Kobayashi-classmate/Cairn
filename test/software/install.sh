@@ -189,6 +189,8 @@ bad_line() {
 	php-fpm.conf) printf '[global]\nbogus_entry = 1\n' ;;
 	*.cnf) printf '[mysqld]\nbogus_option = 1\n' ;;
 	postgresql.conf) printf 'bogus_param = 1\n' ;;
+	# A second JSON value after the object: no longer JSON.
+	*.json) printf '{"cairn-bogus-option": true}\n' ;;
 	esac
 }
 # cfg_case SW LINE: every configuration file of the line takes a valid
@@ -210,10 +212,14 @@ for c in o.get("configs", []):
 		path=$(json 'd["path"]' </tmp/cfg.json) || fail "read $id: $(head -c 400 /tmp/cfg.json)"
 		sha=$(json 'd["sha256"]' </tmp/cfg.json)
 		cp "$path" /tmp/cfg.orig
-		# PHP's INI files only take ";" comments.
+		# PHP's INI files only take ";" comments; JSON takes none, so an
+		# empty line is its change.
 		mark='#'
 		case $id in php*) mark=';' ;; esac
-		{ cat /tmp/cfg.orig; printf '\n%s cairn software test\n' "$mark"; } >/tmp/cfg.new
+		case $id in
+		*.json) { cat /tmp/cfg.orig; printf '\n'; } >/tmp/cfg.new ;;
+		*) { cat /tmp/cfg.orig; printf '\n%s cairn software test\n' "$mark"; } >/tmp/cfg.new ;;
+		esac
 		body() { python3 -c 'import json,sys; print(json.dumps({"content": open(sys.argv[1]).read(), "base": sys.argv[2]}))' "$1" "$2"; }
 		run_api_job PUT "/api/v1/software/$sw/lines/$line/configs/$id" "$(body /tmp/cfg.new "$sha")"
 		[ "$job_state" = succeeded ] || fail "$sw $line $id: valid change ended $job_state $job_error"
@@ -532,7 +538,7 @@ sys_case() {
 	esac
 }
 
-entries=($CASES)
+read -ra entries <<<"$CASES"
 last=${entries[-1]}
 for c in "${entries[@]::${#entries[@]}-1}"; do
 	t0=$(date +%s)

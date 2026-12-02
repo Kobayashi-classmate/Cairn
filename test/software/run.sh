@@ -69,6 +69,21 @@ runs=(
 	# remove; the panel refuses, leaves it, and installs MariaDB once the
 	# administrator has removed it.
 	"ubuntu:24.04|sys:+mysql-client-core-8.0 deny:mariadb@10.11=pkg.install_removes sys:-mysql-client-core-8.0 mariadb@10.11 mariadb@10.11"
+	# Docker: Docker's repository (pinned to the installed major version)
+	# on every release, Ubuntu's own docker.io 29 (the default there) and
+	# Debian 13's docker.io 26; the Compose and Buildx plugins come with
+	# each (their own versions), and daemon.json takes only what
+	# "dockerd --validate" accepts. The engine does not run here: no
+	# systemd, and dockerd would need privileges.
+	"debian:trixie|docker@29 cfg:docker@29 pin:docker@29 bin:/usr/libexec/docker/cli-plugins/docker-compose bin:/usr/libexec/docker/cli-plugins/docker-buildx docker@29"
+	"debian:trixie|docker@26 cfg:docker@26 bin:/usr/libexec/docker/cli-plugins/docker-compose bin:/usr/bin/docker docker@26"
+	"debian:bookworm|docker@29 cfg:docker@29 pin:docker@29 docker@29"
+	"ubuntu:22.04|docker@29 bin:/usr/libexec/docker/cli-plugins/docker-compose docker@29"
+	"ubuntu:24.04|docker@29 cfg:docker@29 bin:/usr/libexec/docker/cli-plugins/docker-compose bin:/usr/libexec/docker/cli-plugins/docker-buildx docker@29"
+	"ubuntu:24.04|docker@29~docker cfg:docker@29 pin:docker@29 docker@29"
+	"ubuntu:26.04|docker@29 cfg:docker@29 docker@29"
+	"rockylinux:9|docker@29 cfg:docker@29 pin:docker@29 bin:/usr/libexec/docker/cli-plugins/docker-compose docker@29"
+	"almalinux:10|docker@29 cfg:docker@29 pin:docker@29 bin:/usr/libexec/docker/cli-plugins/docker-buildx docker@29"
 )
 targets=${SOFTWARE_TARGETS:-"debian:trixie debian:bookworm ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 rockylinux:9 almalinux:10"}
 failed=()

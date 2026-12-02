@@ -458,6 +458,22 @@ func TestDNFStreamsAndStatus(t *testing.T) {
 	}
 }
 
+// rpm prints an explicit epoch of 0 (Docker's plugins: "0:0.39.1-1.el9"),
+// dnf leaves it out; the installed version compares equal to the one dnf
+// offered.
+func TestInstalledRPMEpochZero(t *testing.T) {
+	old := queryCommand
+	t.Cleanup(func() { queryCommand = old })
+	queryCommand = func(context.Context, string, ...string) (string, error) {
+		return "docker-buildx-plugin\t0:0.39.1-1.el9\tii \ndocker-ce\t3:29.10.1-1.el9\tii \n", nil
+	}
+	s := &Software{Manager: "dnf"}
+	got := s.installed(context.Background(), []string{"docker-buildx-plugin", "docker-ce"})
+	if got["docker-buildx-plugin"] != "0.39.1-1.el9" || got["docker-ce"] != "3:29.10.1-1.el9" {
+		t.Fatalf("installed: %v", got)
+	}
+}
+
 func TestInstalledStates(t *testing.T) {
 	old := queryCommand
 	t.Cleanup(func() { queryCommand = old })

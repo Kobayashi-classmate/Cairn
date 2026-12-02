@@ -74,7 +74,7 @@ func TestCatalogLoads(t *testing.T) {
 	}
 	// What the panel looks up by capability is there, once each where the
 	// code expects one.
-	for cap, want := range map[string]int{CapWebServer: 1, CapPHPFPM: 1, CapMySQL: 2, CapPostgreSQL: 1, CapRedis: 2, CapTimeSync: 2} {
+	for cap, want := range map[string]int{CapWebServer: 1, CapPHPFPM: 1, CapMySQL: 2, CapPostgreSQL: 1, CapRedis: 2, CapTimeSync: 2, CapContainerEngine: 1} {
 		if got := len(c.Providing(cap)); got != want {
 			t.Errorf("%d entries provide %s, want %d", got, cap, want)
 		}
@@ -243,6 +243,16 @@ func TestSourceRules(t *testing.T) {
 		{"nodejs", "el-10", "26", "standalone", "", "", true, "libatomic"},
 		{"nodejs", "debian-13", "20", "standalone", "", ended, false, "libatomic1"},
 		{"valkey", "el-10", "8.1", "system", "", "", true, "valkey"},
+		// Docker: Ubuntu's own docker.io 29 is the default where Ubuntu
+		// has the line; Debian 13's docker.io is an older line of its
+		// own, and Docker's 29 is recommended everywhere.
+		{"docker", "ubuntu-24.04", "29", "system", "", "", true, "docker.io"},
+		{"docker", "debian-13", "29", "vendor", "docker", "", true, "docker-ce,docker-ce-cli"},
+		{"docker", "debian-13", "26", "system", "", "", false, "docker.io,docker-cli"},
+		{"docker", "debian-12", "29", "vendor", "docker", "", true, "docker-ce,docker-ce-cli"},
+		{"docker", "debian-12", "26", "", "", ReasonNotBuilt, false, ""},
+		{"docker", "el-9", "29", "vendor", "docker", "", true, "docker-ce,docker-ce-cli"},
+		{"docker", "el-10", "26", "", "", ReasonNotBuilt, false, ""},
 	}
 	for _, tc := range cases {
 		o := offer(t, c, tc.id, tc.release, tc.line)
@@ -554,6 +564,12 @@ func TestVendorLinesTheSystemHasPreferTheVendor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Repositories whose packages have names of their own: nothing of
+	// theirs has a namesake in the system's repositories for apt to prefer
+	// (Docker's docker-ce, containerd.io and *-plugin beside the systems'
+	// docker.io, containerd and docker-compose-v2; checked on Debian 13,
+	// Ubuntu 22.04 and 24.04 on 2026-12-02).
+	ownNames := map[string]bool{"docker": true}
 	checked := 0
 	for _, rel := range tier1 {
 		p, err := platform.Load(rel)
@@ -572,7 +588,7 @@ func TestVendorLinesTheSystemHasPreferTheVendor(t *testing.T) {
 					continue
 				}
 				for _, src := range srcs {
-					if src.Method != MethodVendor || c.Repos[src.Repo].APT == nil {
+					if src.Method != MethodVendor || c.Repos[src.Repo].APT == nil || ownNames[src.Repo] {
 						continue
 					}
 					checked++
@@ -649,6 +665,9 @@ func TestConfigsAndExtensions(t *testing.T) {
 		{"postgresql", "debian-13", "18", "postgresql.conf", "/etc/postgresql/18/main/postgresql.conf", ApplyReload, "postgresql"},
 		{"redis", "ubuntu-24.04", "7.0", "redis.conf", "/etc/redis/redis.conf", ApplyRestart, "redis-server"},
 		{"valkey", "el-10", "8.1", "valkey.conf", "/etc/valkey/valkey.conf", ApplyRestart, "valkey"},
+		{"docker", "ubuntu-26.04", "29", "daemon.json", "/etc/docker/daemon.json", ApplyRestart, "docker"},
+		{"docker", "debian-13", "26", "daemon.json", "/etc/docker/daemon.json", ApplyRestart, "docker"},
+		{"docker", "el-10", "29", "daemon.json", "/etc/docker/daemon.json", ApplyRestart, "docker"},
 	} {
 		o := offer(t, c, tc.id, tc.release, tc.line)
 		if len(o.Configs) != 1 || o.Configs[0].ID != tc.config || o.Configs[0].Path != tc.path || o.Configs[0].Apply != tc.apply || o.Configs[0].Service != tc.service {
@@ -780,6 +799,15 @@ lines = [{ version = "1" }]
 			"repos/r.toml":    aptRepo,
 			"software/x.toml": base + "[[sources]]\nmethod = \"vendor\"\nrepo = \"r\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nprefer = [\"x-*\"]\n",
 		},
+		"extra that is the line's own package": {
+			"software/x.toml": base + "[[sources]]\nmethod = \"system\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nextras = [\"x\"]\n",
+		},
+		"extra that is not a package name": {
+			"software/x.toml": base + "[[sources]]\nmethod = \"system\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nextras = [\"x-*\"]\n",
+		},
+		"extras of a prebuilt runtime": {
+			"software/x.toml": base + "[[sources]]\nmethod = \"standalone\"\nprovider = \"x\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\nextras = [\"y\"]\n",
+		},
 		"prefer that is not a package glob": {
 			"repos/r.toml":    aptRepo,
 			"software/x.toml": base + "[[sources]]\nmethod = \"vendor\"\nrepo = \"r\"\nreleases = [\"debian-13\"]\nlines = [\"1\"]\npackages = [\"x\"]\nprefer = [\"/x{line}/\"]\n",
@@ -792,5 +820,44 @@ lines = [{ version = "1" }]
 		if _, err := load(fsys); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// Docker comes with its plugins and containerd, whose versions are their
+// own: they are extras of the line (installed in the newest version the
+// source has), not packages that must carry the line's version. The
+// daemon.json check runs the source's own dockerd (Debian's is in
+// /usr/sbin). Checked in containers 2026-12-02.
+func TestDockerLines(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, ok := c.Find("docker")
+	if !ok || sw.Category != "container" || !sw.Single || !sw.ProvidesCap(CapContainerEngine) {
+		t.Fatalf("docker: %+v", sw)
+	}
+	for _, tc := range []struct{ release, line, origin, packages, extras, dockerd string }{
+		{"ubuntu-22.04", "29", "", "docker.io", "docker-compose-v2 docker-buildx", "/usr/bin/dockerd"},
+		{"ubuntu-24.04", "29", "docker", "docker-ce docker-ce-cli", "containerd.io docker-buildx-plugin docker-compose-plugin", "/usr/bin/dockerd"},
+		{"debian-13", "26", "", "docker.io docker-cli", "docker-compose docker-buildx", "/usr/sbin/dockerd"},
+		{"debian-13", "29", "", "docker-ce docker-ce-cli", "containerd.io docker-buildx-plugin docker-compose-plugin", "/usr/bin/dockerd"},
+		{"el-10", "29", "", "docker-ce docker-ce-cli", "containerd.io docker-buildx-plugin docker-compose-plugin", "/usr/bin/dockerd"},
+	} {
+		o, ok := sw.OfferFrom(system(t, tc.release), tc.line, tc.origin)
+		if !ok || !o.Installable || strings.Join(o.Packages, " ") != tc.packages || strings.Join(o.Extras, " ") != tc.extras ||
+			strings.Join(o.Services, " ") != "docker" || len(o.Configs) != 1 ||
+			strings.Join(o.Configs[0].Check, " ") != tc.dockerd+" --validate --config-file /etc/docker/daemon.json" {
+			t.Errorf("docker %s on %s from %q: %v %+v", tc.line, tc.release, tc.origin, ok, o)
+		}
+	}
+	// Ubuntu's line can come from Docker instead, and Docker's repository
+	// is pinned to the installed line.
+	o := offer(t, c, "docker", "ubuntu-26.04", "29")
+	if len(o.Sources) != 2 || o.Sources[0].Origin != OriginSystem || o.Sources[1].Origin != "docker" {
+		t.Errorf("docker 29 on ubuntu-26.04: %+v", o.Sources)
+	}
+	if r := c.Repos["docker"]; !r.Official || !r.PinLine || r.APT == nil || r.DNF == nil {
+		t.Errorf("docker repository: %+v", r)
 	}
 }
