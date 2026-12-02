@@ -1,78 +1,112 @@
+<div align="center">
+
+<img src="web/public/favicon.svg" width="72" height="72" alt="">
+
 # Cairn
+
+**An open-source control panel for Linux servers**
 
 English | [简体中文](README.zh-CN.md)
 
-An open-source control panel for Linux servers.
+[![Release](https://img.shields.io/github/v/release/Kobayashi-classmate/Cairn?include_prereleases&label=release)](https://github.com/Kobayashi-classmate/Cairn/releases)
+[![CI](https://github.com/Kobayashi-classmate/Cairn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Kobayashi-classmate/Cairn/actions/workflows/ci.yml)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
+
+</div>
 
 > A *cairn* is a pile of stones raised by passing hikers, one stone at a time. Each one stands on its own, and together they mark the trail.
-> Cairn works the same way: every server runs its own complete, independent panel. Linking the panels to manage them together is planned.
+> Cairn works the same way: every server runs its own complete, independent panel.
 
-**Status: release candidate.** The features of the first two milestones (P0, the platform, and P1, web hosting) are implemented and have passed a full acceptance test on real machines. The latest release candidate, 0.1.0-rc.3, is published as a pre-release: try it on test servers and report what you find (see [Installation](#installation)).
+> [!NOTE]
+> **Release candidate.** Version 0.1.0-rc.3 is published as a pre-release. The features of the first two milestones (the platform and web hosting) are implemented and have passed a full acceptance test on real machines. Try it on test servers, not in production yet, and [report what you find](https://github.com/Kobayashi-classmate/Cairn/issues).
 
-## Available now
+## Contents
 
-- **Distributions**: Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, and Rocky Linux, AlmaLinux and RHEL 9 and 10, on amd64 and arm64. These are tested in containers and virtual machines (Rocky Linux and AlmaLinux stand in for RHEL); the arm64 packages are built but have not yet run on a machine. On Enterprise Linux, SELinux stays in enforcing mode.
-- **Web sites**: static sites; PHP sites, with several PHP versions side by side and a PHP-FPM pool and two system accounts for each site; reverse proxies; applications on Node.js, Python, Go, Java or .NET, run as systemd services; and TCP or UDP proxies on nginx's stream module.
-- **TLS certificates**: from ACME (Let's Encrypt, ZeroSSL, Google Trust Services or your own CA; HTTP-01, or DNS-01 through Cloudflare, DNSPod, Alibaba Cloud, Huawei Cloud, Route 53, GoDaddy, Volcengine, West.cn or RFC 2136) or uploaded, for sites and for the panel itself, and renewed automatically.
-- **Software**: nginx, PHP and its extensions, MariaDB, MySQL, PostgreSQL, Redis, Valkey, Node.js, Python, Go, Java (Temurin), .NET, and unar for 7z and RAR archives. Packages come from the distribution's own repositories and from the official upstream repositories (nginx.org, MariaDB, MySQL, PostgreSQL's PGDG, Redis); PHP versions the distribution lacks come from sury, the ondrej PPA or Remi. A version that several of them have uses the distribution's packages unless you choose another source when installing; the recommended version is upstream's newest long-term support one. Versions this server cannot install are listed with the reason. Language runtimes are the official builds, checked against the checksums in each project's official release metadata. Before installing, the panel checks which download sources have the exact version and how fast they are (for runtimes you pick the source), and the exact version is then pinned. Services can be started, stopped and reloaded, and their configuration files edited, in the panel.
-- **Databases**: MariaDB or MySQL, PostgreSQL, and Redis or Valkey: databases, users and grants, remote access, dumps and restores (a restore runs as the database's own user), and a key browser for Redis. On Enterprise Linux, only MariaDB and Redis or Valkey for now.
-- **Files and terminal**: a file manager with resumable uploads, an editor, archives, a trash and downloads from a URL; a web terminal with saved commands and a choice of colour schemes.
-- **Scheduled tasks, logs and backups**: tasks on systemd timers (shell scripts, URLs, backups); the system journal, site logs and SSH sign-ins; backups of sites, databases and folders to local disk or S3-compatible storage, optionally encrypted with age, kept by daily, weekly and monthly rules.
-- **Firewall and SSH**: port rules, trusted and blocked addresses, blocking ping, and port forwards on nftables, firewalld or ufw. A change rolls back after 60 seconds unless it is confirmed over a new connection. SSH settings and authorized keys; a change of the SSH port keeps the old port open until the new one has been reached from outside.
-- **Host**: host name, time zone, swap, system updates, automatic security updates and the system's package mirrors.
-- **Accounts and API**: two-step sign-in (TOTP, with recovery codes), three roles (administrator, operator, auditor), API tokens with an OpenAPI description, an audit log, and notifications by email or webhook.
-- **The panel itself**: signed online updates with rollback, and official messages from the project; fetching these can be switched off. English and Simplified Chinese; light, dark and system colour schemes; usable with the keyboard and on phones.
+- [Features](#features)
+- [Supported systems](#supported-systems)
+- [Quick start](#quick-start)
+- [Updates](#updates)
+- [Security](#security)
+- [Uninstall](#uninstall)
+- [Roadmap](#roadmap)
+- [Building from source](#building-from-source)
+- [License](#license)
 
-## Planned
+## Features
 
-Designed, not implemented:
+| Area | What you get |
+|---|---|
+| **Websites** | Static sites, PHP sites (several PHP versions side by side, a PHP-FPM pool and two system accounts per site), reverse proxies, Node.js, Python, Go, Java and .NET applications run as systemd services, and TCP/UDP proxies on nginx's stream module |
+| **Certificates** | ACME (Let's Encrypt, ZeroSSL, Google Trust Services or your own CA) by HTTP-01 or DNS-01 through Cloudflare, DNSPod, Alibaba Cloud, Huawei Cloud, Route 53, GoDaddy, Volcengine, West.cn or RFC 2136; uploaded certificates; automatic renewal, for the sites and for the panel |
+| **Software** | nginx, PHP and its extensions, MariaDB, MySQL, PostgreSQL, Redis, Valkey, Node.js, Python, Go, Java (Temurin), .NET. From the distribution's repositories or the official upstream ones, exact versions pinned, runtimes checked against the projects' official checksums. An install never removes other packages |
+| **Databases** | MariaDB or MySQL, PostgreSQL, Redis or Valkey: databases, users and grants, remote access, dumps and restores, a key browser for Redis |
+| **Files and terminal** | A file manager with resumable uploads, an editor, archives, a trash and downloads from a URL; a web terminal with saved commands, also opened in any folder |
+| **Tasks, logs, backups** | Scheduled tasks on systemd timers; the system journal, site logs and SSH sign-ins; backups of sites, databases and folders to local disk or S3-compatible storage, optionally encrypted with age, with daily, weekly and monthly retention |
+| **Firewall and SSH** | Port rules, trusted and blocked addresses and port forwards on nftables, firewalld or ufw, rolled back after 60 seconds unless confirmed; SSH settings, keys, port and sessions, and limits on who may reach SSH and the panel |
+| **Host** | Host name, time zone, time sync, swap, system updates, automatic security updates and package mirrors |
+| **Accounts and API** | Two-step sign-in (TOTP), administrator, operator and auditor roles, API tokens with an OpenAPI description, an audit log, notifications by e-mail or webhook |
+| **The panel** | A secret entry address, signed online updates with rollback, your own title and logo, English and Simplified Chinese, light and dark schemes, usable with the keyboard and on phones |
 
-- Docker, an app store and WordPress management; versions whose upstream support has ended, run in containers.
-- AI: models connected only through APIs (cloud providers, or inference engines you run on this server or another one), an AI gateway, an ops assistant and an MCP server. Cairn will not ship a model service of its own.
-- Monitoring with alerts, more notification channels, a security center, a WAF, log analysis, a mail server, FTP and SFTP accounts, DNS record management and migration tools.
-- Node management: one panel managing others, while every server stays manageable at its own address.
-- More distributions (the installer already accepts Enterprise Linux 8 and CentOS Stream 9 and 10, but they are not tested; openEuler and others later), loong64, and more languages.
-- Signing in with WebAuthn.
+## Supported systems
 
-## Installation
+| Distribution | Versions |
+|---|---|
+| Debian | 12, 13 |
+| Ubuntu | 22.04, 24.04, 26.04 |
+| Rocky Linux, AlmaLinux, RHEL | 9, 10 |
 
-Each release comes with an installer script, `install.sh`. Release candidates are pre-releases, so name the version:
+Packages are built for amd64 and arm64; the distributions above are tested in containers and virtual machines on amd64 (Rocky Linux and AlmaLinux stand in for RHEL), while arm64 has not yet run on a machine. On Enterprise Linux, SELinux stays in enforcing mode.
+
+## Quick start
+
+On a fresh server, as a user who can use `sudo`:
 
 ```sh
 curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.1.0-rc.3/install.sh | sudo sh -s -- --version 0.1.0-rc.3
 ```
 
-Once a stable version is out, `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` installs the newest one without `--version`.
+Release candidates are pre-releases, so the version is named. Once a stable version is out, `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` installs the newest one without `--version`.
 
-The script checks the release's signed checksum list, installs the package with apt-get or dnf without adding a package repository (`--with-repo` adds Cairn's signed repository instead), asks for the panel's default language (`--lang en|zh-CN`), and switches the firewall on after showing which ports stay open and which listening ones close (`--no-firewall` skips this). At a terminal it asks first and switches the firewall off again unless you confirm from a new SSH connection that you can still log in. It ends with the one-time link that creates the first administrator. The link goes through the panel's secret entry address, which a new installation gets at random: every other address of the panel answers 404, so keep it (`sudo cairn panel-url` prints it again). Later versions are installed through the panel's online update. A panel installed from a release candidate is offered the next release candidates by itself (update channel Automatic under Settings › Cloud service); one installed from 0.1.0-rc.1 or 0.1.0-rc.2 sees them only after its channel is set to Beta there.
+The installer:
 
-To build the packages yourself instead, use a machine with Docker (every build step runs in a container):
+1. checks the release's signed checksum list and installs the package with apt-get or dnf, without adding a package repository;
+2. asks for the panel's default language;
+3. shows which ports stay open and which listening ones close, then switches the firewall on. At a terminal it waits until you confirm from a new SSH connection that you can still log in, and switches the firewall off again otherwise;
+4. prints a one-time link that creates the first administrator.
 
-```sh
-make build package                # amd64; add ARCH=arm64 for arm64
-```
+Then open that link, create the administrator and follow the first-run wizard (two-step sign-in, software, firewall).
 
-then copy the package for your system from `dist/` to a test server and install it:
+> [!IMPORTANT]
+> **Keep the panel's address.** A new installation hides the panel behind a random entry address, `https://<server>:<port>/<entry>`: every other address answers a plain 404. A browser that opened it keeps access for 12 hours by default, so bookmark the address or save it in a password manager. `sudo cairn panel-url` prints it again on the server.
 
-```sh
-sudo apt-get install ./cairn_*_amd64.deb      # Debian, Ubuntu
-sudo dnf install ./cairn-*.x86_64.rpm         # Rocky Linux, AlmaLinux, RHEL
-sudo cairn setup-link                         # prints the one-time link that creates the first administrator
-```
+Options of `install.sh`:
 
-The panel listens on HTTPS on a port picked at installation. Installing the package by hand leaves the firewall alone; the panel's Firewall page switches it on.
+| Option | Effect |
+|---|---|
+| `--version X.Y.Z` | install exactly this version |
+| `--lang en\|zh-CN` | the panel's default language, without asking |
+| `--no-firewall` | leave the firewall alone (the panel's Firewall page can switch it on later) |
+| `--with-repo` | add Cairn's signed package repository instead of installing the release's file |
+| `--yes` | ask nothing: for scripts and cloud-init |
+
+## Updates
+
+Later versions are installed from the panel (Settings › Updates): updates are signed, checked before they are installed, and rolled back if the new version does not start. Nothing is updated without you.
+
+The update channel is set under Settings › Cloud service. **Automatic**, the default, follows the installed version: a panel installed from a release candidate is offered the next release candidates, and a stable one only stable releases. Panels installed from 0.1.0-rc.1 or 0.1.0-rc.2 have to choose **Beta** there once to be offered later release candidates. The [changelog](CHANGELOG.md) lists every change.
 
 ## Security
 
-- The web process, `cairn-web`, runs as the unprivileged user `cairn`. Work that needs root goes through `cairn-helper`, which listens only on a local socket and accepts a fixed set of actions with checked parameters.
-- Programs are started with argument lists. The only shell code is a fixed wrapper inside the helper and what you write yourself: an application's start command and a scheduled task's script.
-- A browser session needs both its cookie and a key that only the panel's own pages hold. Terminals and downloads use one-time tickets, and websites on the server never receive the panel's cookies.
-- An application listens only on its own port, and neither the sites' PHP nor the terminals and scheduled tasks of site owners can take an application's port; this needs cgroup v2, the default on every supported distribution.
-- Changes to the server and to accounts are recorded in the audit log.
-- Firewall changes roll back unless confirmed, and an SSH port change keeps the old port until the new one is reached from outside, so a mistake does not lock you out.
-- No telemetry: nothing is reported, updates are never forced, and there is no account to bind. The panel only fetches signed public data (official messages, the release index) from the project, and that can be switched off.
+- **Privilege separation.** The web process runs as the unprivileged user `cairn`. Work that needs root goes through `cairn-helper`, which listens only on a local socket and accepts a fixed set of actions with checked parameters. Programs are started with argument lists, never through a shell.
+- **Hidden panel.** Without the entry address the panel answers a plain 404, and its self-signed certificate names only the host (one made by 0.1.0-rc.3 or later). Who may reach the panel and SSH can be limited to some addresses, or to none (then through an SSH tunnel).
+- **No lock-outs.** Firewall changes roll back after 60 seconds unless confirmed over a new connection; an SSH port change keeps the old port until the new one is reached from outside; a move of the panel to another port goes back unless confirmed from the new address. From the server's console, `cairn-helper firewall ssh-open` and `cairn-helper firewall panel-open` open SSH and the panel again.
+- **Sessions.** A browser session needs its cookie and a key only the panel's pages hold; terminals and downloads use one-time tickets; websites on the server never receive the panel's cookies. Sensitive operations ask for your two-step code (or password) again, and API tokens can never perform them.
+- **Isolation of apps.** An application listens only on its own port; neither the sites' PHP nor the terminals and scheduled tasks of site owners can take it (this needs cgroup v2, the default on every supported distribution).
+- **Audit.** Changes to the server and to accounts are recorded in the audit log.
+- **No telemetry.** Nothing is reported, updates are never forced, and there is no account to bind. The panel fetches only signed public data from the project (the release index, official messages), and that can be switched off.
 
-### What `root_access = "never"` does
+<details>
+<summary><b>What <code>root_access = "never"</code> does, and does not do</b></summary>
 
 Root on the server can set this in `/etc/cairn/config.toml`; if the file already has a `[security]` table, change `root_access` there rather than adding a second one. The panel cannot change it. Restart `cairn-helper` afterwards.
 
@@ -85,15 +119,26 @@ It turns off full-disk access in the file manager, root terminals, scheduled tas
 
 It does **not** keep root out of reach on every server. An administrator of the panel, or an attacker who controls the web process, can still open a terminal, add an SSH key or create a scheduled task as an ordinary login user, and a user who can use `sudo` can become root. Many cloud images create a default user with passwordless `sudo`. On such a server, take passwordless `sudo` away from login users if you rely on this setting.
 
+</details>
+
 ## Uninstall
 
-Removing the package never touches the websites: their files, accounts, units (`cairn-app-*`) and server blocks, the databases, the software installed from the panel, the files the sites use (`/etc/nginx/cairn`, which the `nginx.conf` of nginx.org's nginx includes, `/var/lib/cairn-acme`, `/opt/cairn/runtimes`) and the rules in firewalld or ufw all stay, and the sites keep running. Certificates are no longer renewed. The `cairn` and `cairn-unpack` system accounts stay as well, and so do the package repositories the panel added for software: the `cairn-*` files in `/etc/apt/sources.list.d`, `/etc/apt/keyrings` and `/etc/apt/preferences.d`, or `cairn-*.repo` in `/etc/yum.repos.d` with its key `RPM-GPG-KEY-cairn-*` in `/etc/pki/rpm-gpg`.
+```sh
+sudo apt remove cairn     # Debian, Ubuntu: keeps the panel's configuration and data
+sudo apt purge cairn      # also deletes them, except local backups
+sudo dnf remove cairn     # Rocky Linux, AlmaLinux, RHEL: keeps configuration and data
+```
+
+Removing Cairn never touches the websites: their files, accounts, units (`cairn-app-*`) and server blocks, the databases, the software installed from the panel, the files the sites use (`/etc/nginx/cairn`, which the `nginx.conf` of nginx.org's nginx includes, `/var/lib/cairn-acme`, `/opt/cairn/runtimes`) and the rules in firewalld or ufw all stay, and the sites keep running. Certificates are no longer renewed. The `cairn` and `cairn-unpack` system accounts stay as well, and so do the package repositories the panel added for software (the `cairn-*` files in `/etc/apt/sources.list.d`, `/etc/apt/keyrings` and `/etc/apt/preferences.d`, or `cairn-*.repo` in `/etc/yum.repos.d` with its key `RPM-GPG-KEY-cairn-*` in `/etc/pki/rpm-gpg`).
+
+<details>
+<summary><b>What each command keeps, and deleting the rest</b></summary>
 
 | What | `apt remove cairn` | `apt purge cairn` | `dnf remove cairn` |
 |---|---|---|---|
 | Programs and the panel's service units | removed | removed | removed |
 | Configuration (`/etc/cairn`) | kept | removed, except app sites' environment files in `/etc/cairn/apps` | kept |
-| Panel data (`/var/lib/cairn`: database, keys, uploads) | kept | removed | kept |
+| Panel data (`/var/lib/cairn`: database, keys, uploads, the logo) | kept | removed | kept |
 | Local backups and database dumps (`/var/lib/cairn/backups`) | kept | **kept** (removed with `CAIRN_PURGE_BACKUPS=1`) | kept |
 | Helper state (`/var/lib/cairn-helper`: backup plans with their bucket settings, certificates, update packages) | kept | removed | kept |
 | Scheduled tasks (`/etc/cairn-cron`, `cairn-cron-*` units) | kept, stopped | removed | kept, stopped |
@@ -118,18 +163,38 @@ sudo find /etc/cairn -mindepth 1 -maxdepth 1 ! -name apps -exec rm -rf {} +
 sudo find /var/lib/cairn -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +
 ```
 
+</details>
+
+## Roadmap
+
+Designed, not yet implemented:
+
+- Docker, an app store and WordPress management
+- AI through APIs only (cloud providers or inference engines you run): an AI gateway, an ops assistant and an MCP server; Cairn will not ship a model of its own
+- Monitoring and alerts, more notification channels, a security center, a WAF, log analysis, a mail server, FTP and SFTP accounts, DNS records and migration tools
+- Node management: one panel managing others, every server still manageable at its own address
+- More distributions, loong64, more languages, and signing in with WebAuthn
+
+## Building from source
+
+Every build step runs in a container, so a machine with Docker and `make` is enough:
+
+```sh
+make build package                # amd64; add ARCH=arm64 for arm64
+```
+
+Copy the package for your system from `dist/` to a test server, then:
+
+```sh
+sudo apt-get install ./cairn_*_amd64.deb      # Debian, Ubuntu
+sudo dnf install ./cairn-*.x86_64.rpm         # Rocky Linux, AlmaLinux, RHEL
+sudo cairn setup-link                         # the one-time link that creates the first administrator
+```
+
+Installed this way, the panel leaves the firewall alone; its Firewall page switches it on.
+
+**Tech stack:** Go (three statically linked programs: `cairn-web`, `cairn-helper` and the `cairn` command) · SQLite · Vue 3, TypeScript, Tailwind CSS and Reka UI (shadcn-vue) · systemd · deb and rpm packages.
+
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
-
-The project's own source files start with an SPDX line, written in each language's comment syntax:
-
-```
-// SPDX-License-Identifier: AGPL-3.0-only
-```
-
-Third-party code keeps its own license header. The interface components in `web/src/components/ui` are based on shadcn-vue and carry `SPDX-License-Identifier: MIT`; see [their license](web/src/components/ui/LICENSE).
-
-## Tech stack
-
-Go (three statically linked programs: `cairn-web`, `cairn-helper` and the `cairn` command) · SQLite · Vue 3 + TypeScript + Tailwind CSS + Reka UI (shadcn-vue) · systemd · deb and rpm packages
+[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). The project's own source files start with the line `SPDX-License-Identifier: AGPL-3.0-only` in each language's comment syntax. Third-party code keeps its own license header: the interface components in `web/src/components/ui` are based on shadcn-vue and are [MIT-licensed](web/src/components/ui/LICENSE).

@@ -1,78 +1,112 @@
+<div align="center">
+
+<img src="web/public/favicon.svg" width="72" height="72" alt="">
+
 # Cairn
+
+**开源的 Linux 服务器管理面板**
 
 [English](README.md) | 简体中文
 
-开源的 Linux 服务器管理面板。
+[![Release](https://img.shields.io/github/v/release/Kobayashi-classmate/Cairn?include_prereleases&label=release)](https://github.com/Kobayashi-classmate/Cairn/releases)
+[![CI](https://github.com/Kobayashi-classmate/Cairn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Kobayashi-classmate/Cairn/actions/workflows/ci.yml)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
+
+</div>
 
 > *Cairn*（石标）：登山路上由行人一块块垒起的石堆，每一座都独立矗立，连起来就标出了一条路。
-> 每台服务器上的 Cairn 也是这样：各自是一个独立、完整的面板。把多个面板连起来统一管理，是计划中的功能。
+> 每台服务器上的 Cairn 也是这样：各自是一个独立、完整的面板。
 
-**状态：候选版本。** 前两个里程碑（P0 平台底座、P1 建站核心）的功能已经实现，并通过了全面的真机验收。最新的候选版本 0.1.0-rc.3 已作为预发布版发布：请在测试服务器上试用，发现问题欢迎反馈（见[安装](#安装)）。
+> [!NOTE]
+> **候选版本。** 0.1.0-rc.3 已作为预发布版发布。前两个里程碑（平台底座、建站核心）的功能已经实现，并通过了全面的真机验收。请先在测试服务器上试用，暂不要用于生产环境，发现问题欢迎[反馈](https://github.com/Kobayashi-classmate/Cairn/issues)。
 
-## 已经可用
+## 目录
 
-- **发行版**：Debian 12、13，Ubuntu 22.04、24.04、26.04，Rocky Linux、AlmaLinux、RHEL 9、10；amd64 和 arm64。这些发行版都在容器和虚拟机里测试过（RHEL 用 Rocky Linux 和 AlmaLinux 代表）；arm64 的安装包已经构建，但还没有在机器上运行过。在 Enterprise Linux 上 SELinux 保持 enforcing。
-- **网站**：静态网站；PHP 网站，多个 PHP 版本并存，每个网站一个 PHP-FPM 池和两个系统账号；反向代理；Node.js、Python、Go、Java、.NET 应用，作为 systemd 服务运行；以及基于 nginx stream 模块的 TCP、UDP 四层代理。
-- **TLS 证书**：通过 ACME 签发（Let's Encrypt、ZeroSSL、Google Trust Services 或自定义 CA；HTTP-01，或经 Cloudflare、DNSPod、阿里云、华为云、Route 53、GoDaddy、火山引擎、西部数码、RFC 2136 做 DNS-01），也可以上传；网站和面板自己都能用，自动续期。
-- **软件**：nginx、PHP 及其扩展、MariaDB、MySQL、PostgreSQL、Redis、Valkey、Node.js、Python、Go、Java（Temurin）、.NET，以及解压 7z 和 RAR 用的 unar。软件包来自发行版自己的软件源和上游官方的软件源（nginx.org、MariaDB、MySQL、PostgreSQL 的 PGDG、Redis）；发行版没有的 PHP 版本用 sury、ondrej PPA 或 Remi。几个来源都有的版本默认用发行版的包，安装时可以换成别的来源；推荐版本是上游最新的长期支持版。这台服务器装不了的版本会列出来并写明原因。编程语言运行时用官方构建，按各项目官方发布元数据里的校验值核对。安装前面板会检查各下载源有没有这个确切版本、速度如何（运行时可以自己选下载源），然后锁定确切版本安装。服务可以在面板里启动、停止、重载，配置文件可以在面板里编辑。
-- **数据库**：MariaDB 或 MySQL、PostgreSQL、Redis 或 Valkey：库、用户和授权、远程访问、转储和恢复（恢复以库自己的用户身份执行），以及 Redis 的键浏览器。Enterprise Linux 上目前只支持 MariaDB 和 Redis 或 Valkey。
-- **文件和终端**：文件管理器，支持断点续传、在线编辑、压缩解压、回收站和从网址下载；Web 终端，可以保存常用命令、切换配色方案。
-- **计划任务、日志、备份**：基于 systemd timer 的计划任务（Shell 脚本、访问网址、备份）；系统日志、网站日志和 SSH 登录记录；网站、数据库和目录备份到本地或 S3 兼容存储，可选 age 加密，按日、周、月规则保留。
-- **防火墙和 SSH**：在 nftables、firewalld 或 ufw 上管理端口规则、信任和封禁的地址、禁 ping 和端口转发。每次修改如果没有通过新连接确认，60 秒后自动回滚。SSH 设置和公钥；修改 SSH 端口时，旧端口一直保留，直到新端口被外部连上为止。
-- **主机**：主机名、时区、swap、系统更新、自动安全更新，以及系统软件源的镜像。
-- **账号和 API**：两步验证（TOTP，带恢复码），三种角色（管理员、运维、审计），API 令牌和 OpenAPI 描述，审计日志，以及邮件和 Webhook 通知。
-- **面板自身**：签名的在线更新，可以回滚；项目的官方消息；拉取这些数据可以关闭。English 和简体中文；浅色、深色和跟随系统三种配色；可以用键盘操作，也可以在手机上使用。
+- [功能](#功能)
+- [支持的系统](#支持的系统)
+- [快速开始](#快速开始)
+- [更新](#更新)
+- [安全](#安全)
+- [卸载](#卸载)
+- [路线图](#路线图)
+- [从源码构建](#从源码构建)
+- [许可证](#许可证)
 
-## 计划中
+## 功能
 
-已有设计，尚未实现：
+| 方面 | 内容 |
+|---|---|
+| **网站** | 静态网站；PHP 网站（多个 PHP 版本并存，每个网站一个 PHP-FPM 池和两个系统账号）；反向代理；Node.js、Python、Go、Java、.NET 应用，作为 systemd 服务运行；基于 nginx stream 模块的 TCP、UDP 四层代理 |
+| **证书** | ACME 签发（Let's Encrypt、ZeroSSL、Google Trust Services 或自定义 CA），HTTP-01，或经 Cloudflare、DNSPod、阿里云、华为云、Route 53、GoDaddy、火山引擎、西部数码、RFC 2136 做 DNS-01；也可以上传；自动续期，网站和面板自己都能用 |
+| **软件** | nginx、PHP 及其扩展、MariaDB、MySQL、PostgreSQL、Redis、Valkey、Node.js、Python、Go、Java（Temurin）、.NET。来自发行版的软件源或上游官方软件源，锁定确切版本；运行时按各项目官方的校验值核对。安装时从不卸掉别的软件包 |
+| **数据库** | MariaDB 或 MySQL、PostgreSQL、Redis 或 Valkey：库、用户和授权、远程访问、转储和恢复，以及 Redis 的键浏览器 |
+| **文件和终端** | 文件管理器，支持断点续传、在线编辑、压缩解压、回收站和从网址下载；Web 终端，可以保存常用命令，也能在任意目录打开 |
+| **任务、日志、备份** | 基于 systemd timer 的计划任务；系统日志、网站日志和 SSH 登录记录；网站、数据库和目录备份到本地或 S3 兼容存储，可选 age 加密，按日、周、月规则保留 |
+| **防火墙和 SSH** | 在 nftables、firewalld 或 ufw 上管理端口规则、信任和封禁的地址、端口转发，没有确认的修改 60 秒后回滚；SSH 设置、公钥、端口和会话，以及限制谁能访问 SSH 和面板 |
+| **主机** | 主机名、时区、时间同步、swap、系统更新、自动安全更新和软件源镜像 |
+| **账号和 API** | 两步验证（TOTP），管理员、运维、审计三种角色，API 令牌和 OpenAPI 描述，审计日志，邮件和 Webhook 通知 |
+| **面板自身** | 安全入口，签名的在线更新（可回滚），自定义标题和 Logo，English 和简体中文，浅色和深色配色，可以用键盘操作，也可以在手机上使用 |
 
-- Docker、应用商店、WordPress 管理；上游已停止维护的版本放在容器里运行。
-- AI：所有模型都只通过 API 接入（云厂商的服务，或你在本机、其他机器上部署的推理引擎），提供 AI 网关、运维助手和 MCP 服务端。Cairn 不会自带模型服务。
-- 监控告警、更多通知渠道、安全中心、WAF、日志分析、邮局、FTP 和 SFTP 账号、DNS 解析记录管理、迁移工具。
-- 节点管理：一个面板管理其他面板，每台服务器仍然可以从自己的地址管理。
-- 更多发行版（安装脚本已经接受 Enterprise Linux 8 和 CentOS Stream 9、10，但没有测试过；openEuler 等以后再做）、loong64、更多语言。
-- WebAuthn 登录。
+## 支持的系统
 
-## 安装
+| 发行版 | 版本 |
+|---|---|
+| Debian | 12、13 |
+| Ubuntu | 22.04、24.04、26.04 |
+| Rocky Linux、AlmaLinux、RHEL | 9、10 |
 
-每个版本都附带安装脚本 `install.sh`。候选版本属于预发布版，安装时要指定版本号：
+安装包有 amd64 和 arm64 两种；上面的发行版都在 amd64 的容器和虚拟机里测试过（RHEL 用 Rocky Linux 和 AlmaLinux 代表），arm64 还没有在机器上运行过。在 Enterprise Linux 上 SELinux 保持 enforcing。
+
+## 快速开始
+
+在一台新服务器上，用能执行 `sudo` 的用户运行：
 
 ```sh
 curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.1.0-rc.3/install.sh | sudo sh -s -- --version 0.1.0-rc.3
 ```
 
-有了正式版以后，用 `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` 不加 `--version` 就会安装最新版本。
+候选版本属于预发布版，所以要指定版本号。有了正式版以后，用 `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` 不加 `--version` 就会安装最新版本。
 
-安装脚本校验发布的签名校验清单，用 apt-get 或 dnf 安装软件包，不添加任何软件源（`--with-repo` 则改为添加 Cairn 的签名软件源）；询问面板的默认语言（`--lang en|zh-CN`）；列出哪些端口保持放行、哪些正在监听的端口会被关闭，然后启用防火墙（`--no-firewall` 跳过）。在终端里运行时会先询问，并且要求你另开一个 SSH 连接确认还能登录，否则重新关闭防火墙。最后打印用来创建第一个管理员的一次性链接。这个链接经过面板的安全入口：新装的面板会随机生成一个入口地址，面板的其他地址一律返回 404，请记下它（忘了可以用 `sudo cairn panel-url` 再查）。以后的版本通过面板的在线更新安装。从候选版本装的面板会自动收到后续的候选版本（"设置 › 云服务"里的更新通道为"自动"）；从 0.1.0-rc.1 或 0.1.0-rc.2 装的面板，要先在那里把更新通道改成测试版才能收到。
+安装脚本会：
 
-如果想自己构建安装包，就在一台装有 Docker 的机器上构建（每个构建步骤都在容器里执行）：
+1. 校验发布的签名校验清单，用 apt-get 或 dnf 安装软件包，不添加任何软件源；
+2. 询问面板的默认语言；
+3. 列出哪些端口保持放行、哪些正在监听的端口会被关闭，然后启用防火墙。在终端里运行时，会等你另开一个 SSH 连接确认还能登录，否则重新关闭防火墙；
+4. 打印一个一次性链接，用来创建第一个管理员。
 
-```sh
-make build package                # amd64；arm64 加 ARCH=arm64
-```
+打开这个链接，创建管理员，然后按初始化向导完成两步验证、软件和防火墙的设置。
 
-然后把适合目标系统的安装包从 `dist/` 复制到测试服务器上安装：
+> [!IMPORTANT]
+> **记下面板的地址。** 新装的面板藏在一个随机的安全入口后面：`https://<服务器>:<端口>/<入口>`，其他地址一律返回 404。打开过这个地址的浏览器默认保持访问 12 小时，所以请把它加入书签或存进密码管理器。忘了可以在服务器上用 `sudo cairn panel-url` 再查。
 
-```sh
-sudo apt-get install ./cairn_*_amd64.deb      # Debian、Ubuntu
-sudo dnf install ./cairn-*.x86_64.rpm         # Rocky Linux、AlmaLinux、RHEL
-sudo cairn setup-link                         # 打印一次性的初始化链接，用来创建第一个管理员
-```
+`install.sh` 的选项：
 
-面板以 HTTPS 监听安装时随机选定的端口。手动安装软件包不会动防火墙，可以在面板的"防火墙"页面开启。
+| 选项 | 作用 |
+|---|---|
+| `--version X.Y.Z` | 安装指定的版本 |
+| `--lang en\|zh-CN` | 面板的默认语言，不再询问 |
+| `--no-firewall` | 不动防火墙（以后可以在面板的"防火墙"页开启） |
+| `--with-repo` | 改为添加 Cairn 的签名软件源，而不是安装发布的文件 |
+| `--yes` | 不问任何问题，用于脚本和 cloud-init |
+
+## 更新
+
+以后的版本在面板里安装（"设置 › 更新"）：更新包带签名，安装前会校验，新版本起不来时自动回滚到原来的版本。不经你同意不会更新。
+
+更新通道在"设置 › 云服务"里设置。默认的"自动"跟随安装的版本：从候选版本装的面板会收到后续的候选版本，正式版只收正式版。从 0.1.0-rc.1 或 0.1.0-rc.2 装的面板，要先在那里改成"测试版"，才能收到之后的候选版本。每个版本的改动见[更新日志](CHANGELOG.md)（英文）。
 
 ## 安全
 
-- Web 进程 `cairn-web` 以非特权用户 `cairn` 运行。需要 root 的操作都经过 `cairn-helper`：它只在本机的套接字上监听，只接受一组固定的动作，参数都经过校验。
-- 外部程序都以参数数组的方式启动。用到 shell 的只有助手内部一段固定的包装脚本，以及你自己写的内容：应用的启动命令和计划任务的脚本。
-- 浏览器的会话要同时具备 Cookie 和一个只有面板自己的页面才持有的密钥。终端和下载使用一次性票据；服务器上的网站收不到面板的 Cookie。
-- 应用只能监听自己的端口，网站的 PHP 和网站所有者的终端、计划任务都占不到应用的端口；这需要 cgroup v2，所有支持的发行版默认都是。
-- 对服务器和账号的修改都记入审计日志。
-- 防火墙的修改没有确认就会回滚；修改 SSH 端口时旧端口一直保留，直到新端口被外部连上，所以操作失误不会把你锁在外面。
-- 零遥测：不上报任何数据，不强制更新，不需要绑定账号。面板只从项目拉取签名的公开数据（官方消息、版本索引），这一项可以关闭。
+- **权限分离。** Web 进程以非特权用户 `cairn` 运行。需要 root 的操作都经过 `cairn-helper`：它只在本机的套接字上监听，只接受一组固定的动作，参数都经过校验。外部程序都以参数数组的方式启动，不经过 shell。
+- **隐藏面板。** 不经过安全入口，面板只返回纯文本的 404；自签证书里只有主机名（0.1.0-rc.3 及以后生成的证书）。还可以把面板和 SSH 限制为只允许部分地址访问，或者完全不对外（这时经 SSH 隧道访问）。
+- **不会把自己锁在外面。** 防火墙的修改没有经新连接确认，60 秒后自动回滚；修改 SSH 端口时旧端口一直保留，直到新端口被外部连上；把面板改到别的端口时，没有从新地址确认就会自动退回。在服务器的控制台上，`cairn-helper firewall ssh-open` 和 `cairn-helper firewall panel-open` 可以重新放开 SSH 和面板。
+- **会话。** 浏览器会话要同时具备 Cookie 和一个只有面板页面才持有的密钥；终端和下载使用一次性票据；服务器上的网站收不到面板的 Cookie。敏感操作要再次输入两步验证码（或密码），API 令牌永远不能执行这些操作。
+- **应用隔离。** 应用只能监听自己的端口，网站的 PHP 和网站所有者的终端、计划任务都占不到（这需要 cgroup v2，所有支持的发行版默认都是）。
+- **审计。** 对服务器和账号的修改都记入审计日志。
+- **零遥测。** 不上报任何数据，不强制更新，不需要绑定账号。面板只从项目拉取签名的公开数据（版本索引、官方消息），这一项可以关闭。
 
-### `root_access = "never"` 管什么
+<details>
+<summary><b><code>root_access = "never"</code> 能做什么、不能做什么</b></summary>
 
 服务器上的 root 可以在 `/etc/cairn/config.toml` 里设置它；文件里已经有 `[security]` 一节时，改那一节里的 `root_access`，不要再加一节。面板改不了这个设置。改完后重启 `cairn-helper`。
 
@@ -85,19 +119,31 @@ root_access = "never"
 
 它**不能**保证在每台服务器上都挡住 root。面板的管理员，或者控制了 Web 进程的攻击者，仍然可以以普通登录用户的身份开终端、添加 SSH 公钥、建计划任务；而能用 `sudo` 的用户就能成为 root。很多云镜像会建一个能免密 `sudo` 的默认用户。在这样的服务器上，如果要依靠这个设置，请先收回登录用户的免密 `sudo`。
 
+</details>
+
 ## 卸载
 
-卸载软件包不会碰网站：网站的文件、账号、单元（`cairn-app-*`）和 server 配置，数据库，从面板安装的软件，网站要用的文件（`/etc/nginx/cairn`，nginx.org 的 nginx 在 `nginx.conf` 里会 include 它；`/var/lib/cairn-acme`、`/opt/cairn/runtimes`），以及 firewalld 或 ufw 里的规则都会留下，网站照常运行。证书不再自动续期。系统账号 `cairn` 和 `cairn-unpack` 也会留下；面板为安装软件添加的软件源同样留下：`/etc/apt/sources.list.d`、`/etc/apt/keyrings`、`/etc/apt/preferences.d` 里的 `cairn-*` 文件，或者 `/etc/yum.repos.d` 里的 `cairn-*.repo` 及其在 `/etc/pki/rpm-gpg` 里的公钥 `RPM-GPG-KEY-cairn-*`。
+```sh
+sudo apt remove cairn     # Debian、Ubuntu：保留面板的配置和数据
+sudo apt purge cairn      # 连配置和数据一起删除，但保留本地备份
+sudo dnf remove cairn     # Rocky Linux、AlmaLinux、RHEL：保留配置和数据
+```
+
+卸载 Cairn 不会碰网站：网站的文件、账号、单元（`cairn-app-*`）和 server 配置，数据库，从面板安装的软件，网站要用的文件（`/etc/nginx/cairn`，nginx.org 的 nginx 在 `nginx.conf` 里会 include 它；`/var/lib/cairn-acme`、`/opt/cairn/runtimes`），以及 firewalld 或 ufw 里的规则都会留下，网站照常运行。证书不再自动续期。系统账号 `cairn` 和 `cairn-unpack` 也会留下；面板为安装软件添加的软件源同样留下（`/etc/apt/sources.list.d`、`/etc/apt/keyrings`、`/etc/apt/preferences.d` 里的 `cairn-*` 文件，或者 `/etc/yum.repos.d` 里的 `cairn-*.repo` 及其在 `/etc/pki/rpm-gpg` 里的公钥 `RPM-GPG-KEY-cairn-*`）。
+
+<details>
+<summary><b>每条命令保留什么，以及怎样删掉其余内容</b></summary>
 
 | 内容 | `apt remove cairn` | `apt purge cairn` | `dnf remove cairn` |
 |---|---|---|---|
 | 程序和面板自己的服务单元 | 删除 | 删除 | 删除 |
 | 配置（`/etc/cairn`） | 保留 | 删除，但 `/etc/cairn/apps` 里应用网站的环境变量文件保留 | 保留 |
-| 面板数据（`/var/lib/cairn`：数据库、密钥、上传文件） | 保留 | 删除 | 保留 |
+| 面板数据（`/var/lib/cairn`：数据库、密钥、上传文件、Logo） | 保留 | 删除 | 保留 |
 | 本地备份和数据库转储（`/var/lib/cairn/backups`） | 保留 | **保留**（设置 `CAIRN_PURGE_BACKUPS=1` 时删除） | 保留 |
 | 助手进程的状态（`/var/lib/cairn-helper`：备份计划及其存储桶设置、证书、更新包） | 保留 | 删除 | 保留 |
 | 计划任务（`/etc/cairn-cron`、`cairn-cron-*` 单元） | 保留，已停止 | 删除 | 保留，已停止 |
 | Cairn 的防火墙（nftables 表 `cairn` 和 `cairn_forward`、`/etc/cairn-firewall`） | 表在重启前仍然生效，文件保留 | 删除 | 同 `apt remove` |
+| 面板和应用端口的端口防护（`cairn-appguard.service`、nftables 表 `cairn_appguard`） | 停止，删除它的表；应用照常运行 | 连同它的 drop-in 一起删除 | 同 `apt remove` |
 | 终端配色脚本（`/etc/profile.d/cairn-term.sh`，只在面板的终端里起作用） | 保留 | 删除 | 删除（改动过的保留为 `.rpmsave`） |
 
 - `apt remove` 或 `dnf remove` 之后重新安装，Cairn 沿用保留的数据，并重新启用计划任务和防火墙。
@@ -108,26 +154,47 @@ root_access = "never"
 ```sh
 sudo rm -rf /etc/cairn-cron /etc/systemd/system/cairn-cron-*.service /etc/systemd/system/cairn-cron-*.timer
 sudo systemctl daemon-reload
-sudo nft delete table inet cairn; sudo nft delete table inet cairn_forward
+sudo nft delete table inet cairn; sudo nft delete table inet cairn_forward; sudo nft delete table inet cairn_appguard
+sudo rm -rf /etc/systemd/system/cairn-appguard.service.d
 sudo rm -rf /var/lib/cairn-helper /var/lib/cairn-unpack /etc/cairn-firewall /etc/sysctl.d/60-cairn-forward.conf
-# Keeps app sites' environment files (/etc/cairn/apps) and the backups;
-# add "sudo rm -rf /var/lib/cairn" to delete the backups too.
+# 保留应用网站的环境变量文件（/etc/cairn/apps）和备份；
+# 要连备份一起删除，再加上 "sudo rm -rf /var/lib/cairn"。
 sudo find /etc/cairn -mindepth 1 -maxdepth 1 ! -name apps -exec rm -rf {} +
 sudo find /var/lib/cairn -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +
 ```
 
+</details>
+
+## 路线图
+
+已有设计，尚未实现：
+
+- Docker、应用商店、WordPress 管理
+- AI 只通过 API 接入（云厂商的服务或你自己部署的推理引擎）：AI 网关、运维助手和 MCP 服务端；Cairn 不会自带模型
+- 监控告警、更多通知渠道、安全中心、WAF、日志分析、邮局、FTP 和 SFTP 账号、DNS 解析记录、迁移工具
+- 节点管理：一个面板管理其他面板，每台服务器仍然可以从自己的地址管理
+- 更多发行版、loong64、更多语言，以及 WebAuthn 登录
+
+## 从源码构建
+
+每个构建步骤都在容器里执行，一台装有 Docker 和 `make` 的机器就够了：
+
+```sh
+make build package                # amd64；arm64 加 ARCH=arm64
+```
+
+把适合目标系统的安装包从 `dist/` 复制到测试服务器上，然后：
+
+```sh
+sudo apt-get install ./cairn_*_amd64.deb      # Debian、Ubuntu
+sudo dnf install ./cairn-*.x86_64.rpm         # Rocky Linux、AlmaLinux、RHEL
+sudo cairn setup-link                         # 打印一次性的初始化链接，用来创建第一个管理员
+```
+
+这样安装的面板不会动防火墙，可以在面板的"防火墙"页面开启。
+
+**技术栈：** Go（三个静态链接的程序：`cairn-web`、`cairn-helper` 和命令行 `cairn`）· SQLite · Vue 3、TypeScript、Tailwind CSS 和 Reka UI (shadcn-vue) · systemd · deb 和 rpm 安装包。
+
 ## 许可证
 
-[GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。
-
-本项目自己的源文件以一行 SPDX 标注开头，按各语言的注释写法书写：
-
-```
-// SPDX-License-Identifier: AGPL-3.0-only
-```
-
-第三方代码保留各自的许可头。`web/src/components/ui` 里的界面组件基于 shadcn-vue，标注为 `SPDX-License-Identifier: MIT`，见[它们的许可证](web/src/components/ui/LICENSE)。
-
-## 技术栈
-
-Go（三个静态链接的程序：`cairn-web`、`cairn-helper` 和命令行 `cairn`）· SQLite · Vue 3 + TypeScript + Tailwind CSS + Reka UI (shadcn-vue) · systemd · deb 和 rpm 安装包
+[GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。本项目自己的源文件以 `SPDX-License-Identifier: AGPL-3.0-only` 这一行开头，按各语言的注释写法书写。第三方代码保留各自的许可头：`web/src/components/ui` 里的界面组件基于 shadcn-vue，采用 [MIT 许可证](web/src/components/ui/LICENSE)。
