@@ -84,7 +84,7 @@ func TestEntryGateHidesThePanel(t *testing.T) {
 	e.gate.Set("hiddenpanel7")
 
 	anon := e.client()
-	for _, p := range []string{"/api/v1/meta", "/api/v1/auth/me", "/", "/login", "/api/v1/nope", "/hiddenpanel", "/hiddenpanel7x", "/Hiddenpanel7"} {
+	for _, p := range []string{"/api/v1/meta", "/api/v1/branding/logo", "/api/v1/auth/me", "/", "/login", "/api/v1/nope", "/hiddenpanel", "/hiddenpanel7x", "/Hiddenpanel7"} {
 		hidden(t, p, anon.do("GET", p, nil))
 	}
 	hidden(t, "sign-in", anon.do("POST", "/api/v1/auth/login", map[string]any{"username": "admin", "password": pw}))

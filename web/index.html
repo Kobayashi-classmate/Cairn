@@ -5,7 +5,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <!-- cairn-web writes the panel's own tab title and icon into these two (internal/ui: Render). -->
     <title>Cairn</title>
+    <link rel="icon" href="/favicon.svg" />
     <!-- Sets the light/dark class before the first paint (a file: CSP allows no inline script). -->
     <script src="/theme-boot.js"></script>
     <!-- Naive UI inserts its runtime styles here, ahead of the app's own CSS. -->

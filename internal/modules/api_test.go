@@ -257,6 +257,9 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	if err := settings.LoadStepUp(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
+	if err := settings.LoadBranding(context.Background(), db, filepath.Join(dataDir, "branding"), log); err != nil {
+		t.Fatal(err)
+	}
 	authenticate := core.Authenticator(db)
 	gate := entry.New(box.MACKey(entry.MACPurpose), "", func(r *http.Request) bool {
 		p, err := authenticate(r)

@@ -35,8 +35,8 @@ import (
 )
 
 // Settings holds runtime-adjustable panel settings: the default language
-// from the config file, and the step-up switch from the database (see
-// LoadStepUp).
+// from the config file, and the step-up switch and the branding from the
+// database (see LoadStepUp and LoadBranding).
 type Settings struct {
 	mu            sync.RWMutex
 	defaultLocale string
@@ -45,11 +45,16 @@ type Settings struct {
 	// reads; the zero value is on. stepUpMu orders saving it.
 	stepUpOff atomic.Bool
 	stepUpMu  sync.Mutex
+
+	// brand caches the branding (branding.go).
+	brand brandState
 }
 
 // NewSettings returns settings initialized from the config.
 func NewSettings(defaultLocale string) *Settings {
-	return &Settings{defaultLocale: defaultLocale}
+	s := &Settings{defaultLocale: defaultLocale}
+	s.brand.stored.Card = defaultCard
+	return s
 }
 
 // DefaultLocale returns the panel default language.
@@ -158,6 +163,7 @@ func (m *Module) Routes(r *api.Router) {
 	r.Handle("PUT /api/v1/settings/step-up", m.setStepUp, api.Require(authz.SettingsManage), api.StepUp(),
 		settingsDoc("Turn re-authentication for sensitive operations on or off (API tokens stay refused on step-up routes)"),
 		api.Body(stepUpBody{}), api.Returns(200, stepUpResponse{}))
+	m.brandingRoutes(r, settingsDoc)
 
 	r.Handle("GET /api/v1/settings/entry", m.getEntry, api.Require(authz.SettingsManage), account,
 		settingsDoc("The panel's secret entry path (empty: none) and how many hours a browser keeps access once it opened it"),
@@ -471,6 +477,9 @@ type metaResponse struct {
 	SetupRequired bool     `json:"setupRequired"`
 	DefaultLocale string   `json:"defaultLocale"`
 	Locales       []string `json:"locales"`
+	// Branding is what the page shows before anyone signs in too: the
+	// panel's titles and logo (and what the sidebar's server card shows).
+	Branding Branding `json:"branding"`
 }
 
 func (m *Module) meta(w http.ResponseWriter, r *http.Request) error {
@@ -483,6 +492,7 @@ func (m *Module) meta(w http.ResponseWriter, r *http.Request) error {
 		SetupRequired: n == 0,
 		DefaultLocale: m.Settings.DefaultLocale(),
 		Locales:       i18n.Supported,
+		Branding:      m.Settings.Branding(),
 	})
 }
 

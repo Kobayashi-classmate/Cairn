@@ -169,6 +169,9 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err := settings.LoadStepUp(ctx, db); err != nil {
 		return err
 	}
+	if err := settings.LoadBranding(ctx, db, filepath.Join(cfg.Paths.DataDir, "branding"), log); err != nil {
+		return err
+	}
 	authenticate := core.Authenticator(db)
 	// The secret entry path: without it, only API tokens get past the
 	// gate. The gate follows the config file, so that cairn reset-entry
@@ -218,7 +221,11 @@ func run(cfgPath string, log *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", router)
-	mux.Handle("/", ui.Handler())
+	// The page carries the panel's tab title and icon from the start.
+	mux.Handle("/", ui.Handler(func() ui.Brand {
+		b := settings.Branding()
+		return ui.Brand{Title: b.TabTitle, Icon: b.Logo}
+	}))
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
