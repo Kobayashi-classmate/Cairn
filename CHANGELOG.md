@@ -55,6 +55,19 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   outside the panel are listed and can be started, stopped and restarted.
   On a locked server, services that would give root on the host are
   refused.
+- Ports that containers publish follow the panel's firewall: while it is
+  on, other hosts reach a container's port published on every address only
+  when a rule lets that port in (with the same sources, trusted and blocked
+  addresses, over IPv4 and IPv6), with every firewall backend; a port
+  published on 127.0.0.1 is never reachable from other hosts. With the
+  firewall off, Docker's default holds.
+- A containers tab on the firewall page lists the ports containers publish
+  and whether other hosts reach them; administrators open or close them
+  there, confirmed like every other firewall change. The rules belong to
+  the container or its Compose project and go away with it.
+- Containers and Compose projects cannot publish the panel's, SSH's or an
+  app site's port, the apps' port range 20000-29999, a layer-4 proxy's or a
+  port forward's port, or a port another program listens on.
 
 ### Changed
 
@@ -72,6 +85,10 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 - On Enterprise Linux, software whose packages state an epoch of 0 is no
   longer reported as a version mismatch after it is installed.
+- Port forwards to other hosts work next to Docker when Docker switched
+  IPv4 forwarding on itself (its iptables FORWARD policy of DROP dropped
+  them): the panel lets them through in Docker's DOCKER-USER chain, also
+  after Docker restarts.
 
 ## [0.1.0-rc.3] - 2026-12-02
 
