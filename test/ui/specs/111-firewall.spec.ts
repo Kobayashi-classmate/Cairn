@@ -108,7 +108,10 @@ test('held up: the countdown runs on the server clock (browser 5 min fast), and 
   const seconds = Number(/(\d+)\s*s/.exec(text.split('\n').find((l) => l.includes(' s ')) ?? text)?.[1] ?? NaN)
   test.info().annotations.push({ type: 'countdown', description: `${seconds} s left` })
   expect(seconds).toBeGreaterThan(20)
-  expect(seconds).toBeLessThanOrEqual(60)
+  // The page knows the server's clock to about a second (the Date header
+  // has whole seconds) and rounds up: 61 at the very start is that, while
+  // the browser's 5 minutes would show as 0 or 360.
+  expect(seconds).toBeLessThanOrEqual(61)
   await page.screenshot({ path: shot('111-firewall-checking'), fullPage: true })
   await checking.getByRole('button', { name: t(lang, 'firewall.pending.rollBack') }).click()
   const s = await ApiSession.open()
