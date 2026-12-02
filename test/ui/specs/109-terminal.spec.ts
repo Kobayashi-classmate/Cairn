@@ -53,9 +53,13 @@ async function openTerminal(page: Page) {
 
 const screen = (page: Page) => page.locator('.xterm-rows').first()
 
+// Enter waits for the echo of the line: pressed at once, it now and then
+// reached the shell before the text did, and the command stayed on the
+// prompt line.
 async function type(page: Page, text: string) {
   await page.locator('.xterm-helper-textarea').first().focus()
   await page.keyboard.insertText(text)
+  await expect(screen(page)).toContainText(text)
   await page.keyboard.press('Enter')
 }
 
@@ -92,7 +96,11 @@ test('saved commands: add, run two lines, change, delete', async ({ page }) => {
   await signIn(page, lang)
   await openTerminal(page)
   const panel = page.getByRole('region', { name: t(lang, 'terminal.snippets.title') })
-  if (!(await panel.isVisible())) await page.getByRole('button', { name: t(lang, 'terminal.snippets.title') }).click()
+  // The panel's state is remembered in the browser: open it unless it is.
+  const toggle = page.getByRole('button', { name: t(lang, 'terminal.snippets.title'), exact: true })
+  await expect(toggle).toBeVisible()
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+  await expect(panel).toBeVisible()
   await panel.getByRole('button', { name: t(lang, 'terminal.snippets.add') }).first().click()
   let sheet = page.getByRole('dialog', { name: t(lang, 'terminal.snippets.addTitle') })
   await sheet.getByLabel(t(lang, 'common.field.name'), { exact: true }).fill(SNIPPET)
