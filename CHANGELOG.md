@@ -8,6 +8,8 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-12-02
+
 ### Added
 
 - A new installation hides the panel behind a secret entry address
