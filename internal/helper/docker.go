@@ -108,7 +108,7 @@ func (d *Docker) iptablesCompat(ctx context.Context) (bool, string) {
 		return true, "the running kernel is unknown"
 	}
 	running := strings.TrimSpace(string(rel))
-	if out, err := queryCommand(ctx, "rpm", "-q", "--whatprovides", "kernel-core-uname-r = "+running); err != nil {
+	if out, err := queryCommand(ctx, "rpm", "-q", "kernel-core-"+running); err != nil {
 		return true, "the RPM database does not know the running kernel " + running + ": " + strings.TrimSpace(out+" "+errText(err))
 	}
 	out, _ := queryCommand(ctx, "rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}\\n", "--whatprovides", "kmod(xt_addrtype.ko)")

@@ -31,9 +31,9 @@ func TestDockerIptablesCompatRPM(t *testing.T) {
 	queryCommand = func(_ context.Context, name string, args ...string) (string, error) {
 		calls = append(calls, name+" "+strings.Join(args, " "))
 		switch {
-		case name == "rpm" && args[len(args)-1] == "kernel-core-uname-r = "+running:
+		case name == "rpm" && len(args) == 2 && args[1] == "kernel-core-"+running:
 			if !known {
-				return "", errors.New("no package provides kernel-core-uname-r")
+				return "package kernel-core-" + running + " is not installed\n", errors.New("exit status 1")
 			}
 			return "kernel-core-6.12.0-264.16.1.el10_3.x86_64\n", nil
 		case name == "rpm" && args[len(args)-1] == "kmod(xt_addrtype.ko)":
