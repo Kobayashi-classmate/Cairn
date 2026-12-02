@@ -1217,11 +1217,14 @@ panel_access_is() { # MODE [SOURCES]: the firewall page says so
 	api "$base/api/v1/firewall" | json "d['panelAccess']['mode'] == '$1' and ' '.join(d['panelAccess'].get('sources') or []) == '${2:-}'" | grep_q True ||
 		fail "the firewall page: $(api "$base/api/v1/firewall" | json 'd["panelAccess"]'), want $1 ${2:-}"
 }
-# ns_req SOURCE curl-args...: a browser on another host, with a session of its own.
+# ns_req SOURCE curl-args...: a browser on another host, with a session of its own
+# (it passes the secret entry first, as that browser would).
 pjar=/root/jar-probe
 ns_req() {
 	local src=$1
 	shift
+	[ -z "$entry" ] || grep -qs cairn_entry "$pjar" ||
+		ip netns exec cairn-probe curl -sk -m 10 --interface "$src" -c "$pjar" -b "$pjar" -o /dev/null "https://10.99.0.1:$port/$entry" || true
 	ip netns exec cairn-probe curl -sk -m 30 --interface "$src" -c "$pjar" -b "$pjar" -H "X-Cairn-Session: $(skey "$pjar")" \
 		-H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"
 }
