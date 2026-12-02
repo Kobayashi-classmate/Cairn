@@ -271,10 +271,14 @@ urlq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv
 # panel away; the path sets the cookie and sends the browser on to "/". An
 # API token passes without it, a wrong or revoked one gets the same 404.
 # Changing the path takes a step-up and turns every older cookie away at
-# once; neither the audit nor the journal holds a path. The command line
-# shows the address, sets a new path or none, and cairn-web follows the
-# configuration within seconds, without a restart. The checks end behind a
-# new path, with the jar's cookie for it, for the rest of the script.
+# once; neither the audit nor the journal holds a path. The cookie lets its
+# browser in for entry_hours (12 unless set) from the visit or a sign-in;
+# ordinary requests do not renew it, a WebSocket handshake at the path gets
+# the 404, and the hours change with a step-up or from the command line.
+# The command line shows the address, sets a new path or none, and
+# cairn-web follows the configuration within seconds, without a restart.
+# The checks end behind a new path, with the jar's cookie for it, for the
+# rest of the script.
 seen=""
 # hidden CURL-ARGS...: without the entry's cookie the plain 404 (text, not
 # JSON, no word of Cairn); what came is in $seen.
@@ -310,17 +314,32 @@ within() {
 	took=$(($(date +%s) - t0))
 }
 cookie() { awk -F'\t' '$6 == "__Host-cairn_entry" {print $7}' "$1" 2>/dev/null || true; }
+# set_entry HEADERS: the entry cookie an answer set (curl -D), if any.
+set_entry() { tr -d '\r' <"$1" | grep -i '^set-cookie: *__Host-cairn_entry=' || true; }
+# max_age SECONDS [HEADERS]: the answer set the entry cookie for SECONDS.
+max_age() { set_entry "${2:-/root/gate.h}" | grep -qi -- "; *Max-Age=$1\(;\|\$\)"; }
+entry_hours_conf() { sed -n 's/^entry_hours = \([0-9]*\)$/\1/p' /etc/cairn/config.toml; }
 bearer() { curl -sk -o /root/gate.out -w '%{http_code}' -H "Authorization: Bearer $1" "$base/api/v1/system/overview" || true; }
 first=$entry
 printf '%s\n' "$first" | grep_q -xE '[abcdefghjkmnpqrstuvwxyz23456789]{12}' || fail "the entry of a fresh install: '$first'"
+[ "$(entry_hours_conf)" = 12 ] || fail "the entry hours of a fresh install: $(grep -n entry_hours /etc/cairn/config.toml)"
 for p in / /login /api/v1/meta /api/v1/auth/me; do
 	hidden "$base$p" || fail "$p without the entry's cookie: $seen"
 done
 let_in "$first" /root/gate-jar || fail "the entry: $seen"
 sc=$(tr -d '\r' </root/gate.h | grep -i '^set-cookie: *__Host-cairn_entry=' || true)
-for a in 'Path=/' HttpOnly Secure 'SameSite=Lax'; do
+for a in 'Path=/' HttpOnly Secure 'SameSite=Lax' 'Max-Age=43200'; do
 	printf '%s\n' "$sc" | grep -qi -- "; *$a\(;\|\$\)" || fail "the entry's cookie without $a: $sc"
 done
+# An ordinary request does not give it anew; a WebSocket handshake at the
+# path (HTTP/1.1, as browsers make it) gets the 404 and no cookie.
+curl -sk -b /root/gate-jar -D /root/hours.h -o /dev/null "$base/api/v1/meta" || true
+[ -z "$(set_entry /root/hours.h)" ] || fail "an ordinary request renewed the entry cookie: $(set_entry /root/hours.h)"
+rm -f /root/ws-jar
+hidden --http1.1 -c /root/ws-jar -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+	-H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$base/$first" || fail "a WebSocket handshake at the entry: $seen"
+! grep -qs cairn_entry /root/ws-jar || fail "a WebSocket handshake at the entry got the cookie"
+rm -f /root/ws-jar
 # The setup link brings its token through the entry.
 r=$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$first?token=vm-kept" || true)
 case "$r" in "303 "*"/?token=vm-kept") ;; *) fail "the entry with a query: $r, want 303 to /?token=vm-kept" ;; esac
@@ -331,15 +350,20 @@ etid=$(printf '%s' "$r" | json 'd["info"]["id"]')
 hidden -H "Authorization: Bearer ${etok}x" "$base/api/v1/system/overview" || fail "a wrong API token: $seen"
 hidden -H "Authorization: Bearer vm-not-a-token" "$base/api/v1/system/overview" || fail "a made-up API token: $seen"
 hidden -H "Authorization: Bearer $etok" "$base/" || fail "an API token outside the API: $seen"
-# Without a step-up: a session of its own, signed in only.
+# Without a step-up: a session of its own, signed in only (through the
+# entry: the sign-in gives its cookie anew, for the hours set).
 jar0=$jar
 jar=/root/jar-plain
 rm -f "$jar" "$jar.key"
-req -X POST "$base/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key | grep_q '"username":"admin"' || { jar=$jar0; fail "login without a step-up"; }
+req -D /root/hours.h -X POST "$base/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key | grep_q '"username":"admin"' || { jar=$jar0; fail "login without a step-up"; }
 code=$(req -o /root/gate.out -w '%{http_code}' -X PUT "$base/api/v1/settings/entry" -d '{"entry":"vmentry-plain"}')
+hcode=$(req -o /root/gate-hours.out -w '%{http_code}' -X PUT "$base/api/v1/settings/entry-hours" -d '{"hours":5}')
 jar=$jar0
 rm -f /root/jar-plain /root/jar-plain.key
+max_age 43200 /root/hours.h || fail "the sign-in did not give the entry cookie anew: $(set_entry /root/hours.h)"
 [ "$code" = 403 ] && grep_q '"auth.step_up_required"' /root/gate.out || fail "changing the entry without a step-up: $code $(cat /root/gate.out)"
+[ "$hcode" = 403 ] && grep_q '"auth.step_up_required"' /root/gate-hours.out || fail "changing the entry hours without a step-up: $hcode $(cat /root/gate-hours.out)"
+rm -f /root/gate-hours.out
 # Bad values: the format (6-64 of A-Z a-z 0-9 _ -) or a page's name in any
 # case; "API" is both, either rule will do.
 for spec in ab:entry 'has space:entry' settings:entry_reserved Messages:entry_reserved API:any; do
@@ -374,9 +398,47 @@ sys.exit(0 if any(x["action"] == "settings.entry" and x["result"] == "ok" and x[
 [ "$(bearer "$etok")" = 200 ] || fail "the API token after the change: $(head -c 200 /root/gate.out)"
 api -X DELETE "$base/api/v1/me/tokens/$etid" >/dev/null
 hidden -H "Authorization: Bearer $etok" "$base/api/v1/system/overview" || fail "a revoked API token: $seen"
+# The hours: out of range refused; 2 written by the helper (the path
+# kept), audited without the path, in force at once: the answer brings
+# this browser a cookie for 2 hours, and so does the path from now on.
+[ "$(api "$base/api/v1/settings/entry" | json 'd["hours"]')" = 12 ] || fail "the entry hours: $(api "$base/api/v1/settings/entry")"
+for h in 0 -1 721; do
+	code=$(api -o /root/gate.out -w '%{http_code}' -X PUT "$base/api/v1/settings/entry-hours" -d "{\"hours\":$h}")
+	got=$(json 'd["error"]["code"] + " " + d["error"]["params"]["field"] + " " + d["error"]["params"]["rule"]' </root/gate.out 2>/dev/null || true)
+	[ "$code $got" = "400 validation.invalid hours range" ] || fail "the entry hours $h: $code $(cat /root/gate.out)"
+done
+[ "$(entry_hours_conf)" = 12 ] || fail "a refused value reached the configuration: $(grep -n entry_hours /etc/cairn/config.toml)"
+code=$(api -D /root/hours.h -o /root/gate.out -w '%{http_code}' -X PUT "$base/api/v1/settings/entry-hours" -d '{"hours":2}')
+[ "$code" = 200 ] && [ "$(json 'd["hours"]' </root/gate.out)" = 2 ] || fail "changing the entry hours: $code $(cat /root/gate.out)"
+max_age 7200 /root/hours.h || fail "the change did not bring a cookie for 2 hours: $(set_entry /root/hours.h)"
+[ "$(entry_hours_conf)" = 2 ] && [ "$(entry_conf)" = "$new" ] || fail "the configuration after the hours: $(grep -n entry /etc/cairn/config.toml)"
+[ "$(api "$base/api/v1/settings/entry" | json 'd["hours"]')" = 2 ] || fail "the entry hours after the change: $(api "$base/api/v1/settings/entry")"
+let_in "$new" /root/gate-jar && max_age 7200 || fail "the entry after the hours changed: $seen $(set_entry /root/gate.h)"
+api "$base/api/v1/audit?action=settings.entry_hours&limit=20" >/root/audit-entry.json
+python3 -c '
+import json, sys
+e = json.load(open(sys.argv[1]))["entries"]
+sys.exit(0 if any(x["action"] == "settings.entry_hours" and x["result"] == "ok" and x["params"] == {"hours": 2} for x in e) else 1)' /root/audit-entry.json ||
+	fail "the hours are not audited as settings.entry_hours {hours: 2}: $(cat /root/audit-entry.json)"
+! grep -F -e "$first" -e "$new" /root/audit-entry.json >/dev/null || fail "the audit holds an entry path: $(cat /root/audit-entry.json)"
 # The command line.
-cairn panel-url >/root/panel-url.txt 2>&1 || fail "cairn panel-url: $(cat /root/panel-url.txt)"
+cairn panel-url -lang en >/root/panel-url.txt 2>&1 || fail "cairn panel-url: $(cat /root/panel-url.txt)"
 grep_q -E "https://[^ ]+:$port/$new\$" /root/panel-url.txt || fail "cairn panel-url: $(cat /root/panel-url.txt)"
+grep_q "keeps access for 2 hours" /root/panel-url.txt || fail "cairn panel-url does not tell the hours: $(cat /root/panel-url.txt)"
+# The hours from the command line: out of range refused, 12 again through
+# the helper, audited (source cli), and followed by cairn-web.
+! cairn entry-hours -hours 0 >/root/entry-hours.txt 2>&1 || fail "cairn entry-hours -hours 0 succeeded: $(cat /root/entry-hours.txt)"
+[ "$(entry_hours_conf)" = 2 ] || fail "a refused value reached the configuration: $(grep -n entry_hours /etc/cairn/config.toml)"
+cairn entry-hours -hours 12 >/root/entry-hours.txt 2>&1 || fail "cairn entry-hours: $(cat /root/entry-hours.txt)"
+[ "$(entry_hours_conf)" = 12 ] && [ "$(entry_conf)" = "$new" ] || fail "the configuration after cairn entry-hours: $(grep -n entry /etc/cairn/config.toml)"
+api "$base/api/v1/audit?action=settings.entry_hours&limit=20" | python3 -c '
+import json, sys
+e = json.load(sys.stdin)["entries"]
+sys.exit(0 if any(x["source"] == "cli" and x["result"] == "ok" and x["params"] == {"hours": 12} for x in e) else 1)' ||
+	fail "cairn entry-hours is not audited: $(api "$base/api/v1/audit?action=settings.entry_hours&limit=20")"
+hours_followed() { let_in "$new" /root/gate-jar && max_age 43200; }
+within hours_followed || fail "cairn-web did not follow cairn entry-hours within 15 s: $seen $(set_entry /root/gate.h)"
+t0=$took
 cairn reset-entry >/root/reset-entry.txt 2>&1 || fail "cairn reset-entry: $(cat /root/reset-entry.txt)"
 e2=$(entry_conf)
 [ -n "$e2" ] && [ "$e2" != "$new" ] || fail "cairn reset-entry wrote '$e2'"
@@ -405,8 +467,8 @@ api "$base/api/v1/overview" | json '"panel.entry_off" not in [n["code"] for n in
 journalctl -u cairn-web -u cairn-helper --no-pager >/root/gate-journal.txt 2>&1 || true
 ! grep -F -e "$first" -e "$new" -e "$e2" -e "$entry" /root/gate-journal.txt >/dev/null ||
 	fail "the journal holds an entry path: $(grep -F -e "$first" -e "$new" -e "$e2" -e "$entry" /root/gate-journal.txt | head -5)"
-rm -f /root/gate-jar /root/jar-old /root/gate-journal.txt
-step "secret entry: a fresh install's (12 characters); without its cookie /, /login and the API a plain 404 (an API token passes, a wrong, made-up or revoked one does not); the path: 303 to / (the query kept) with a __Host- cookie, HttpOnly, Secure, SameSite=Lax; changed only with a step-up (bad and reserved values refused), the old path and cookie turned away at once, audited without the path; cairn panel-url, reset-entry (followed in ${t1}s), --off (${t2}s, the overview warns) and on again (${t3}s); no path in the journal"
+rm -f /root/gate-jar /root/jar-old /root/gate-journal.txt /root/hours.h /root/entry-hours.txt
+step "secret entry: a fresh install's (12 characters, 12 hours); without its cookie /, /login and the API a plain 404 (an API token passes, a wrong, made-up or revoked one does not); the path: 303 to / (the query kept) with a __Host- cookie, HttpOnly, Secure, SameSite=Lax, Max-Age 12 h, given anew by a sign-in but not by other requests, none for a WebSocket handshake; changed only with a step-up (bad and reserved values refused), the old path and cookie turned away at once, audited without the path; the hours changed only with a step-up (out of range refused), the answer's and the path's cookie for 2 h, audited; cairn panel-url (with the hours), entry-hours (followed in ${t0}s), reset-entry (${t1}s), --off (${t2}s, the overview warns) and on again (${t3}s); no path in the journal"
 
 # Firewall: a change is kept when confirmed over a new connection, and
 # rolled back by its timer when not.
