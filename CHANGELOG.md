@@ -24,6 +24,15 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   administrators only, since access to it is access to root; operators and
   auditors can view it. On a server locked with `root_access = "never"`,
   the panel refuses containers that would reach root on the host.
+- Docker networks, volumes and cleanup on the Docker page: networks with
+  their subnets and containers; new bridge networks with a subnet and
+  gateway of your choosing, refused when they overlap another network or
+  the server's own addresses and routes; containers connected with an alias
+  and disconnected; volumes with their size and the containers using them;
+  Docker's disk usage by kind, and a cleanup of stopped containers, unused
+  networks, dangling or all unused images and the build cache, with unused
+  volumes only when ticked. A network or volume is removed only when no
+  container, even a stopped one, uses it.
 
 ### Changed
 
