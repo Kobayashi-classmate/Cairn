@@ -19,6 +19,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
@@ -27,6 +28,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/jobs"
 	"github.com/Kobayashi-classmate/Cairn/internal/module"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/modutil"
+	"github.com/Kobayashi-classmate/Cairn/internal/modules/terminal"
 )
 
 // Permissions of this module (owner's decision, 2026-12-02).
@@ -46,10 +48,16 @@ const (
 
 // Module implements module.Module.
 type Module struct {
-	Jobs   *jobs.Manager
-	Helper jobs.HelperClient
+	Jobs *jobs.Manager
+	// Helper is the root helper; container terminals come from it as
+	// file descriptors (CallFD).
+	Helper terminal.Helper
 	DB     *sql.DB
 	Log    *slog.Logger
+
+	// The container terminals (terminals.go).
+	execOnce sync.Once
+	execs    *terminal.Hub
 }
 
 // ID implements module.Module.
@@ -78,6 +86,9 @@ func (m *Module) Routes(r *api.Router) {
 	m.volumeRoutes(r)
 	m.cleanupRoutes(r)
 	m.composeRoutes(r)
+	m.containerRoutes(r)
+	m.imageRoutes(r)
+	m.terminalRoutes(r)
 }
 
 // doc documents a route of this module.
@@ -107,7 +118,8 @@ func helperError(err error) error {
 		status = http.StatusNotFound
 	case helperapi.CodeDockerComposeInvalid, helperapi.CodeDockerComposeLocked, helperapi.CodeDockerComposePort:
 		status = http.StatusBadRequest
-	case helperapi.CodeDockerComposeUnknown, helperapi.CodeDockerComposeVersionUnknown:
+	case helperapi.CodeDockerComposeUnknown, helperapi.CodeDockerComposeVersionUnknown,
+		helperapi.CodeDockerContainerNotFound, helperapi.CodeDockerImageNotFound:
 		status = http.StatusNotFound
 	case helperapi.CodeUnavailable:
 		status = http.StatusServiceUnavailable
@@ -155,4 +167,22 @@ func (m *Module) start(w http.ResponseWriter, r *http.Request, kind string, para
 	}
 	modutil.Audit(r, m.DB, m.Log, who, kind, "ok", audit)
 	return api.WriteJSON(w, http.StatusAccepted, jobResponse{Job: job})
+}
+
+// canManage reports whether the request's user may change Docker objects
+// (and so see the values of environment variables and .env).
+func canManage(r *http.Request) bool {
+	p, ok := api.PrincipalFrom(r.Context())
+	return ok && p.Can(Manage)
+}
+
+// audited runs a synchronous change and audits it, also when it fails.
+func (m *Module) audited(r *http.Request, action string, params map[string]any, run func() error) error {
+	err := run()
+	result := "ok"
+	if err != nil {
+		result = modutil.ErrorCode(err)
+	}
+	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), action, result, params)
+	return err
 }

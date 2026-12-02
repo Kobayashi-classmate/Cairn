@@ -105,5 +105,10 @@
     "firewall": "查看防火墙",
     "panel": "设置安全入口",
     "default": "打开"
+  },
+  "count": {
+    "docker": {
+      "containers": "Docker：{count} 个容器中 {running} 个运行中 | Docker：{count} 个容器中 {running} 个运行中"
+    }
   }
 }

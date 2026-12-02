@@ -5,7 +5,9 @@
     "volumes": "Volumes",
     "cleanup": "Clean up",
     "engine": "Engine",
-    "compose": "Compose"
+    "compose": "Compose",
+    "containers": "Containers",
+    "images": "Images"
   },
   "common": {
     "name": "Docker",
@@ -464,6 +466,326 @@
       },
       "submit": "Make project",
       "created": "Made project {name}."
+    }
+  },
+  "containers": {
+    "notReady": "Docker is not running or does not answer: start it on the engine tab to see its containers and images.",
+    "locked": "This server is locked: containers that would give root on the host (its network, host directories outside /srv/docker) are refused.",
+    "search": "Search containers",
+    "more": "More actions for {name}",
+    "empty": {
+      "title": "No containers",
+      "text": "Containers you create here, and those Compose projects or the docker command create, are listed here."
+    },
+    "filter": {
+      "state": "Filter by state",
+      "project": "Filter by Compose project",
+      "allStates": "All states",
+      "running": "Running",
+      "stopped": "Stopped",
+      "paused": "Paused",
+      "allProjects": "All projects",
+      "noProject": "Not in a project"
+    },
+    "column": {
+      "state": "State",
+      "ports": "Ports",
+      "project": "Compose project",
+      "created": "Created"
+    },
+    "state": {
+      "created": "Created",
+      "running": "Running",
+      "paused": "Paused",
+      "restarting": "Restarting",
+      "removing": "Removing",
+      "exited": "Stopped",
+      "dead": "Dead"
+    },
+    "health": {
+      "healthy": "Healthy",
+      "unhealthy": "Unhealthy",
+      "starting": "Starting"
+    },
+    "restart": {
+      "no": "Never",
+      "always": "Always",
+      "unless-stopped": "Unless stopped",
+      "on-failure": "On failure"
+    },
+    "mountType": {
+      "volume": "Volume",
+      "bind": "Host directory",
+      "tmpfs": "Memory",
+      "npipe": "Named pipe"
+    },
+    "action": {
+      "start": "Start",
+      "stop": "Stop",
+      "restart": "Restart",
+      "kill": "Kill",
+      "pause": "Pause",
+      "unpause": "Resume",
+      "done": {
+        "start": "Started {name}.",
+        "stop": "Stopped {name}.",
+        "restart": "Restarted {name}.",
+        "kill": "Killed {name}.",
+        "pause": "Paused {name}.",
+        "unpause": "Resumed {name}."
+      },
+      "confirm": {
+        "stopTitle": "Stop {name}?",
+        "stopText": "The container gets a few seconds to end, then it is killed. Its restart policy does not start it again until you start it.",
+        "restartTitle": "Restart {name}?",
+        "restartText": "The container is stopped and started again; what it serves is unavailable meanwhile.",
+        "killTitle": "Kill {name}?",
+        "killText": "The container's processes end at once, without the chance to save their work."
+      }
+    },
+    "rename": {
+      "action": "Rename",
+      "title": "Rename {name}",
+      "text": "Other containers and Compose find it by its new name from now on.",
+      "done": "Renamed to {name}."
+    },
+    "remove": {
+      "confirm": "Remove container",
+      "title": "Remove {name}?",
+      "text": "The container and what it changed in its own files are deleted. Named volumes stay.",
+      "textRunning": "The container runs: it is stopped, then deleted with what it changed in its own files. Named volumes stay.",
+      "volumes": "Also delete its anonymous volumes",
+      "done": "Removed {name}."
+    },
+    "drawer": {
+      "overview": "Overview",
+      "logs": "Logs",
+      "stats": "Resources",
+      "processes": "Processes",
+      "terminal": "Terminal",
+      "project": "Compose project {project}",
+      "unknown": "Container not found",
+      "unknownText": "It may have been removed. Close this panel to go back to the list."
+    },
+    "overview": {
+      "title": "Container",
+      "status": "Status",
+      "health": "Health check",
+      "failing": "failed {count} time in a row | failed {count} times in a row",
+      "image": "Image",
+      "command": "Command",
+      "workingDir": "Working directory",
+      "user": "User",
+      "imageUser": "The image's",
+      "created": "Created",
+      "started": "Started",
+      "finished": "Stopped",
+      "exitCode": "exit code {code}",
+      "restart": "Restart policy",
+      "retries": "{policy}, at most {count} times",
+      "restarts": "restarted {count} time | restarted {count} times",
+      "limits": "Limits",
+      "memoryLimit": "memory {size}",
+      "cpuLimit": "{cpus} CPUs",
+      "noLimits": "None",
+      "network": "Network",
+      "networkMode": "Network mode",
+      "mounts": "Mounts",
+      "noMounts": "No volumes or host directories.",
+      "readWrite": "read and write",
+      "readOnly": "read only",
+      "env": "Environment",
+      "envHidden": "The values are shown to those who may change containers: they often hold passwords.",
+      "noEnv": "No environment variables.",
+      "labels": "Labels",
+      "privileged": "This container is privileged: it has full access to the host.",
+      "oomKilled": "The container was stopped because it ran out of memory."
+    },
+    "logs": {
+      "tail": "Last {count} line | Last {count} lines",
+      "tailLabel": "How many lines",
+      "timestamps": "Times",
+      "follow": "Follow",
+      "empty": "The container has not written anything to its log.",
+      "lines": "{count} line | {count} lines",
+      "truncated": "Too long to show at once: the oldest lines are left out."
+    },
+    "stats": {
+      "title": "Resources",
+      "hint": "Sampled every five seconds. CPU is of one CPU, as docker stats shows it; network and disk count since the container started.",
+      "notRunning": "The container does not run: it uses no resources.",
+      "cpu": "CPU",
+      "cpus": "{count} CPU | {count} CPUs",
+      "memory": "Memory",
+      "ofLimit": "of {limit} ({percent})",
+      "network": "Network",
+      "rxTx": "{rx} in, {tx} out",
+      "block": "Disk",
+      "readWrite": "{read} read, {write} written",
+      "pids": "Processes"
+    },
+    "processes": {
+      "notRunning": "The container does not run: it has no processes.",
+      "count": "{count} process | {count} processes"
+    },
+    "terminal": {
+      "notRunning": "The container does not run: start it to open a terminal in it.",
+      "shell": "Shell",
+      "customShell": "Other…",
+      "shellPath": "Shell path",
+      "shellInvalid": "An absolute path, such as /bin/ash.",
+      "user": "User",
+      "userPlaceholder": "The container's",
+      "userInvalid": "A user name or ID, with a group perhaps (www-data, 1000:1000).",
+      "containerUser": "its user",
+      "open": "Open terminal",
+      "hint": "The shell runs in the container, as its user unless you name another. Opening one may ask for your password again; it stays open a few minutes after you leave.",
+      "sessions": "Terminals in this container",
+      "tab": "{n}: {shell} ({user})",
+      "close": "Close terminal {n}",
+      "connection": {
+        "connecting": "Connecting",
+        "open": "Connected",
+        "reconnecting": "Reconnecting",
+        "ended": "Ended"
+      }
+    },
+    "create": {
+      "title": "Create container",
+      "description": "From an image, which is pulled first when it is missing.",
+      "submit": "Create",
+      "locked": "This server is locked: the host's network and host directories outside /srv/docker are refused.",
+      "image": "Image",
+      "imageHint": "A name with a tag or digest, such as nginx:1.30; latest when it has neither.",
+      "nameHint": "Letters, digits, ., _ and -; Docker picks one when empty.",
+      "generatedName": "a name Docker picks",
+      "commandHint": "Replaces the image's command; empty keeps it. Quote arguments with spaces.",
+      "env": "Environment variables",
+      "envName": "Name of variable {n}",
+      "envValue": "Value of variable {n}",
+      "envNamePlaceholder": "NAME",
+      "envValuePlaceholder": "Value",
+      "addEnv": "Add variable",
+      "ports": "Published ports",
+      "portsHint": "Published on 127.0.0.1, this server only, unless all addresses are ticked.",
+      "hostPort": "Host port of port {n}",
+      "containerPort": "Container port of port {n}",
+      "hostPortPlaceholder": "Host",
+      "containerPortPlaceholder": "Container",
+      "everywhere": "On all addresses",
+      "everywhereHint": "Reachable from other hosts as far as the firewall allows: while it is on, open the port there.",
+      "openFirewall": "Open it in the firewall",
+      "addPort": "Add port",
+      "mounts": "Volumes and host directories",
+      "mountsHint": "A named volume (made when missing) or a host directory, mounted at a path in the container.",
+      "mountsLocked": "A named volume, or a host directory under /srv/docker: others are refused on this locked server.",
+      "mountType": "Kind of mount {n}",
+      "mountSource": "Source of mount {n}",
+      "mountTarget": "Path in the container of mount {n}",
+      "volumePlaceholder": "Volume name",
+      "targetPlaceholder": "Path in the container",
+      "readOnly": "Read only",
+      "addMount": "Add mount",
+      "network": "Network",
+      "networkHint": "An existing network; empty for the default bridge.",
+      "restart": "Restart policy",
+      "retries": "Most restarts",
+      "retriesPlaceholder": "No limit",
+      "memory": "Memory limit (MiB)",
+      "memoryHint": "Empty for no limit.",
+      "cpus": "CPU limit",
+      "cpusHint": "In CPUs, such as 1.5; empty for no limit.",
+      "unlimited": "No limit",
+      "labels": "Labels",
+      "labelKey": "Key of label {n}",
+      "labelValue": "Value of label {n}",
+      "addLabel": "Add label",
+      "remove": "Remove row {n}",
+      "start": "Start it when created",
+      "step": {
+        "pull": "Pull {image} if it is not here",
+        "create": "Create the container {name}",
+        "start": "Start it",
+        "open": "Open {ports} in the firewall"
+      },
+      "error": {
+        "imageRequired": "Name an image.",
+        "image": "Not an image reference: lower-case name, then an optional :tag or {'@'}digest.",
+        "name": "2 to 128 letters, digits, ., _ and -, starting with a letter or digit.",
+        "commandQuote": "A quote is not closed.",
+        "commandLong": "At most {max} arguments.",
+        "envName": "Variable names start with a letter or _, then letters, digits, _, . and -: {name}",
+        "envTwice": "{name} is set twice.",
+        "tooMany": "At most {max}.",
+        "port": "Ports are numbers from 1 to 65535.",
+        "portTwice": "Host port {port} is published twice.",
+        "volume": "A volume's name: 2 to 128 letters, digits, ., _ and -.",
+        "hostPath": "A host directory is an absolute path without . or .. parts.",
+        "target": "The path in the container is absolute, not /, without . or .. parts.",
+        "targetTwice": "{target} is mounted twice.",
+        "network": "A network's name: 2 to 128 letters, digits, ., _ and -.",
+        "retries": "A whole number up to {max}.",
+        "memory": "A whole number of MiB from {min} to {max}.",
+        "cpus": "From 0.01 to {max}, with at most two decimals.",
+        "labelKey": "Label keys are letters, digits, ., _, / and -: {key}",
+        "labelTwice": "{key} is set twice.",
+        "labelOurs": "Labels starting with cairn. are the panel’s own: {key}"
+      }
+    }
+  },
+  "images": {
+    "search": "Search images",
+    "count": "{count} image, {size} | {count} images, {size}",
+    "empty": {
+      "title": "No images",
+      "text": "Images you pull here, and those containers and Compose projects pull, are listed here."
+    },
+    "column": {
+      "name": "Image",
+      "id": "ID",
+      "size": "Size",
+      "created": "Built",
+      "containers": "Containers"
+    },
+    "dangling": "No tag",
+    "used": "{count} container | {count} containers",
+    "unused": "Unused",
+    "pull": {
+      "action": "Pull image",
+      "title": "Pull image",
+      "text": "From Docker Hub or the registry the name starts with, with the login saved for it. The pull runs in the job dock.",
+      "image": "Image",
+      "hint": "A tag or digest; latest when it has neither.",
+      "submit": "Pull"
+    },
+    "remove": {
+      "confirm": "Remove image",
+      "title": "Remove {name}?",
+      "titleShort": "Remove {name}",
+      "text": "The image is deleted; it can be pulled again.",
+      "tags": "The image and all its tags are deleted: {tags}.",
+      "inUse": "{count} container uses it: Docker keeps the layers it needs, and refuses while one runs. | {count} containers use it: Docker keeps the layers they need, and refuses while one runs.",
+      "force": "Remove it although containers use it",
+      "done": "Removed {name}."
+    },
+    "prune": {
+      "action": "Clean up",
+      "title": "Remove unused images?",
+      "confirm": "Remove images",
+      "all": "Also tagged images no container uses",
+      "nothing": "No image would go.",
+      "preview": "{count} image would go, about {size}: {names} | {count} images would go, about {size} together: {names}",
+      "more": "and {count} more"
+    },
+    "drawer": {
+      "overview": "Overview",
+      "history": "Layers",
+      "tags": "Tags",
+      "digests": "Digests",
+      "platform": "Platform",
+      "exposed": "Exposed ports",
+      "volumes": "Volumes",
+      "unknown": "Image not found"
     }
   }
 }

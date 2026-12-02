@@ -362,7 +362,15 @@
       "compose_files_missing": "{path} 不见了。",
       "compose_port": "服务 {service} 的端口 {port}/{protocol} 无法检查：只允许 TCP 和 UDP 端口。",
       "compose_not_deployed": "{name} 没有容器，请先部署。",
-      "compose_dir_busy": "{path} 挂载了文件系统，因此没有删除项目目录。"
+      "compose_dir_busy": "{path} 挂载了文件系统，因此没有删除项目目录。",
+      "container_not_found": "没有名为 {container} 的容器。",
+      "container_not_running": "{container} 未运行，请先启动它。",
+      "container_running": "{container} 正在运行，请先停止，或强制删除。",
+      "name_taken": "已有其他容器名为 {name}。",
+      "container_start_failed": "{name} 已创建但没能启动，已将其删除：{message}",
+      "image_not_found": "没有镜像 {image}。",
+      "image_in_use": "有容器在使用 {image}（{containers}），请先删除这些容器，或强制删除镜像。",
+      "pull_failed": "无法拉取 {image}：{message}"
     },
     "file": {
       "root_unavailable": "{root}不可用。",
@@ -615,7 +623,16 @@
       "env_file": "这台服务器已锁定：{path} 在项目目录之外或经过链接，不能作为环境变量文件读取。",
       "build_ssh": "这台服务器已锁定：服务 {service} 构建时使用主机的 SSH 密钥。",
       "provider": "这台服务器已锁定：服务 {service} 设置了 provider，会在主机上运行程序。"
-    }
+    },
+    "container_not_found": "没有这个容器。",
+    "container_not_running": "容器未运行，请先启动它。",
+    "container_running": "容器正在运行，请先停止，或强制删除。",
+    "name_taken": "已有其他容器使用这个名字。",
+    "container_start_failed": "容器已创建但没能启动，已将其删除。",
+    "image_not_found": "没有这个镜像。",
+    "image_in_use": "有容器在使用这个镜像，请先删除这些容器，或强制删除镜像。",
+    "pull_failed": "无法拉取镜像。",
+    "terminal_not_found": "这个容器终端已经关闭。"
   },
   "file": {
     "root_unavailable": "此位置不可用。",

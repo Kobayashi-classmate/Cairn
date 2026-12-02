@@ -219,6 +219,23 @@
         "control": "Controlled Compose project {name}",
         "down": "Took Compose project {name} down",
         "delete": "Deleted Compose project {name}"
+      },
+      "container": {
+        "start": "Started container {container}",
+        "stop": "Stopped container {container}",
+        "restart": "Restarted container {container}",
+        "kill": "Killed container {container}",
+        "pause": "Paused container {container}",
+        "unpause": "Resumed container {container}",
+        "rename": "Renamed container {container} to {name}",
+        "remove": "Removed container {container}",
+        "create": "Created a container from {image}",
+        "exec": "Opened a terminal in container {container}"
+      },
+      "image": {
+        "pull": "Pulled image {image}",
+        "remove": "Removed image {image}",
+        "prune": "Removed unused images"
       }
     },
     "file": {

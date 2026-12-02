@@ -5,7 +5,9 @@
     "volumes": "数据卷",
     "cleanup": "清理",
     "engine": "引擎",
-    "compose": "Compose 项目"
+    "compose": "Compose 项目",
+    "containers": "容器",
+    "images": "镜像"
   },
   "common": {
     "name": "Docker",
@@ -464,6 +466,326 @@
       },
       "submit": "创建项目",
       "created": "已创建项目 {name}。"
+    }
+  },
+  "containers": {
+    "notReady": "Docker 未运行或没有响应：请在“引擎”中启动它，才能查看容器和镜像。",
+    "locked": "这台服务器已锁定：会让容器拿到主机 root 权限的配置（主机网络、/srv/docker 以外的主机目录）将被拒绝。",
+    "search": "搜索容器",
+    "more": "{name} 的更多操作",
+    "empty": {
+      "title": "没有容器",
+      "text": "在这里创建的容器，以及 Compose 项目或 docker 命令创建的容器，都会列在这里。"
+    },
+    "filter": {
+      "state": "按状态筛选",
+      "project": "按 Compose 项目筛选",
+      "allStates": "全部状态",
+      "running": "运行中",
+      "stopped": "已停止",
+      "paused": "已暂停",
+      "allProjects": "全部项目",
+      "noProject": "不属于项目"
+    },
+    "column": {
+      "state": "状态",
+      "ports": "端口",
+      "project": "Compose 项目",
+      "created": "创建时间"
+    },
+    "state": {
+      "created": "已创建",
+      "running": "运行中",
+      "paused": "已暂停",
+      "restarting": "重启中",
+      "removing": "删除中",
+      "exited": "已停止",
+      "dead": "已失效"
+    },
+    "health": {
+      "healthy": "健康",
+      "unhealthy": "不健康",
+      "starting": "检查中"
+    },
+    "restart": {
+      "no": "从不",
+      "always": "总是",
+      "unless-stopped": "除非手动停止",
+      "on-failure": "出错时"
+    },
+    "mountType": {
+      "volume": "数据卷",
+      "bind": "主机目录",
+      "tmpfs": "内存",
+      "npipe": "命名管道"
+    },
+    "action": {
+      "start": "启动",
+      "stop": "停止",
+      "restart": "重启",
+      "kill": "强制停止",
+      "pause": "暂停",
+      "unpause": "恢复",
+      "done": {
+        "start": "已启动 {name}。",
+        "stop": "已停止 {name}。",
+        "restart": "已重启 {name}。",
+        "kill": "已强制停止 {name}。",
+        "pause": "已暂停 {name}。",
+        "unpause": "已恢复 {name}。"
+      },
+      "confirm": {
+        "stopTitle": "停止 {name}？",
+        "stopText": "容器有几秒钟时间自行结束，之后会被强制停止。在你再次启动之前，重启策略不会让它重新运行。",
+        "restartTitle": "重启 {name}？",
+        "restartText": "容器会先停止再启动，期间它提供的服务不可用。",
+        "killTitle": "强制停止 {name}？",
+        "killText": "容器里的进程会立即结束，来不及保存正在处理的数据。"
+      }
+    },
+    "rename": {
+      "action": "改名",
+      "title": "给 {name} 改名",
+      "text": "之后其他容器和 Compose 会按新名字找到它。",
+      "done": "已改名为 {name}。"
+    },
+    "remove": {
+      "confirm": "删除容器",
+      "title": "删除 {name}？",
+      "text": "容器及其自身文件中的改动都会被删除，命名数据卷会保留。",
+      "textRunning": "容器正在运行：会先停止，再连同其自身文件中的改动一起删除，命名数据卷会保留。",
+      "volumes": "同时删除它的匿名数据卷",
+      "done": "已删除 {name}。"
+    },
+    "drawer": {
+      "overview": "概览",
+      "logs": "日志",
+      "stats": "资源",
+      "processes": "进程",
+      "terminal": "终端",
+      "project": "Compose 项目 {project}",
+      "unknown": "找不到容器",
+      "unknownText": "它可能已被删除。关闭此面板即可回到列表。"
+    },
+    "overview": {
+      "title": "容器",
+      "status": "状态",
+      "health": "健康检查",
+      "failing": "连续失败 {count} 次 | 连续失败 {count} 次",
+      "image": "镜像",
+      "command": "命令",
+      "workingDir": "工作目录",
+      "user": "用户",
+      "imageUser": "镜像默认",
+      "created": "创建时间",
+      "started": "启动时间",
+      "finished": "停止时间",
+      "exitCode": "退出码 {code}",
+      "restart": "重启策略",
+      "retries": "{policy}，最多 {count} 次",
+      "restarts": "已重启 {count} 次 | 已重启 {count} 次",
+      "limits": "资源限制",
+      "memoryLimit": "内存 {size}",
+      "cpuLimit": "{cpus} 个 CPU",
+      "noLimits": "无",
+      "network": "网络",
+      "networkMode": "网络模式",
+      "mounts": "挂载",
+      "noMounts": "没有数据卷或主机目录。",
+      "readWrite": "读写",
+      "readOnly": "只读",
+      "env": "环境变量",
+      "envHidden": "变量值只对可以修改容器的用户显示，因为其中常有密码。",
+      "noEnv": "没有环境变量。",
+      "labels": "标签",
+      "privileged": "这是特权容器：它可以完全访问主机。",
+      "oomKilled": "容器因内存不足被终止。"
+    },
+    "logs": {
+      "tail": "最近 {count} 行 | 最近 {count} 行",
+      "tailLabel": "显示行数",
+      "timestamps": "时间",
+      "follow": "跟随",
+      "empty": "容器还没有写入日志。",
+      "lines": "{count} 行 | {count} 行",
+      "truncated": "日志太长，无法一次显示，最早的几行没有列出。"
+    },
+    "stats": {
+      "title": "资源",
+      "hint": "每 5 秒采样一次。CPU 以单个 CPU 计（与 docker stats 相同），网络和磁盘从容器启动起累计。",
+      "notRunning": "容器未运行，不占用资源。",
+      "cpu": "CPU",
+      "cpus": "共 {count} 个 CPU | 共 {count} 个 CPU",
+      "memory": "内存",
+      "ofLimit": "上限 {limit}（{percent}）",
+      "network": "网络",
+      "rxTx": "接收 {rx}，发送 {tx}",
+      "block": "磁盘",
+      "readWrite": "读取 {read}，写入 {write}",
+      "pids": "进程数"
+    },
+    "processes": {
+      "notRunning": "容器未运行，没有进程。",
+      "count": "{count} 个进程 | {count} 个进程"
+    },
+    "terminal": {
+      "notRunning": "容器未运行，启动后才能打开终端。",
+      "shell": "Shell",
+      "customShell": "其他…",
+      "shellPath": "Shell 路径",
+      "shellInvalid": "请填写绝对路径，例如 /bin/ash。",
+      "user": "用户",
+      "userPlaceholder": "容器默认",
+      "userInvalid": "填写用户名或用户 ID，可带用户组（www-data、1000:1000）。",
+      "containerUser": "默认用户",
+      "open": "打开终端",
+      "hint": "Shell 在容器里运行，除非另行指定，否则使用容器的默认用户。打开时可能需要再次验证身份；离开后终端还会保留几分钟。",
+      "sessions": "这个容器里的终端",
+      "tab": "{n}：{shell}（{user}）",
+      "close": "关闭终端 {n}",
+      "connection": {
+        "connecting": "连接中",
+        "open": "已连接",
+        "reconnecting": "重新连接中",
+        "ended": "已结束"
+      }
+    },
+    "create": {
+      "title": "创建容器",
+      "description": "从镜像创建；本机没有该镜像时会先拉取。",
+      "submit": "创建",
+      "locked": "这台服务器已锁定：主机网络和 /srv/docker 以外的主机目录会被拒绝。",
+      "image": "镜像",
+      "imageHint": "镜像名加标签或摘要，例如 nginx:1.30；两者都没有时使用 latest。",
+      "nameHint": "字母、数字、.、_ 和 -；留空由 Docker 自动命名。",
+      "generatedName": "由 Docker 命名",
+      "commandHint": "替换镜像的默认命令，留空则保留。含空格的参数请加引号。",
+      "env": "环境变量",
+      "envName": "第 {n} 个变量名",
+      "envValue": "第 {n} 个变量值",
+      "envNamePlaceholder": "变量名",
+      "envValuePlaceholder": "值",
+      "addEnv": "添加变量",
+      "ports": "发布端口",
+      "portsHint": "默认只发布到 127.0.0.1（仅本机可访问），勾选“所有地址”才对外发布。",
+      "hostPort": "第 {n} 个端口的主机端口",
+      "containerPort": "第 {n} 个端口的容器端口",
+      "hostPortPlaceholder": "主机",
+      "containerPortPlaceholder": "容器",
+      "everywhere": "所有地址",
+      "everywhereHint": "其他主机能否访问取决于防火墙：防火墙开启时，需要在防火墙中放行该端口。",
+      "openFirewall": "在防火墙中放行",
+      "addPort": "添加端口",
+      "mounts": "数据卷和主机目录",
+      "mountsHint": "命名数据卷（不存在时自动创建）或主机目录，挂载到容器中的某个路径。",
+      "mountsLocked": "命名数据卷，或 /srv/docker 下的主机目录：这台服务器已锁定，其他目录会被拒绝。",
+      "mountType": "第 {n} 个挂载的类型",
+      "mountSource": "第 {n} 个挂载的来源",
+      "mountTarget": "第 {n} 个挂载在容器中的路径",
+      "volumePlaceholder": "数据卷名",
+      "targetPlaceholder": "容器中的路径",
+      "readOnly": "只读",
+      "addMount": "添加挂载",
+      "network": "网络",
+      "networkHint": "已有的网络；留空使用默认的 bridge。",
+      "restart": "重启策略",
+      "retries": "最多重启次数",
+      "retriesPlaceholder": "不限",
+      "memory": "内存上限（MiB）",
+      "memoryHint": "留空表示不限。",
+      "cpus": "CPU 上限",
+      "cpusHint": "以 CPU 个数计，例如 1.5；留空表示不限。",
+      "unlimited": "不限",
+      "labels": "标签",
+      "labelKey": "第 {n} 个标签的键",
+      "labelValue": "第 {n} 个标签的值",
+      "addLabel": "添加标签",
+      "remove": "删除第 {n} 行",
+      "start": "创建后立即启动",
+      "step": {
+        "pull": "本机没有 {image} 时先拉取",
+        "create": "创建容器 {name}",
+        "start": "启动容器",
+        "open": "在防火墙中放行 {ports}"
+      },
+      "error": {
+        "imageRequired": "请填写镜像。",
+        "image": "不是有效的镜像引用：小写名称，后面可带 :标签 或 {'@'}摘要。",
+        "name": "2 到 128 个字母、数字、.、_ 或 -，以字母或数字开头。",
+        "commandQuote": "有引号没有闭合。",
+        "commandLong": "最多 {max} 个参数。",
+        "envName": "变量名以字母或 _ 开头，后接字母、数字、_、. 或 -：{name}",
+        "envTwice": "{name} 设置了两次。",
+        "tooMany": "最多 {max} 项。",
+        "port": "端口是 1 到 65535 之间的数字。",
+        "portTwice": "主机端口 {port} 发布了两次。",
+        "volume": "数据卷名为 2 到 128 个字母、数字、.、_ 或 -。",
+        "hostPath": "主机目录须为绝对路径，不能含 . 或 .. 部分。",
+        "target": "容器中的路径须为绝对路径，不能是 /，不能含 . 或 .. 部分。",
+        "targetTwice": "{target} 挂载了两次。",
+        "network": "网络名为 2 到 128 个字母、数字、.、_ 或 -。",
+        "retries": "不超过 {max} 的整数。",
+        "memory": "{min} 到 {max} 之间的整数（MiB）。",
+        "cpus": "0.01 到 {max}，最多两位小数。",
+        "labelKey": "标签的键由字母、数字、.、_、/ 和 - 组成：{key}",
+        "labelTwice": "{key} 设置了两次。",
+        "labelOurs": "以 cairn. 开头的标签由面板自己使用：{key}"
+      }
+    }
+  },
+  "images": {
+    "search": "搜索镜像",
+    "count": "{count} 个镜像，{size} | {count} 个镜像，共 {size}",
+    "empty": {
+      "title": "没有镜像",
+      "text": "在这里拉取的镜像，以及容器和 Compose 项目拉取的镜像，都会列在这里。"
+    },
+    "column": {
+      "name": "镜像",
+      "id": "ID",
+      "size": "大小",
+      "created": "构建时间",
+      "containers": "容器"
+    },
+    "dangling": "无标签",
+    "used": "{count} 个容器 | {count} 个容器",
+    "unused": "未使用",
+    "pull": {
+      "action": "拉取镜像",
+      "title": "拉取镜像",
+      "text": "从 Docker Hub 或镜像名开头所指的仓库拉取，并使用为该仓库保存的登录。拉取在作业栏中进行。",
+      "image": "镜像",
+      "hint": "可带标签或摘要；两者都没有时使用 latest。",
+      "submit": "拉取"
+    },
+    "remove": {
+      "confirm": "删除镜像",
+      "title": "删除 {name}？",
+      "titleShort": "删除 {name}",
+      "text": "镜像会被删除，之后可以重新拉取。",
+      "tags": "镜像及其全部标签都会被删除：{tags}。",
+      "inUse": "有 {count} 个容器在使用它：Docker 会保留容器需要的层；有容器正在运行时会拒绝删除。 | 有 {count} 个容器在使用它：Docker 会保留容器需要的层；有容器正在运行时会拒绝删除。",
+      "force": "即使有容器在使用也删除",
+      "done": "已删除 {name}。"
+    },
+    "prune": {
+      "action": "清理",
+      "title": "删除未使用的镜像？",
+      "confirm": "删除镜像",
+      "all": "同时删除没有容器使用的带标签镜像",
+      "nothing": "没有可删除的镜像。",
+      "preview": "将删除 {count} 个镜像，约 {size}：{names} | 将删除 {count} 个镜像，共约 {size}：{names}",
+      "more": "等另外 {count} 个"
+    },
+    "drawer": {
+      "overview": "概览",
+      "history": "镜像层",
+      "tags": "标签",
+      "digests": "摘要",
+      "platform": "平台",
+      "exposed": "声明的端口",
+      "volumes": "数据卷",
+      "unknown": "找不到镜像"
     }
   }
 }

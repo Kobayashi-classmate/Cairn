@@ -362,7 +362,15 @@
       "compose_files_missing": "{path} is missing.",
       "compose_port": "Port {port}/{protocol} of service {service} cannot be checked: only TCP and UDP ports are allowed.",
       "compose_not_deployed": "{name} has no containers: deploy it first.",
-      "compose_dir_busy": "A file system is mounted at {path}: the project's directory was not removed."
+      "compose_dir_busy": "A file system is mounted at {path}: the project's directory was not removed.",
+      "container_not_found": "There is no container {container}.",
+      "container_not_running": "{container} does not run: start it first.",
+      "container_running": "{container} runs: stop it first, or remove it by force.",
+      "name_taken": "Another container is named {name}.",
+      "container_start_failed": "{name} was created but did not start, so it was removed again: {message}",
+      "image_not_found": "There is no image {image}.",
+      "image_in_use": "Containers use {image} ({containers}): remove them first, or remove the image by force.",
+      "pull_failed": "{image} could not be pulled: {message}"
     },
     "file": {
       "root_unavailable": "{root} is not available.",
@@ -615,7 +623,16 @@
       "env_file": "This server is locked: {path} is outside the project's directory, or reached through a link, and cannot be read as an environment file.",
       "build_ssh": "This server is locked: service {service} builds with SSH keys of the host.",
       "provider": "This server is locked: service {service} has a provider, which runs a program on the host."
-    }
+    },
+    "container_not_found": "There is no such container.",
+    "container_not_running": "The container does not run: start it first.",
+    "container_running": "The container runs: stop it first, or remove it by force.",
+    "name_taken": "Another container has this name.",
+    "container_start_failed": "The container was created but did not start, so it was removed again.",
+    "image_not_found": "There is no such image.",
+    "image_in_use": "Containers use this image: remove them first, or remove the image by force.",
+    "pull_failed": "The image could not be pulled.",
+    "terminal_not_found": "This container terminal is not open any more."
   },
   "file": {
     "root_unavailable": "This location is not available.",

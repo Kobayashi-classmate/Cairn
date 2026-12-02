@@ -168,8 +168,10 @@ const showMetrics = computed(() => session.can('system.read'))
         <SitesCard v-if="showSites" :can-create="canCreateSite" />
         <ServicesCard
           :services="summary?.services ?? null"
+          :counts="summary?.counts ?? []"
           :error="summaryError"
           :software-link="navRoutes.has('software')"
+          :nav-routes="navRoutes"
           @retry="retrySummary"
         />
         <RecentJobsCard />

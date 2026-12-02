@@ -221,10 +221,18 @@
     "container": "Container",
     "network": "Network",
     "compose": "compose.yaml",
-    "env": ".env",
+    "env": "Environment variables",
     "service": "Service",
     "tail": "Number of lines",
-    "version": "Version"
+    "version": "Version",
+    "image": "Image",
+    "mounts": "Mounts",
+    "restart": "Restart policy",
+    "restartRetries": "Most restarts",
+    "memory": "Memory limit",
+    "cpus": "CPU limit",
+    "timeout": "Timeout",
+    "shell": "Shell"
   },
   "boot": {
     "failed": "Cannot load the panel",

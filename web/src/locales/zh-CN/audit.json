@@ -219,6 +219,23 @@
         "control": "控制了 Compose 项目 {name}",
         "down": "撤下了 Compose 项目 {name}",
         "delete": "删除了 Compose 项目 {name}"
+      },
+      "container": {
+        "start": "启动了容器 {container}",
+        "stop": "停止了容器 {container}",
+        "restart": "重启了容器 {container}",
+        "kill": "强制停止了容器 {container}",
+        "pause": "暂停了容器 {container}",
+        "unpause": "恢复了容器 {container}",
+        "rename": "将容器 {container} 改名为 {name}",
+        "remove": "删除了容器 {container}",
+        "create": "从 {image} 创建了容器",
+        "exec": "在容器 {container} 中打开了终端"
+      },
+      "image": {
+        "pull": "拉取了镜像 {image}",
+        "remove": "删除了镜像 {image}",
+        "prune": "清理了未使用的镜像"
       }
     },
     "file": {

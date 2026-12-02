@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The overview summary (any signed-in user): services of installed software,
-// the rows of the security card and the notices at the top of the page. Each
+// The overview summary (any signed-in user): services of installed software
+// with the counts of what they run, the rows of the security card and the
+// notices at the top of the page. Each
 // section only holds what the caller may read.
 import { api } from './client'
 
@@ -31,10 +32,19 @@ export interface OverviewNotice extends OverviewCheck {
   status: 'warn' | 'bad'
 }
 
+/** How many of a module's things there are ("docker.containers": running of all). */
+export interface OverviewCount {
+  code: string
+  params?: Record<string, unknown>
+  /** Menu route where the things are. */
+  route?: string
+}
+
 export interface Overview {
   services: OverviewService[]
   checks: OverviewCheck[]
   notices: OverviewNotice[]
+  counts: OverviewCount[]
   /** Modules that did not answer in time. */
   unavailable: string[]
 }
@@ -45,6 +55,7 @@ export async function fetchOverview(signal?: AbortSignal): Promise<Overview> {
     services: data.services ?? [],
     checks: data.checks ?? [],
     notices: data.notices ?? [],
+    counts: data.counts ?? [],
     unavailable: data.unavailable ?? [],
   }
 }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
-	"github.com/Kobayashi-classmate/Cairn/internal/modules/modutil"
 )
 
 // Compose projects: the panel's own in /srv/docker/<name> (their files,
@@ -85,13 +84,6 @@ type (
 // docker compose config.
 const composeTimeout = 3 * time.Minute
 
-// canManage reports whether the request's user may change projects (and
-// so see their .env).
-func canManage(r *http.Request) bool {
-	p, ok := api.PrincipalFrom(r.Context())
-	return ok && p.Can(Manage)
-}
-
 // projectName is the project of the path, checked.
 func projectName(r *http.Request) (string, error) {
 	q := helperapi.DockerComposeName{Name: r.PathValue("name")}
@@ -99,17 +91,6 @@ func projectName(r *http.Request) (string, error) {
 		return "", err
 	}
 	return q.Name, nil
-}
-
-// audited runs a synchronous change and audits it, as it ended.
-func (m *Module) audited(r *http.Request, action string, params map[string]any, run func() error) error {
-	err := run()
-	result := "ok"
-	if err != nil {
-		result = modutil.ErrorCode(err)
-	}
-	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), action, result, params)
-	return err
 }
 
 func (m *Module) composeList(w http.ResponseWriter, r *http.Request) error {

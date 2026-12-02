@@ -176,6 +176,7 @@ type env struct {
 	sites    *sitesmod.Module
 	files    *filesmod.Module
 	terminal *terminal.Module
+	docker   *dockermod.Module
 	cron     *cronmod.Module
 	backups  *backupsmod.Module
 	firewall *firewallmod.Module
@@ -277,6 +278,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	certsMod := &certsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, TLS: tlsHolder, Log: log}
 	filesMod := &filesmod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log, DataDir: dataDir}
 	termMod := &terminal.Module{Helper: h, DB: db, Log: log}
+	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log}
 	cronMod := &cronmod.Module{Jobs: jobManager, Helper: h, DB: db, Events: bus, Log: log}
 	resolver := &testResolver{}
 	backupsMod := &backupsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, Log: log, DataDir: dataDir, Resolver: resolver}
@@ -297,7 +299,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		certsMod,
 		&databases.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Log: log, DataDir: dataDir,
 			Backups: backupsMod, Modules: registry},
-		&dockermod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log},
+		dockerMod,
 		filesMod,
 		termMod,
 		cronMod,
@@ -307,7 +309,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		sshMod,
 		&hostmod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log},
 		&jobcenter.Module{Jobs: jobManager, DB: db, Log: log},
-		&users.Module{DB: db, Events: bus, Log: log, Revokers: []users.Revoker{termMod}},
+		&users.Module{DB: db, Events: bus, Log: log, Revokers: []users.Revoker{termMod, dockerMod}},
 		&auditlog.Module{DB: db},
 		&notifications.Module{DB: db, Store: notifyStore, Notifier: notifier, Log: log},
 		cloudMod,
@@ -324,7 +326,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, tls: tlsHolder, sites: sitesMod,
-		files: filesMod, terminal: termMod, cron: cronMod, backups: backupsMod, firewall: firewallMod, ssh: sshMod, dataDir: dataDir, modules: registry, jobs: jobManager,
+		files: filesMod, terminal: termMod, docker: dockerMod, cron: cronMod, backups: backupsMod, firewall: firewallMod, ssh: sshMod, dataDir: dataDir, modules: registry, jobs: jobManager,
 		resolver: resolver, coreLog: coreLog, gate: gate}
 }
 

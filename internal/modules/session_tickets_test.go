@@ -76,7 +76,7 @@ func TestEveryRouteNeedsTheSessionKey(t *testing.T) {
 		check("with a ticket for another route", bare.do(r.Method, path+"?ticket="+ticket, nil), "auth.unauthenticated")
 		checked++
 	}
-	if checked < 100 || tickets != 4 {
+	if checked < 100 || tickets != 5 {
 		t.Fatalf("checked %d routes and %d that take tickets", checked, tickets)
 	}
 	// None of that spent the ticket: it still opens its own route (the

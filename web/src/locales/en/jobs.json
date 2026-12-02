@@ -75,6 +75,13 @@
         "control": "Control Compose project {name}",
         "down": "Take Compose project {name} down",
         "delete": "Delete Compose project {name}"
+      },
+      "container": {
+        "create": "Create a container from {image}"
+      },
+      "image": {
+        "pull": "Pull {image}",
+        "prune": "Remove unused images"
       }
     },
     "file": {
@@ -210,6 +217,13 @@
         "control": "Control a Compose project",
         "down": "Take a Compose project down",
         "delete": "Delete a Compose project"
+      },
+      "container": {
+        "create": "Create a container"
+      },
+      "image": {
+        "pull": "Pull an image",
+        "prune": "Remove unused images"
       }
     },
     "file": {

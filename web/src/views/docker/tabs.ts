@@ -33,5 +33,7 @@ export const DOCKER_TABS: readonly DockerTab[] = [
   { value: 'volumes', labelKey: 'docker.tabs.volumes', component: defineAsyncComponent(() => import('./VolumesTab.vue')) },
   // Disk usage and the cleanup; after volumes, before the engine.
   { value: 'cleanup', labelKey: 'docker.tabs.cleanup', component: defineAsyncComponent(() => import('./CleanupTab.vue')) },
+  { value: 'containers', labelKey: 'docker.tabs.containers', component: defineAsyncComponent(() => import('./ContainersTab.vue')) },
+  { value: 'images', labelKey: 'docker.tabs.images', component: defineAsyncComponent(() => import('./ImagesTab.vue')) },
   { value: 'engine', labelKey: 'docker.tabs.engine', component: defineAsyncComponent(() => import('./EngineTab.vue')) },
 ]

@@ -4,7 +4,7 @@
 // (overview.check.*, overview.notice.*), this file turns them into text and
 // links. Codes this build does not know are left out.
 import type { RouteLocationRaw } from 'vue-router'
-import type { OverviewCheck, OverviewService, ServiceState } from '@/api/overview'
+import type { OverviewCheck, OverviewCount, OverviewService, ServiceState } from '@/api/overview'
 import { i18n } from '@/i18n'
 import { formatDate, formatNumber } from '@/i18n/format'
 import type { Tone } from '@/lib/tone'
@@ -68,6 +68,11 @@ export function noticeText(notice: OverviewCheck): string | null {
   return translate(`overview.notice.${notice.code}`, notice.params)
 }
 
+/** A count's words ("3 of 5 containers running"), or null for a code this build does not know. */
+export function countText(count: OverviewCount): string | null {
+  return translate(`overview.count.${count.code}`, count.params)
+}
+
 /** The action of a notice ("View updates"). */
 export function noticeAction(notice: OverviewCheck): string {
   const { t, te } = i18n.global
@@ -108,6 +113,7 @@ const SERVICE_NAMES: Record<string, string> = {
   postgresql: 'PostgreSQL',
   redis: 'Redis',
   valkey: 'Valkey',
+  docker: 'Docker',
 }
 
 /** "PHP-FPM 8.4", "PostgreSQL 17", "nginx". */

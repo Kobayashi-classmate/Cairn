@@ -105,5 +105,10 @@
     "firewall": "View firewall",
     "panel": "Set entry address",
     "default": "Open"
+  },
+  "count": {
+    "docker": {
+      "containers": "Docker: {running} of {count} container running | Docker: {running} of {count} containers running"
+    }
   }
 }

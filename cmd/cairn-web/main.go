@@ -146,6 +146,8 @@ func run(cfgPath string, log *slog.Logger) error {
 	go filesMod.Run(ctx)
 	termMod := &terminal.Module{Helper: helper, DB: db, Log: log}
 	go termMod.Run(ctx)
+	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log}
+	go dockerMod.Run(ctx)
 	cronMod := &cron.Module{Jobs: jobManager, Helper: helper, DB: db, Events: bus, Log: log}
 	if err := cronMod.Recover(ctx); err != nil {
 		log.Warn("recovering interrupted task changes failed", "err", err)
@@ -202,7 +204,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		certsMod,
 		&databases.Module{Jobs: jobManager, Helper: helper, DB: db, Box: box, Log: log, DataDir: cfg.Paths.DataDir,
 			Backups: backupsMod, Modules: registry},
-		&dockermod.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log},
+		dockerMod,
 		filesMod,
 		termMod,
 		cronMod,
@@ -212,7 +214,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		sshMod,
 		&host.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log},
 		&jobcenter.Module{Jobs: jobManager, DB: db, Log: log},
-		&users.Module{DB: db, Events: bus, Log: log, Revokers: []users.Revoker{termMod}},
+		&users.Module{DB: db, Events: bus, Log: log, Revokers: []users.Revoker{termMod, dockerMod}},
 		&auditlog.Module{DB: db},
 		&notifications.Module{DB: db, Store: notifyStore, Notifier: notifier, Log: log},
 		cloudMod,

@@ -75,6 +75,13 @@
         "control": "控制 Compose 项目 {name}",
         "down": "撤下 Compose 项目 {name}",
         "delete": "删除 Compose 项目 {name}"
+      },
+      "container": {
+        "create": "从 {image} 创建容器"
+      },
+      "image": {
+        "pull": "拉取 {image}",
+        "prune": "清理未使用的镜像"
       }
     },
     "file": {
@@ -210,6 +217,13 @@
         "control": "控制 Compose 项目",
         "down": "撤下 Compose 项目",
         "delete": "删除 Compose 项目"
+      },
+      "container": {
+        "create": "创建容器"
+      },
+      "image": {
+        "pull": "拉取镜像",
+        "prune": "清理未使用的镜像"
       }
     },
     "file": {

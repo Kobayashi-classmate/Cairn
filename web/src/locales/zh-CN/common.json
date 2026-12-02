@@ -221,10 +221,18 @@
     "container": "容器",
     "network": "网络",
     "compose": "compose.yaml",
-    "env": ".env",
+    "env": "环境变量",
     "service": "服务",
     "tail": "行数",
-    "version": "版本"
+    "version": "版本",
+    "image": "镜像",
+    "mounts": "挂载",
+    "restart": "重启策略",
+    "restartRetries": "最多重启次数",
+    "memory": "内存上限",
+    "cpus": "CPU 上限",
+    "timeout": "超时",
+    "shell": "Shell"
   },
   "boot": {
     "failed": "无法加载面板",

@@ -13,8 +13,9 @@ import (
 )
 
 // Summarizer is implemented by modules that report on the overview page:
-// the services they run, how their part of the system stands (checks), and
-// what needs attention (notices).
+// the services they run, how their part of the system stands (checks),
+// what needs attention (notices), and how many of their things there are
+// (counts).
 type Summarizer interface {
 	// Summarize reports the module's part of the overview for the caller of
 	// r. The registry calls it only for enabled modules, concurrently with
@@ -28,6 +29,17 @@ type Summary struct {
 	Services []Service
 	Checks   []Check
 	Notices  []Check
+	Counts   []Count
+}
+
+// Count is how many of a module's things there are ("docker.containers":
+// running and total), a row of the overview's services card.
+type Count struct {
+	// Code names it; the UI words it, with Params.
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
+	// Route is the menu route where the things are.
+	Route string `json:"route,omitempty"`
 }
 
 // Service is a system service of installed software.
@@ -73,6 +85,7 @@ type Overview struct {
 	Services []Service `json:"services"`
 	Checks   []Check   `json:"checks"`
 	Notices  []Check   `json:"notices"`
+	Counts   []Count   `json:"counts"`
 	// Unavailable lists the modules that failed or did not answer in time.
 	Unavailable []string `json:"unavailable"`
 }
@@ -133,7 +146,7 @@ func (r *Registry) Summarize(req *http.Request, can func(authz.Permission) bool,
 	closed = true
 	mu.Unlock()
 
-	ov = Overview{Services: []Service{}, Checks: []Check{}, Notices: []Check{}, Unavailable: []string{}}
+	ov = Overview{Services: []Service{}, Checks: []Check{}, Notices: []Check{}, Counts: []Count{}, Unavailable: []string{}}
 	errs = map[string]error{}
 	for _, i := range asked {
 		id := r.mods[i].m.ID()
@@ -149,6 +162,7 @@ func (r *Registry) Summarize(req *http.Request, can func(authz.Permission) bool,
 			ov.Services = append(ov.Services, res.sum.Services...)
 			ov.Checks = append(ov.Checks, res.sum.Checks...)
 			ov.Notices = append(ov.Notices, res.sum.Notices...)
+			ov.Counts = append(ov.Counts, res.sum.Counts...)
 		}
 	}
 	return ov, errs
