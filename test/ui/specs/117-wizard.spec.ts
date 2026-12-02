@@ -152,8 +152,11 @@ test('first-login wizard: TOTP with recovery codes, free software choice, task s
   await expect(page.getByRole('heading', { name: t(lang, 'wizard.confirm.estimate') })).toBeVisible({ timeout: 120_000 })
   const sources = page.getByRole('radiogroup')
   if ((await sources.count()) > 0) {
-    // The default source is checked and listed first.
-    await expect(sources.first().getByRole('radio').first()).toHaveAttribute('aria-checked', 'true')
+    // One usable source is chosen: the default one, unless the probe found it
+    // unreachable (then it is listed but disabled, and the best mirror is).
+    const chosen = sources.first().getByRole('radio', { checked: true })
+    await expect(chosen).toHaveCount(1)
+    await expect(chosen).toBeEnabled()
   }
   if (!firewall.enabled) await expect(page.getByText(t(lang, 'wizard.confirm.firewall'))).toBeVisible()
   await page.screenshot({ path: shot('117-wizard-6-confirm'), fullPage: true })
