@@ -1187,7 +1187,8 @@ undo=""
 step "SSH access: every host, then only 10.99.0.2 (the other source blocked$elsewhere), an unconfirmed close rolled back to it after 60 s; closed: no other host, the panel and SSH from this host still answer, 2224 set outside the panel not let through in ${syncwait}s; open again from the panel and from the console (ssh-open); notified and audited"
 
 # Panel access (R3-2, Q-014): who may reach the panel's port, the way SSH
-# access limits SSH. The panel answers /api/v1/meta to whoever reaches it.
+# access limits SSH. Whoever reaches the panel gets an HTTP answer (behind
+# the secret entry a plain 404 without its cookie); "000" is no connection.
 # panel_from SOURCE [PORT]: the HTTP status another host gets from the panel
 # ("000" when it cannot connect).
 panel_from() {
@@ -1200,11 +1201,11 @@ panel_reaches() {
 	for src in 10.99.0.2 10.99.1.2; do
 		got=$(panel_from "$src")
 		case " $* " in
-			*" $src "*) [ "$got" = 200 ] || fail "the panel from $src: $got, want 200; access $(api "$base/api/v1/firewall" | json 'd["panelAccess"]'); $(rules)" ;;
+			*" $src "*) [ "$got" != 000 ] || fail "the panel from $src: no answer, want one; access $(api "$base/api/v1/firewall" | json 'd["panelAccess"]'); $(rules)" ;;
 			*) [ "$got" = 000 ] || fail "the panel answered $src ($got), want it blocked; access $(api "$base/api/v1/firewall" | json 'd["panelAccess"]'); $(rules)" ;;
 		esac
 	done
-	[ "$(curl -sk -m 6 -o /dev/null -w '%{http_code}' "$base/api/v1/meta")" = 200 ] || fail "the panel does not answer this host itself"
+	[ "$(curl -sk -m 6 -o /dev/null -w '%{http_code}' "$base/api/v1/meta" || true)" != 000 ] || fail "the panel does not answer this host itself"
 }
 # panel_access MODE [SOURCES_JSON]: asks for the setting; prints the pending change.
 panel_access() {
@@ -1304,7 +1305,7 @@ conf_port() { sed -n "s/^[[:space:]]*listen[[:space:]]*=[[:space:]]*[\"'][^\"']*
 # answers PORT: cairn-web answers on PORT within 90 s.
 answers() {
 	for _ in $(seq 90); do
-		[ "$(curl -sk -m 3 -o /dev/null -w '%{http_code}' "https://127.0.0.1:$1/api/v1/meta")" = 200 ] && return 0
+		[ "$(curl -sk -m 3 -o /dev/null -w '%{http_code}' "https://127.0.0.1:$1/api/v1/meta" || true)" != 000 ] && return 0
 		sleep 1
 	done
 	fail "the panel does not answer on port $1: $(ss -Htlnp | grep -F cairn-web)"
@@ -1316,14 +1317,17 @@ move_to() {
 	printf '%s' "$r" | json 'd["pending"]["id"] + " " + d["token"]' 2>/dev/null || fail "moving the panel to $1: $r"
 }
 # confirm_move PORT ID TOKEN [SOURCE]: confirms from the new address (from
-# another host with SOURCE), as the page there does.
+# another host with SOURCE), as the page there does: with the entry cookie
+# a browser that passed the entry carries to any port of the host.
 confirm_move() {
 	local r
 	if [ -n "${4:-}" ]; then
-		r=$(ip netns exec cairn-probe curl -sk -m 10 --interface "$4" -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
+		rm -f /root/probe-move-jar
+		[ -z "$entry" ] || ip netns exec cairn-probe curl -sk -m 10 --interface "$4" -c /root/probe-move-jar -o /dev/null "https://10.99.0.1:$1/$entry" || true
+		r=$(ip netns exec cairn-probe curl -sk -m 10 --interface "$4" -b /root/probe-move-jar -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
 			"https://10.99.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}")
 	else
-		r=$(curl -sk -m 10 -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
+		r=$(curl -sk -m 10 -b "$jar" -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
 			"https://127.0.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}")
 	fi
 	[ "$r" = '{}' ] || fail "confirming the move to $1: $r"
@@ -1354,7 +1358,7 @@ for _ in $(seq 30); do
 done
 api "https://127.0.0.1:$rp/api/v1/settings/panel-port" | json "d['pending']['id'] == '$move'" | grep_q True ||
 	fail "the move after a restart of the helper: $(api "https://127.0.0.1:$rp/api/v1/settings/panel-port")"
-[ "$(panel_from 10.99.0.2 "$rp")" = 200 ] || fail "the new port $rp from another host"
+[ "$(panel_from 10.99.0.2 "$rp")" != 000 ] || fail "the new port $rp from another host"
 confirm_move "$rp" "$move" "$token" 10.99.0.2
 port=$rp base="https://127.0.0.1:$rp"
 api "$base/api/v1/settings/panel-port" | json "d['pending'] is None and d['port'] == $rp" | grep_q True ||
