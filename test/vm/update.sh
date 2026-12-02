@@ -321,9 +321,9 @@ for _ in $(seq 20); do systemctl is-active --quiet "$unit" || break; sleep 0.5; 
 is_version 0.2.0 || fail "the kill came after $bad was installed: cairn-web was not kept stopping (the held upload: $(cat /root/held.log))"
 kill "$holder" 2>/dev/null || true
 wait "$holder" 2>/dev/null || true
-grep_q -x 'RuntimeMaxUSec=1h 21min' /root/update-unit.txt && grep_q -F 'argv[]=/usr/bin/systemctl --no-block start cairn-web.service' /root/update-unit.txt ||
+grep_q -x 'RuntimeMaxUSec=1h 31min' /root/update-unit.txt && grep_q -F 'argv[]=/usr/bin/systemctl --no-block start cairn-web.service' /root/update-unit.txt ||
 	fail "update unit properties: $(cat /root/update-unit.txt)"
-step "update unit accepted by systemd $(systemctl --version | awk 'NR==1 {print $2}'): RuntimeMaxUSec=1h 21min, ExecStopPost starts cairn-web.service"
+step "update unit accepted by systemd $(systemctl --version | awk 'NR==1 {print $2}'): RuntimeMaxUSec=1h 31min, ExecStopPost starts cairn-web.service"
 for _ in $(seq 60); do systemctl is-active --quiet cairn-web.service && break; sleep 1; done
 systemctl is-active --quiet cairn-web.service || fail "cairn-web not started again after the update unit was killed: $(systemctl status cairn-web.service --no-pager 2>&1 | head -5)"
 [ "$(systemctl show -p InvocationID --value cairn-web.service)" != "$web_inv" ] || fail "cairn-web was never stopped"
