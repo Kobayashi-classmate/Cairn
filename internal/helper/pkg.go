@@ -211,8 +211,29 @@ func pkgRemovals(ctx context.Context, name string, args []string) []string {
 // them and try again. It also returns what the package manager printed
 // (up to 1 MiB).
 func runInstall(ctx context.Context, log io.Writer, name string, args []string, what string) (string, error) {
+	return runTransaction(ctx, log, name, args, what, false)
+}
+
+// runSystemUpdate installs the system's updates the way runInstall does,
+// except that on dnf it lets them replace packages: an upgrade removes
+// nothing on dnf but what a new package obsoletes, which is how the
+// distribution renames or splits its packages in a minor release. The
+// administrator cannot remove such a package first, and refusing would
+// hold back the security updates with it, so the log names the replaced
+// packages and the update goes on. apt's updates are refused as by
+// runInstall: apt upgrades nothing by removing a package it does not have
+// to.
+func runSystemUpdate(ctx context.Context, log io.Writer, name string, args []string, what string) (string, error) {
+	return runTransaction(ctx, log, name, args, what, name == "dnf")
+}
+
+// runTransaction is runInstall, or runSystemUpdate with replace set.
+func runTransaction(ctx context.Context, log io.Writer, name string, args []string, what string, replace bool) (string, error) {
 	if gone := pkgRemovals(ctx, name, args); len(gone) > 0 {
-		return "", removalsRefused(log, what, gone)
+		if !replace {
+			return "", removalsRefused(log, what, gone)
+		}
+		_, _ = fmt.Fprintf(log, "The updates replace these installed packages, which new packages obsolete: %s.\n", strings.Join(gone, ", "))
 	}
 	var out strings.Builder
 	err := runPackageManager(ctx, io.MultiWriter(log, &limitedBuilder{b: &out, max: 1 << 20}), name, withPkgOptions(args, pkgConfirm[name]...)...)

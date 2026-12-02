@@ -749,7 +749,9 @@ func (h *Host) installUpdates(ctx context.Context, _ helperapi.Caller, q helpera
 		if q.SecurityOnly {
 			args = append(args, "--security")
 		}
-		if _, err := runInstall(ctx, log, "dnf", args, "Installing the updates"); err != nil {
+		// Packages the updates obsolete are replaced, and named in the
+		// log (runSystemUpdate).
+		if _, err := runSystemUpdate(ctx, log, "dnf", args, "Installing the updates"); err != nil {
 			return nil, err
 		}
 	default:

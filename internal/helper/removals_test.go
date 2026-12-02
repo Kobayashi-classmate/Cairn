@@ -268,10 +268,12 @@ func TestExtensionInstallRemovesNothing(t *testing.T) {
 	}
 }
 
-// The system's updates are refused as a whole when installing them would
-// remove packages: apt's resolver may remove one to upgrade another, and
-// dnf replaces what a new package obsoletes. dnf removing the oldest
-// kernel is not a replacement.
+// The system's updates are refused as a whole on apt when installing them
+// would remove packages (apt's resolver may remove one to upgrade
+// another). On dnf they go on when new packages obsolete installed ones,
+// the distribution's way of renaming or splitting packages, and the log
+// names the replaced packages. dnf removing the oldest kernel is not a
+// replacement.
 func TestSystemUpdateRemovesNothing(t *testing.T) {
 	stubPackageManager(t)
 	oldRun, oldQuery := runCommand, queryCommand
@@ -294,14 +296,15 @@ func TestSystemUpdateRemovesNothing(t *testing.T) {
 		return "", nil
 	}
 	for _, tc := range []struct {
-		manager, sim, gone, want string
+		manager, sim, gone, want, logged string
 	}{
-		{"apt", "Remv libfoo1 [1.0-1]\nInst libfoo2 [2.0-1] (2.0-2 Debian-Security:13/stable-security [amd64])\n", "libfoo1", ""},
+		{"apt", "Remv libfoo1 [1.0-1]\nInst libfoo2 [2.0-1] (2.0-2 Debian-Security:13/stable-security [amd64])\n", "libfoo1", "", ""},
 		{"apt", "Inst libfoo2 [2.0-1] (2.0-2 Debian-Security:13/stable-security [amd64])\n", "",
-			"apt-get install -y --no-remove --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold libfoo2"},
-		{"dnf", "Installing:\n iwlwifi-dvm-firmware  noarch  20250812-151.el9  baseos  1 M\n     replacing  iwl100-firmware.noarch 39.31.5.1-146.el9\n", "iwl100-firmware", ""},
+			"apt-get install -y --no-remove --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold libfoo2", ""},
+		{"dnf", "Installing:\n iwlwifi-dvm-firmware  noarch  20250812-151.el9  baseos  1 M\n     replacing  iwl100-firmware.noarch 39.31.5.1-146.el9\n", "",
+			"dnf upgrade -y --exclude=cairn", "The updates replace these installed packages, which new packages obsolete: iwl100-firmware.\n"},
 		{"dnf", "Installing:\n kernel-core  x86_64  5.14.0-611.el9  baseos  18 M\nRemoving:\n kernel-core  x86_64  5.14.0-427.el9  @baseos  60 M\n", "",
-			"dnf upgrade -y --exclude=cairn"},
+			"dnf upgrade -y --exclude=cairn", ""},
 	} {
 		ran, sim = nil, tc.sim
 		h := &Host{StateDir: t.TempDir(), Root: t.TempDir(), Software: &Software{Manager: tc.manager, Log: slog.New(slog.DiscardHandler)}}
@@ -317,6 +320,9 @@ func TestSystemUpdateRemovesNothing(t *testing.T) {
 		}
 		if err != nil || !slices.Equal(ran, []string{tc.want}) {
 			t.Errorf("%s: %v %v", tc.manager, err, ran)
+		}
+		if tc.logged != "" && !strings.Contains(log.String(), tc.logged) {
+			t.Errorf("%s: log\n%s", tc.manager, log.String())
 		}
 	}
 }
