@@ -20,6 +20,21 @@
 #               with the other keys of the file kept, as docker info shows
 #               them; the service stopped and started with its socket; the
 #               registry logins
+#   networks    a bridge network with a subnet and gateway of the panel's
+#               choosing (overlaps with another network and with the VM's
+#               own 10.0.2.0/24 refused), a container connected with an
+#               alias others resolve, the network kept while a container,
+#               even a stopped one, is on it, disconnected, removed; an
+#               internal network; Docker's own networks kept
+#   volumes     a local volume created (a taken name refused), used by a
+#               container (its size and user listed), kept while a
+#               container, even a stopped one, uses it, removed
+#   cleanup     the disk usage and what each cleanup would free; stopped
+#               containers, unused networks, dangling images and the build
+#               cache removed with volumes kept; then anonymous volumes
+#               only; then all unused volumes and images. It removes
+#               everything unused on the VM, so it comes after the sections
+#               that keep containers, images or volumes for later
 #   remove      the engine uninstalled through the panel
 #
 # Containers run this host's own programs (probe_image): no registry is
@@ -29,7 +44,7 @@ grep_q() { grep "$@" >/dev/null; }
 R=http://10.0.2.2:8080/releases
 . /etc/os-release
 step() { printf '  - %s\n' "$*"; }
-SECTIONS=(engine)
+SECTIONS=(engine networks volumes cleanup)
 family=debian
 case " $ID ${ID_LIKE:-} " in *" rhel "* | *" fedora "* | *" rocky "* | *" almalinux "*) family=el ;; esac
 selinux=no
@@ -278,6 +293,175 @@ section_engine() {
 	fi
 	step "registries: none; a login to a registry that does not answer refused and not kept"
 	no_denials engine
+}
+
+# errcode: the error code of the API's answer on stdin ("" for none).
+errcode() { json '(d.get("error") or {}).get("code", "")'; }
+# audited ACTION: the results of the audit entries of ACTION (a prefix),
+# newest first ("ok docker.network_in_use ...").
+audited() { api "$base/api/v1/audit?action=$1&limit=20" | show '" ".join(e["result"] for e in d["entries"])'; }
+
+# --- networks ---------------------------------------------------------------
+section_networks() {
+	local r ip
+	probe_image
+	r=$(api "$base/api/v1/docker/networks" | show '" ".join(sorted(n["name"] for n in d["networks"] if n["builtin"]))')
+	[ "$r" = "bridge host none" ] || fail "Docker's own networks as listed: $r"
+
+	# Created with a subnet and gateway of the panel's choosing.
+	r=$(api -X POST "$base/api/v1/docker/networks" \
+		-d '{"name":"cairn-net1","subnet":"172.31.250.0/24","gateway":"172.31.250.254","labels":{"cairn.test":"d4"}}' | show 'd.get("name"), d.get("driver")')
+	[ "$r" = "cairn-net1 bridge" ] || fail "creating cairn-net1: $r"
+	r=$(docker network inspect cairn-net1 --format '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{end}} {{.Driver}} {{.Internal}} {{index .Labels "cairn.test"}}')
+	[ "$r" = "172.31.250.0/24 172.31.250.254 bridge false d4" ] || fail "cairn-net1 as Docker has it: $r"
+	# Refused: a subnet inside cairn-net1's, the VM's own network (QEMU's
+	# 10.0.2.0/24), a name taken, Docker's own bridge.
+	r=$(api -X POST "$base/api/v1/docker/networks" -d '{"name":"cairn-net2","subnet":"172.31.250.128/25"}' | errcode)
+	[ "$r" = docker.subnet_overlap ] || fail "an overlapping subnet: $r"
+	r=$(api -X POST "$base/api/v1/docker/networks" -d '{"name":"cairn-net2","subnet":"10.0.0.0/16"}' | errcode)
+	[ "$r" = docker.subnet_host ] || fail "a subnet over the VM's own network: $r"
+	r=$(api -X POST "$base/api/v1/docker/networks" -d '{"name":"cairn-net1"}' | errcode)
+	[ "$r" = docker.network_exists ] || fail "a taken name: $r"
+	r=$(api -X DELETE "$base/api/v1/docker/networks/bridge" | errcode)
+	[ "$r" = docker.network_builtin ] || fail "removing bridge: $r"
+	docker network inspect cairn-net2 >/dev/null 2>&1 && fail "a refused network was created"
+	step "networks: cairn-net1 with 172.31.250.0/24 (gateway .254); an overlapping subnet, one over the VM's own 10.0.2.0/24, a taken name and removing bridge refused"
+
+	# A container joins with an alias: an address in the subnet, a name
+	# the network's other containers resolve.
+	crun -d --name cairn-netc cairn-vm/probe:1 sleep 600 >/dev/null || fail "a container"
+	api -X POST "$base/api/v1/docker/networks/cairn-net1/connect" -d '{"container":"cairn-netc","alias":"web"}' >/root/answer
+	grep_q '^{}' /root/answer || fail "connecting cairn-netc: $(cat /root/answer)"
+	ip=$(docker inspect cairn-netc --format '{{(index .NetworkSettings.Networks "cairn-net1").IPAddress}}')
+	case "$ip" in 172.31.250.*) ;; *) fail "cairn-netc's address on cairn-net1: '$ip'" ;; esac
+	r=$(api "$base/api/v1/docker/networks" |
+		show 'next(((c["name"], c["ipv4"], ",".join(c["aliases"])) for n in d["networks"] if n["name"] == "cairn-net1" for c in n["containers"]), ())')
+	case "$r" in "cairn-netc $ip "*web*) ;; *) fail "cairn-net1's containers as listed: $r" ;; esac
+	r=$(crun --rm --network cairn-net1 cairn-vm/probe:1 getent hosts web) || fail "the alias web does not resolve on cairn-net1"
+	[ "${r%% *}" = "$ip" ] || fail "the alias web resolves to '$r', not $ip"
+
+	# Kept while a container is on it, even a stopped one.
+	r=$(api -X DELETE "$base/api/v1/docker/networks/cairn-net1" | errcode)
+	[ "$r" = docker.network_in_use ] || fail "removing cairn-net1 with a container on it: $r"
+	docker stop -t 1 cairn-netc >/dev/null
+	r=$(api -X DELETE "$base/api/v1/docker/networks/cairn-net1" | errcode)
+	[ "$r" = docker.network_in_use ] || fail "removing cairn-net1 with a stopped container on it: $r"
+	api -X POST "$base/api/v1/docker/networks/cairn-net1/disconnect" -d '{"container":"cairn-netc"}' >/root/answer
+	grep_q '^{}' /root/answer || fail "disconnecting cairn-netc: $(cat /root/answer)"
+	docker inspect cairn-netc --format '{{json .NetworkSettings.Networks}}' | grep_q '"cairn-net1"' && fail "cairn-netc is still on cairn-net1"
+	api -X DELETE "$base/api/v1/docker/networks/cairn-net1" >/root/answer
+	grep_q '^{}' /root/answer || fail "removing cairn-net1: $(cat /root/answer)"
+	docker network inspect cairn-net1 >/dev/null 2>&1 && fail "cairn-net1 is still there"
+	docker rm -f cairn-netc >/dev/null
+
+	# An internal network: no route out.
+	r=$(api -X POST "$base/api/v1/docker/networks" -d '{"name":"cairn-net3","internal":true}' | show 'd.get("internal")')
+	[ "$r" = True ] || fail "creating an internal network: $r"
+	[ "$(docker network inspect cairn-net3 --format '{{.Internal}}')" = true ] || fail "cairn-net3 is not internal"
+	api -X DELETE "$base/api/v1/docker/networks/cairn-net3" | grep_q '^{}' || fail "removing cairn-net3"
+	r=$(audited docker.network.remove)
+	case "$r" in "ok ok docker.network_in_use docker.network_in_use docker.network_builtin"*) ;; *) fail "the audit of the removals: $r" ;; esac
+	step "networks: cairn-netc connected with alias web ($ip, resolved by another container), cairn-net1 kept while it was on it (stopped too), disconnected, removed; an internal network; audited"
+	no_denials networks
+}
+
+# --- volumes ----------------------------------------------------------------
+section_volumes() {
+	local r
+	probe_image
+	r=$(api -X POST "$base/api/v1/docker/volumes" -d '{"name":"cairn-vol1","labels":{"cairn.test":"d4"}}' | show 'd.get("name"), d.get("driver")')
+	[ "$r" = "cairn-vol1 local" ] || fail "creating cairn-vol1: $r"
+	r=$(docker volume inspect cairn-vol1 --format '{{.Driver}} {{index .Labels "cairn.test"}} {{len .Options}}')
+	[ "$r" = "local d4 0" ] || fail "cairn-vol1 as Docker has it: $r"
+	r=$(api -X POST "$base/api/v1/docker/volumes" -d '{"name":"cairn-vol1"}' | errcode)
+	[ "$r" = docker.volume_exists ] || fail "a taken name: $r"
+	# Driver options (a bind of a host directory) are not taken at all.
+	r=$(api -X POST "$base/api/v1/docker/volumes" -d '{"name":"cairn-vol2","driverOpts":{"type":"none","o":"bind","device":"/"}}' | errcode)
+	[ "$r" = request.invalid_json ] || fail "a volume with driver options: $r"
+	docker volume inspect cairn-vol2 >/dev/null 2>&1 && fail "cairn-vol2 was created"
+
+	# Used by a container that writes into it: its size and user listed.
+	crun -d --name cairn-volc -v cairn-vol1:/data cairn-vm/probe:1 sh -c 'head -c 300000 /dev/zero >/data/blob && sleep 600' >/dev/null ||
+		fail "a container on cairn-vol1"
+	for _ in $(seq 30); do docker exec cairn-volc test -s /data/blob 2>/dev/null && break; sleep 1; done
+	r=$(api "$base/api/v1/docker/volumes" |
+		show 'next(((v["refCount"], v["size"] >= 300000, ",".join(u["name"] + ":" + u["destination"] for u in v["users"])) for v in d["volumes"] if v["name"] == "cairn-vol1"), ())')
+	[ "$r" = "1 True cairn-volc:/data" ] || fail "cairn-vol1 as listed: $r"
+
+	# Kept while a container uses it, even a stopped one.
+	r=$(api -X DELETE "$base/api/v1/docker/volumes/cairn-vol1" | errcode)
+	[ "$r" = docker.volume_in_use ] || fail "removing cairn-vol1 in use: $r"
+	docker stop -t 1 cairn-volc >/dev/null
+	r=$(api -X DELETE "$base/api/v1/docker/volumes/cairn-vol1" | errcode)
+	[ "$r" = docker.volume_in_use ] || fail "removing cairn-vol1 used by a stopped container: $r"
+	docker volume inspect cairn-vol1 >/dev/null 2>&1 || fail "cairn-vol1 went while in use"
+	docker rm -f cairn-volc >/dev/null
+	api -X DELETE "$base/api/v1/docker/volumes/cairn-vol1" >/root/answer
+	grep_q '^{}' /root/answer || fail "removing cairn-vol1: $(cat /root/answer)"
+	docker volume inspect cairn-vol1 >/dev/null 2>&1 && fail "cairn-vol1 is still there"
+	r=$(api -X DELETE "$base/api/v1/docker/volumes/cairn-vol1" | errcode)
+	[ "$r" = docker.volume_not_found ] || fail "removing cairn-vol1 again: $r"
+	r=$(audited docker.volume.remove)
+	case "$r" in "docker.volume_not_found ok docker.volume_in_use docker.volume_in_use"*) ;; *) fail "the audit of the removals: $r" ;; esac
+	step "volumes: cairn-vol1 created (no driver options taken), used by cairn-volc (size and user listed), kept while used (stopped too), removed; audited"
+	no_denials volumes
+}
+
+# --- cleanup ----------------------------------------------------------------
+section_cleanup() {
+	local r anon dangling dir
+	probe_image
+	# What a cleanup removes: a stopped container, a network nobody is on,
+	# a dangling image (a tag imported twice), an anonymous volume left by
+	# a removed container, and a named volume nothing uses.
+	crun --name cairn-stopped cairn-vm/probe:1 true || fail "a stopped container"
+	crun --name cairn-anon -v /anon cairn-vm/probe:1 true || fail "a container with an anonymous volume"
+	anon=$(docker inspect cairn-anon --format '{{range .Mounts}}{{.Name}}{{end}}')
+	docker rm cairn-anon >/dev/null
+	docker volume inspect "$anon" --format '{{index .Labels "com.docker.volume.anonymous"}}' >/dev/null || fail "no anonymous volume $anon"
+	docker volume create cairn-keep >/dev/null
+	docker network create cairn-unused >/dev/null
+	dir=$(mktemp -d)
+	printf one >"$dir/f"
+	dangling=$(tar -C "$dir" -c . | docker import - cairn-vm/dangling:1) || fail "docker import"
+	printf two >"$dir/f"
+	tar -C "$dir" -c . | docker import - cairn-vm/dangling:1 >/dev/null || fail "docker import"
+	rm -rf "$dir"
+	[ -z "$(docker image inspect "$dangling" --format '{{join .RepoTags ","}}' | grep -v '<none>')" ] || fail "$dangling still has a tag"
+
+	r=$(api "$base/api/v1/docker/cleanup" | show '(d["prune"]["containers"]["count"] >= 1, d["prune"]["networks"]["count"] >= 1,
+		d["prune"]["danglingImages"]["count"] >= 1, d["prune"]["anonymousVolumes"]["count"] >= 1, d["prune"]["unusedVolumes"]["count"] >= 2,
+		d["volumes"]["count"] >= 2, d["images"]["count"] >= 2)')
+	[ "$r" = "True True True True True True True" ] || fail "the cleanup preview: $(api "$base/api/v1/docker/cleanup")"
+	step "cleanup preview: $(api "$base/api/v1/docker/cleanup" | show '" · ".join(k + " " + str(v["count"]) for k, v in d["prune"].items())')"
+
+	# Stopped containers, unused networks, dangling images, the build
+	# cache; volumes kept.
+	follow POST /api/v1/docker/cleanup '{"containers":true,"networks":true,"images":"dangling","buildCache":true,"volumes":""}'
+	grep_q 'cairn-stopped' /root/job.log || fail "the cleanup's log does not name cairn-stopped: $(cat /root/job.log)"
+	grep_q 'Freed .* in all' /root/job.log || fail "the cleanup's log does not say what it freed: $(cat /root/job.log)"
+	docker container inspect cairn-stopped >/dev/null 2>&1 && fail "cairn-stopped is still there"
+	docker network inspect cairn-unused >/dev/null 2>&1 && fail "cairn-unused is still there"
+	docker image inspect "$dangling" >/dev/null 2>&1 && fail "the dangling image $dangling is still there"
+	docker image inspect cairn-vm/probe:1 >/dev/null 2>&1 || fail "removing dangling images took a tagged one"
+	docker volume inspect "$anon" >/dev/null 2>&1 || fail "volumes went without being asked for"
+	docker volume inspect cairn-keep >/dev/null 2>&1 || fail "cairn-keep went without being asked for"
+	step "cleanup: stopped containers, unused networks, dangling images and the build cache removed ($(sed -n 's/.*Freed \(.*\) in all.*/\1/p' /root/job.log)); volumes and tagged images kept"
+
+	# Anonymous volumes only: the named one stays.
+	follow POST /api/v1/docker/cleanup '{"containers":false,"networks":false,"images":"","buildCache":false,"volumes":"anonymous"}'
+	docker volume inspect "$anon" >/dev/null 2>&1 && fail "the anonymous volume is still there"
+	docker volume inspect cairn-keep >/dev/null 2>&1 || fail "a named volume went with the anonymous ones"
+	# All unused volumes (Docker 23 and later keep named ones unless told
+	# "all") and all unused images.
+	follow POST /api/v1/docker/cleanup '{"containers":false,"networks":false,"images":"all","buildCache":false,"volumes":"all"}'
+	grep_q 'named ones too' /root/job.log || fail "the cleanup's log: $(cat /root/job.log)"
+	docker volume inspect cairn-keep >/dev/null 2>&1 && fail "cairn-keep is still there"
+	docker image inspect cairn-vm/probe:1 >/dev/null 2>&1 && fail "an unused tagged image survived the cleanup of all unused images"
+	r=$(api "$base/api/v1/audit?action=docker.prune&limit=3" | show 'len([e for e in d["entries"] if e["result"] == "ok"])')
+	[ "$r" = 3 ] || fail "the cleanups' audit: $(api "$base/api/v1/audit?action=docker.prune&limit=3")"
+	step "cleanup: anonymous volumes only (cairn-keep kept), then all unused volumes and images; audited"
+	no_denials cleanup
 }
 
 # --- remove -----------------------------------------------------------------
