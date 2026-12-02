@@ -1093,6 +1093,20 @@ section_firewall() {
 
 	probe_image
 	docker network create cairn-fw-net >/dev/null || fw_fail "docker network create"
+	# With nftables rules (EL 10) Docker switches no forwarding on, and
+	# refuses an IPv6 network without IPv6 forwarding; the panel switches
+	# on IPv4 forwarding only (IPv6 forwarding would stop the host taking
+	# router advertisements), so here the test does it, as an
+	# administrator who wants IPv6 networks would.
+	ip6pre=""
+	if grep -qs '"firewall-backend": *"nftables"' /etc/docker/daemon.json && [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" != 1 ]; then
+		r=$(docker network create --ipv6 --subnet fd00:cafe::/64 cairn-fw-v6 2>&1) && fw_fail "an IPv6 network without IPv6 forwarding under nftables rules"
+		case "$r" in *"IPv6 global forwarding is disabled"*) ;; *) fw_fail "an IPv6 network without IPv6 forwarding: $r" ;; esac
+		sysctl -qw net.ipv6.conf.all.forwarding=1 net.ipv6.conf.default.forwarding=1
+		# Also after the reboot below, when Docker starts the network again.
+		printf 'net.ipv6.conf.all.forwarding = 1\nnet.ipv6.conf.default.forwarding = 1\n' >/etc/sysctl.d/99-cairn-test-ipv6.conf
+		ip6pre="switched on by the test before the network (nftables rules: Docker refused the network without it)"
+	fi
 	docker network create --ipv6 --subnet fd00:cafe::/64 cairn-fw-v6 >/dev/null || fw_fail "docker network create --ipv6"
 	fw_run cairn-fw-all -p 8095:80
 	fw_run cairn-fw-local -p 127.0.0.1:8097:80
@@ -1104,7 +1118,9 @@ section_firewall() {
 	r=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.GlobalIPv6Address}}{{end}}' cairn-fw-v6)
 	curl -gs -m 5 "http://[$r]/" | grep_q 'Directory listing' || fw_fail "the container on the IPv6 network does not answer at $r"
 	ip6=$(cat /proc/sys/net/ipv6/conf/all/forwarding)
-	if [ "$ip6" != 1 ]; then
+	if [ -n "$ip6pre" ]; then
+		ip6=$ip6pre
+	elif [ "$ip6" != 1 ]; then
 		# The connections to the IPv6 network's published port from
 		# another host are routed: the test needs IPv6 forwarding.
 		sysctl -qw net.ipv6.conf.all.forwarding=1
