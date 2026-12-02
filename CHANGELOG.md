@@ -16,7 +16,11 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   supported release, pinned to its major version (29), and the
   distribution's docker.io where it maintains a line (Ubuntu 29, Debian 13
   26). The Compose and Buildx plugins come with it, and an engine the panel
-  installs rotates container logs from the start.
+  installs rotates container logs from the start. On Enterprise Linux 10,
+  whose kernel has iptables' extensions only in kernel-modules-extra, Docker
+  makes its firewall rules with nftables and the panel keeps IPv4
+  forwarding on for it; IPv6 networks there need IPv6 forwarding switched
+  on by hand.
 - A Docker page, starting with the engine: its version, source and state;
   start, stop and restart; registry mirrors, log rotation and live restore
   (checked with `dockerd --validate`, the previous file put back if Docker
