@@ -94,23 +94,50 @@ const dockerSysctlConf = "/etc/sysctl.d/60-cairn-docker.conf"
 // sandbox hides the module tree (ProtectKernelModules), so modinfo looks
 // in a unit of its own. When that cannot tell, Docker's default stays.
 func (d *Docker) iptablesCompat(ctx context.Context) bool {
-	if _, err := os.Stat(filepath.Join(d.Root, "/sys/module/xt_addrtype")); err == nil { //nolint:gosec // G703: a fixed path below the test root.
+	if _, err := os.Stat(filepath.Join(d.Root, xtAddrtypeLoaded)); err == nil { //nolint:gosec // G703: a fixed path below the test root.
 		return true
 	}
 	if d.Root != "" || !systemdRunning() {
 		return iptablesCompatFiles(d.Root)
 	}
-	_, err := runInUnit(ctx, unitRun{Cmd: execx.Cmd{Name: "modinfo", Args: []string{"-F", "filename", "xt_addrtype"}, Timeout: 30 * time.Second},
-		DynamicUser: true, Properties: []string{"ProtectKernelModules=no"}})
+	modinfo := ""
+	for _, p := range modinfoPaths {
+		if _, err := os.Stat(p); err == nil {
+			modinfo = p
+			break
+		}
+	}
+	if modinfo == "" {
+		d.Log.Warn("docker: no modinfo to tell whether iptables' extensions are there")
+		return true
+	}
+	// Only what modinfo says counts: systemd-run exits 1 on its own
+	// failures as well.
+	res, err := runInUnit(ctx, unitRun{Cmd: execx.Cmd{Name: modinfo, Args: []string{"-F", "filename", "xt_addrtype"}, Timeout: 30 * time.Second},
+		DynamicUser: true, ReadModules: true})
+	out := strings.TrimSpace(string(res.Stdout))
+	stderr := string(res.Stderr)
 	var ee *execx.ExitError
-	if errors.As(err, &ee) && ee.ExitCode == 1 {
+	if errors.As(err, &ee) {
+		stderr += ee.Stderr
+	}
+	switch {
+	case err == nil && (strings.Contains(out, "xt_addrtype") || strings.Contains(out, "(builtin)")):
+		return true
+	case strings.Contains(stderr, "moddep"):
+		// The module tree could not be read: no answer.
+	case strings.Contains(stderr, "xt_addrtype not found"):
 		return false
 	}
-	if err != nil {
-		d.Log.Warn("docker: cannot tell whether iptables' extensions are there", "err", err)
-	}
+	d.Log.Warn("docker: cannot tell whether iptables' extensions are there", "err", err, "out", out, "stderr", strings.TrimSpace(stderr))
 	return true
 }
+
+// xtAddrtypeLoaded is there while the module is loaded (tests replace it).
+var xtAddrtypeLoaded = "/sys/module/xt_addrtype"
+
+// modinfoPaths are where modinfo may be (tests replace them).
+var modinfoPaths = []string{"/usr/sbin/modinfo", "/sbin/modinfo", "/usr/bin/modinfo", "/bin/modinfo"}
 
 // iptablesCompatFiles is iptablesCompat from the running kernel's module
 // lists below root (no module tree to look in, a container: true).

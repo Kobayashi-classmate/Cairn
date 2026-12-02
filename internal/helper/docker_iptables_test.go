@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,36 +14,60 @@ import (
 )
 
 // On a host, the module tree the helper's sandbox hides is looked at by
-// modinfo in a unit of its own.
+// modinfo in a unit of its own that can read it; only what modinfo says
+// decides, since systemd-run exits 1 on its own failures too.
 func TestDockerIptablesCompatUnit(t *testing.T) {
-	if _, err := os.Stat("/sys/module/xt_addrtype"); err == nil {
-		t.Skip("xt_addrtype is loaded on this machine")
+	modinfo := filepath.Join(t.TempDir(), "modinfo")
+	if err := os.WriteFile(modinfo, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	oldRun, oldSystemd := dbRun, systemdRunning
-	t.Cleanup(func() { dbRun, systemdRunning = oldRun, oldSystemd })
+	oldRun, oldSystemd, oldPaths, oldLoaded := dbRun, systemdRunning, modinfoPaths, xtAddrtypeLoaded
+	t.Cleanup(func() {
+		dbRun, systemdRunning, modinfoPaths, xtAddrtypeLoaded = oldRun, oldSystemd, oldPaths, oldLoaded
+	})
+	xtAddrtypeLoaded = filepath.Join(t.TempDir(), "xt_addrtype")
 	systemdRunning = func() bool { return true }
+	modinfoPaths = []string{filepath.Join(t.TempDir(), "none"), modinfo}
 	var args []string
+	var res execx.Result
 	var result error
 	dbRun = func(_ context.Context, c execx.Cmd) (execx.Result, error) {
+		if c.Name != "systemd-run" {
+			return execx.Result{}, nil // stopping the unit after a failure
+		}
 		args = append([]string{c.Name}, c.Args...)
-		return execx.Result{}, result
+		return res, result
 	}
 	d := &Docker{Log: slog.New(slog.DiscardHandler)}
-	if !d.iptablesCompat(context.Background()) {
-		t.Fatal("modinfo found it")
+	for _, tc := range []struct {
+		name   string
+		stdout string
+		err    error
+		want   bool
+	}{
+		{"a module", "/lib/modules/5.14.0-611.el9.x86_64/kernel/net/netfilter/xt_addrtype.ko.xz\n", nil, true},
+		{"built in", "(builtin)\n", nil, true},
+		{"not there", "", &execx.ExitError{Name: "systemd-run", ExitCode: 1, Stderr: "modinfo: ERROR: Module xt_addrtype not found.\n"}, false},
+		// systemd-run's own failure, or a module tree that could not be
+		// read: no answer, Docker's default stays.
+		{"systemd-run failed", "", &execx.ExitError{Name: "systemd-run", ExitCode: 1, Stderr: "Failed to start transient service unit\n"}, true},
+		{"no module tree", "", &execx.ExitError{Name: "systemd-run", ExitCode: 1,
+			Stderr: "modinfo: ERROR: could not open moddep file '/lib/modules/x/modules.dep.bin'\nmodinfo: ERROR: Module xt_addrtype not found.\n"}, true},
+	} {
+		res, result = execx.Result{Stdout: []byte(tc.stdout)}, tc.err
+		if got := d.iptablesCompat(context.Background()); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
 	}
 	cmd := strings.Join(args, " ")
-	if !strings.HasPrefix(cmd, "systemd-run ") || !strings.Contains(cmd, "--property=ProtectKernelModules=no") ||
-		!strings.HasSuffix(cmd, "modinfo -F filename xt_addrtype") {
+	if !strings.HasPrefix(cmd, "systemd-run ") || strings.Contains(cmd, "ProtectKernelModules") ||
+		!strings.Contains(cmd, "--property=DynamicUser=yes") || !strings.HasSuffix(cmd, modinfo+" -F filename xt_addrtype") {
 		t.Fatalf("command: %s", cmd)
 	}
-	result = &execx.ExitError{Name: "systemd-run", ExitCode: 1}
-	if d.iptablesCompat(context.Background()) {
-		t.Fatal("modinfo did not find it")
-	}
-	// Anything else cannot tell: Docker's default stays.
-	result = &execx.ExitError{Name: "systemd-run", ExitCode: 127}
-	if !d.iptablesCompat(context.Background()) {
-		t.Fatal("unknown")
+	// No modinfo at all: no answer either.
+	modinfoPaths = []string{filepath.Join(t.TempDir(), "none")}
+	args = nil
+	if !d.iptablesCompat(context.Background()) || args != nil {
+		t.Fatalf("without modinfo: %v", args)
 	}
 }
