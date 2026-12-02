@@ -7,14 +7,17 @@
 // line per software, installed lines not selectable, a preset adds to the
 // selection), the firewall step says the firewall is on already (or, on a
 // panel where it is off, it is turned on by default with what stays open
-// listed, and confirmed over a new connection), and one light runtime is
+// listed, and confirmed over a new connection), the confirm step shows the
+// panel's whole entry address with how long this browser keeps access and
+// waits for "I have saved the panel address" (on a panel with an entry
+// path; without one there is no such block), and one light runtime is
 // installed: its task state shows and "View output" opens the task drawer.
 // Afterwards two-step verification of admin is turned off again.
 //
 // The wizard can be walked only once: when it is no longer pending (a
 // rerun), the test is skipped.
 import { expect, test } from '@playwright/test'
-import { ADMIN, ApiSession, freshTotp, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
+import { ADMIN, ApiSession, ENTRY, freshTotp, prefer, shot, signIn, stepUpIfAsked, t, tp, watchErrors, type Lang } from '../lib/panel'
 
 const lang: Lang = 'zh-CN' // admin's own language: the UI switches to it after the sign-in
 // The light runtime the wizard installs (a standalone download).
@@ -43,8 +46,10 @@ test('first-login wizard: TOTP with recovery codes, free software choice, task s
   const state = (await pre.call('GET', '/setup/wizard')).body.state
   const python = (await pre.call('GET', '/software')).body.software.find((e: any) => e.id === PICK.software)
   const firewall = (await pre.call('GET', '/firewall')).body
+  const entry = (await pre.call('GET', '/settings/entry')).body
   await pre.close()
   test.skip(state !== 'pending', `wizard already ${state}: it can be walked only once`)
+  expect(entry.entry).toBe(ENTRY)
   expect(python.offers.find((o: any) => o.line === PICK.line)?.installed).toBeFalsy()
 
   // Confirming the firewall over a new connection may first be told to try again.
@@ -159,8 +164,27 @@ test('first-login wizard: TOTP with recovery codes, free software choice, task s
     await expect(chosen).toBeEnabled()
   }
   if (!firewall.enabled) await expect(page.getByText(t(lang, 'wizard.confirm.firewall'))).toBeVisible()
-  await page.screenshot({ path: shot('117-wizard-6-confirm'), fullPage: true })
-  await page.getByRole('button', { name: t(lang, 'wizard.confirm.start') }).click()
+  // The panel's address: in full, with a copy button and how long this
+  // browser keeps access; the installation waits for the box.
+  const start = page.getByRole('button', { name: t(lang, 'wizard.confirm.start') })
+  const reminder = page.getByRole('region', { name: t(lang, 'wizard.address.title') })
+  if (ENTRY) {
+    const origin = new URL(page.url()).origin
+    await expect(reminder).toBeVisible()
+    await expect(reminder.locator('code')).toHaveText(`${origin}/${ENTRY}`)
+    await expect(reminder.getByRole('button', { name: t(lang, 'settings.entry.copy') })).toBeVisible()
+    await expect(reminder.getByText(tp(lang, 'wizard.address.hours', entry.hours, { hours: entry.hours }))).toBeVisible()
+    const saved = reminder.getByRole('checkbox', { name: t(lang, 'wizard.address.saved') })
+    await expect(saved).not.toBeChecked()
+    await expect(start).toBeDisabled()
+    await page.screenshot({ path: shot('117-wizard-6-confirm'), fullPage: true })
+    await saved.check()
+    await expect(start).toBeEnabled()
+  } else {
+    await expect(reminder).toHaveCount(0)
+    await page.screenshot({ path: shot('117-wizard-6-confirm'), fullPage: true })
+  }
+  await start.click()
   await stepUpIfAsked(page, lang, { totpSecret: secret, withinMs: 4000 })
 
   // ---- Step 5: started: the firewall's outcome, task state, "View output" opens the task drawer ----
