@@ -213,7 +213,13 @@
     "registryMirrors": "Registry mirrors",
     "logMaxSize": "File size",
     "logMaxFiles": "Files kept",
-    "server": "Registry"
+    "server": "Registry",
+    "subnet": "Subnet",
+    "gateway": "Gateway",
+    "labels": "Labels",
+    "alias": "Alias",
+    "container": "Container",
+    "network": "Network"
   },
   "boot": {
     "failed": "Cannot load the panel",

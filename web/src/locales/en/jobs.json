@@ -67,7 +67,8 @@
     },
     "docker": {
       "settings": "Change Docker's settings",
-      "service": "Control Docker's service"
+      "service": "Control Docker's service",
+      "prune": "Clean up Docker"
     },
     "file": {
       "copy": "Copy {path} to {dest}",
@@ -194,7 +195,8 @@
     },
     "docker": {
       "settings": "Change Docker's settings",
-      "service": "Control Docker's service"
+      "service": "Control Docker's service",
+      "prune": "Clean up Docker"
     },
     "file": {
       "copy": "Copy files",

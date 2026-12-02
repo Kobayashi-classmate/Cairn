@@ -5,7 +5,7 @@
 // gets the engine's status and a way to reload it (TabProps). The parts of
 // the Docker milestone add theirs in this order: containers (which then
 // comes first and becomes the default), compose, images, networks,
-// volumes, engine.
+// volumes, cleanup, engine.
 import { defineAsyncComponent, type Component } from 'vue'
 import type { DockerStatus } from '@/api/docker'
 import type { Permission } from '@/auth/permissions'
@@ -28,5 +28,9 @@ export interface TabProps {
 }
 
 export const DOCKER_TABS: readonly DockerTab[] = [
+  { value: 'networks', labelKey: 'docker.tabs.networks', component: defineAsyncComponent(() => import('./NetworksTab.vue')) },
+  { value: 'volumes', labelKey: 'docker.tabs.volumes', component: defineAsyncComponent(() => import('./VolumesTab.vue')) },
+  // Disk usage and the cleanup; after volumes, before the engine.
+  { value: 'cleanup', labelKey: 'docker.tabs.cleanup', component: defineAsyncComponent(() => import('./CleanupTab.vue')) },
   { value: 'engine', labelKey: 'docker.tabs.engine', component: defineAsyncComponent(() => import('./EngineTab.vue')) },
 ]

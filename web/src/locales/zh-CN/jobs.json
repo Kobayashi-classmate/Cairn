@@ -67,7 +67,8 @@
     },
     "docker": {
       "settings": "修改 Docker 设置",
-      "service": "控制 Docker 服务"
+      "service": "控制 Docker 服务",
+      "prune": "清理 Docker"
     },
     "file": {
       "copy": "将 {path} 复制到 {dest}",
@@ -194,7 +195,8 @@
     },
     "docker": {
       "settings": "修改 Docker 设置",
-      "service": "控制 Docker 服务"
+      "service": "控制 Docker 服务",
+      "prune": "清理 Docker"
     },
     "file": {
       "copy": "复制文件",

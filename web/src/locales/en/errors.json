@@ -337,7 +337,16 @@
       "daemon_json_invalid": "{path} is not a JSON object ({detail}): fix it first. Nothing was changed.",
       "log_driver": "Docker logs with the {driver} driver, which does not write files that could be rotated. Nothing was changed.",
       "login_failed": "{server} refused the login, or could not be reached ({status}): {message}",
-      "registry_unknown": "No login is saved for {server}."
+      "registry_unknown": "No login is saved for {server}.",
+      "network_not_found": "Network {name} does not exist (any more).",
+      "network_exists": "A network named {name} exists already.",
+      "network_builtin": "{name} is one of Docker's own networks: it cannot be removed, and host and none take no containers in or out.",
+      "network_in_use": "Containers are on network {name} ({containers}): disconnect or remove them first, even stopped ones.",
+      "subnet_overlap": "{subnet} overlaps network {network} ({networkSubnet}).",
+      "subnet_host": "{subnet} overlaps {host}, an address range or route of this server, which would lose its way there.",
+      "volume_not_found": "Volume {name} does not exist (any more).",
+      "volume_exists": "A volume named {name} exists already.",
+      "volume_in_use": "Containers use volume {name} ({containers}): remove them first, even stopped ones."
     },
     "file": {
       "root_unavailable": "{root} is not available.",
@@ -544,7 +553,16 @@
     "restore_not_running": "Docker did not start with the new settings; the previous daemon.json was put back, but Docker did not start with it either. Check the service now.",
     "login_failed": "The registry refused the login, or could not be reached.",
     "registry_unknown": "No login is saved for this registry.",
-    "locked": "This server is locked: what was asked for would give root on the host."
+    "locked": "This server is locked: what was asked for would give root on the host.",
+    "network_not_found": "The network does not exist (any more).",
+    "network_exists": "A network of this name exists already.",
+    "network_builtin": "Docker's own networks cannot be removed, and host and none take no containers in or out.",
+    "network_in_use": "Containers are on this network: disconnect or remove them first.",
+    "subnet_overlap": "The subnet overlaps the subnet of another network.",
+    "subnet_host": "The subnet overlaps an address range or route of this server.",
+    "volume_not_found": "The volume does not exist (any more).",
+    "volume_exists": "A volume of this name exists already.",
+    "volume_in_use": "Containers use this volume, even if stopped: remove them first."
   },
   "file": {
     "root_unavailable": "This location is not available.",

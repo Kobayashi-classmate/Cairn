@@ -198,7 +198,18 @@
       "settings": "Changed Docker's settings",
       "service": "Controlled Docker's service",
       "registry_login": "Logged in to registry {server} as {username}",
-      "registry_logout": "Logged out of registry {server}"
+      "registry_logout": "Logged out of registry {server}",
+      "network": {
+        "create": "Created network {name}",
+        "remove": "Removed network {name}",
+        "connect": "Connected container {container} to network {network}",
+        "disconnect": "Disconnected container {container} from network {network}"
+      },
+      "volume": {
+        "create": "Created volume {name}",
+        "remove": "Removed volume {name}"
+      },
+      "prune": "Cleaned up unused Docker objects"
     },
     "file": {
       "copy": "Copied {path} to {dest}",

@@ -1,6 +1,9 @@
 {
   "title": "Docker",
   "tabs": {
+    "networks": "Networks",
+    "volumes": "Volumes",
+    "cleanup": "Clean up",
     "engine": "Engine"
   },
   "common": {
@@ -21,6 +24,181 @@
       "install": "Install Docker",
       "installing": "Installing Docker…",
       "noPermission": "Ask an administrator, or someone who may install software, to install Docker on the software page."
+    },
+    "project": "Compose: {project}",
+    "engineDown": {
+      "notRunning": "Docker is not running, so there is nothing to show here.",
+      "old": "This Docker is too old for the panel: only its engine tab is shown.",
+      "open": "Open the engine tab"
+    },
+    "labels": {
+      "hint": "Optional: one key=value per line, up to {max}.",
+      "placeholder": "com.example.team=web",
+      "pattern": "Line {line}: a key has letters, digits, “.”, “-”, “_” and “/”, and starts and ends with a letter or digit.",
+      "reserved": "Line {line}: keys starting with com.docker., io.docker. or org.dockerproject. are Docker's own.",
+      "printable": "Line {line}: a value is one line of at most 512 characters.",
+      "count": "At most {max} labels.",
+      "duplicate": "Line {line}: this key is given twice."
+    }
+  },
+  "networks": {
+    "label": "Networks",
+    "search": "Search networks, subnets and containers",
+    "empty": "No networks",
+    "create": "Create network",
+    "driver": "Driver",
+    "containers": "Containers",
+    "builtin": "Docker's own",
+    "internal": "Internal",
+    "gatewayValue": "gateway {gateway}",
+    "noContainers": "None",
+    "notRunning": "not running",
+    "moreContainers": "and {count} more | and {count} more",
+    "actionsFor": "More actions for network {name}",
+    "connect": "Connect a container",
+    "disconnect": "Disconnect a container",
+    "remove": "Remove",
+    "removeInUse": "Remove (a container is on it) | Remove ({count} containers are on it)",
+    "removeTitle": "Remove network {name}?",
+    "removeText": "No container is on it. A Compose project makes its networks again when it starts.",
+    "removed": "Network {name} removed.",
+    "createTitle": "Create a network",
+    "createDescription": "A bridge network on this server: containers on it reach each other by name.",
+    "createSubmit": "Create network",
+    "created": "Network {name} created.",
+    "form": {
+      "nameHint": "Letters, digits, “.”, “_” and “-”.",
+      "nameRequired": "Enter a name.",
+      "nameInvalid": "2 to 128 letters, digits, “.”, “_” and “-”, starting with a letter or digit.",
+      "nameTaken": "A network of this name exists already.",
+      "subnetHint": "Optional: an IPv4 range in CIDR form; Docker picks one when empty. It must not overlap another network or this server's own addresses and routes.",
+      "subnetPlaceholder": "172.30.0.0/24",
+      "subnetInvalid": "Enter a network address with its prefix length, /8 to /30, such as 172.30.0.0/24 (not loopback, link-local or multicast).",
+      "subnetOverlap": "Overlaps network {network} ({subnet}).",
+      "gatewayHint": "Optional: an address in the subnet; Docker takes the first one when empty.",
+      "gatewayPlaceholder": "172.30.0.1",
+      "gatewayInvalid": "Enter an address in the subnet, other than its first and last.",
+      "gatewayNeedsSubnet": "A gateway needs a subnet.",
+      "internal": "Internal network",
+      "internalHint": "Containers on it reach each other, but have no route out of this server."
+    },
+    "member": {
+      "connectTitle": "Connect a container to {network}",
+      "connectDescription": "A running container gets an address on the network at once; a stopped one when it starts.",
+      "connectSubmit": "Connect",
+      "disconnectTitle": "Disconnect a container from {network}",
+      "disconnectDescription": "The container loses its address on this network at once, also for its next starts.",
+      "disconnectSubmit": "Disconnect",
+      "containerPlaceholder": "Name or ID of the container",
+      "containerRequired": "Choose a container.",
+      "containerInvalid": "Enter the name or ID of a container.",
+      "already": "This container is on the network already.",
+      "aliasHint": "Optional: another name the containers on this network reach it by.",
+      "aliasInvalid": "Enter a DNS name: letters, digits, “-” and “_”, with dots between the parts.",
+      "bridgeNoAlias": "The default bridge network has no names: containers on it reach each other by address only.",
+      "connected": "{container} connected to {network}.",
+      "disconnected": "{container} disconnected from {network}."
+    }
+  },
+  "volumes": {
+    "label": "Volumes",
+    "search": "Search volumes, projects and containers",
+    "empty": "No volumes",
+    "emptyText": "Volumes keep containers' data apart from the containers themselves.",
+    "emptyFiltered": "No volumes of this kind",
+    "create": "Create volume",
+    "users": "Used by",
+    "driver": "Driver",
+    "anonymous": "Anonymous",
+    "unused": "Unused",
+    "notRunning": "not running",
+    "moreUsers": "and {count} more | and {count} more",
+    "sizesUnknown": "Docker did not report the sizes of the volumes in time; they are shown as “—”.",
+    "show": {
+      "label": "Show",
+      "all": "All",
+      "named": "Named",
+      "anonymous": "Anonymous"
+    },
+    "remove": "Remove",
+    "removeOne": "Remove volume {name}",
+    "inUse": "A container uses this volume: remove the container first.",
+    "removeTitle": "Remove volume {name}?",
+    "removeText": "Its data is deleted for good.",
+    "removeTextSize": "Its data ({size}) is deleted for good.",
+    "removed": "Volume {name} removed.",
+    "createTitle": "Create a volume",
+    "createDescription": "A volume with Docker's local driver: its data is kept in Docker's data directory.",
+    "createSubmit": "Create volume",
+    "created": "Volume {name} created.",
+    "form": {
+      "nameHint": "Letters, digits, “.”, “_” and “-”.",
+      "nameRequired": "Enter a name.",
+      "nameInvalid": "2 to 128 letters, digits, “.”, “_” and “-”, starting with a letter or digit.",
+      "nameTaken": "A volume of this name exists already."
+    }
+  },
+  "cleanup": {
+    "title": "Clean up",
+    "description": "Removes what Docker keeps but nothing uses. The job's log lists what went.",
+    "readOnly": "Cleaning up is for administrators.",
+    "choose": "What to remove",
+    "containers": "Stopped containers",
+    "containersHint": "Containers that are not running, with what they changed in their image.",
+    "networks": "Unused networks",
+    "networksHint": "Networks no running container is on, other than Docker's own; stopped containers on them could not start again.",
+    "buildCache": "Build cache",
+    "buildCacheHint": "What image builds keep and no build uses now.",
+    "amount": "{count} now",
+    "amountSize": "{count} now, {size}",
+    "images": {
+      "title": "Images",
+      "dangling": "Dangling images",
+      "danglingHint": "Images without a tag that no container uses.",
+      "all": "All unused images",
+      "allHint": "Every image no container uses; pulling one again takes time.",
+      "none": "Keep images",
+      "noneHint": "No image is removed."
+    },
+    "volumes": {
+      "title": "Unused volumes",
+      "hint": "Off by default: the data in a volume goes with it.",
+      "anonymous": "Anonymous volumes",
+      "anonymousHint": "Volumes Docker made for containers' unnamed mounts.",
+      "all": "All unused volumes",
+      "allHint": "Named ones too, such as the database of a stopped project.",
+      "warning": "The data in these volumes is deleted for good. Make sure nothing you need is in them."
+    },
+    "what": {
+      "containers": "stopped containers",
+      "networks": "unused networks",
+      "images": {
+        "dangling": "dangling images",
+        "all": "all unused images"
+      },
+      "buildCache": "the build cache",
+      "volumes": {
+        "anonymous": "unused anonymous volumes",
+        "all": "all unused volumes"
+      },
+      "separator": ", "
+    },
+    "confirmTitle": "Clean up Docker?",
+    "confirmText": "Removes {what}, which frees about {size}. This cannot be undone.",
+    "confirmVolumes": "Volumes go with their data.",
+    "run": "Clean up",
+    "frees": "Frees about {size}.",
+    "nothing": "Choose what to remove.",
+    "usage": {
+      "title": "Disk usage",
+      "containers": "Containers",
+      "images": "Images",
+      "volumes": "Volumes",
+      "buildCache": "Build cache",
+      "containersCaption": "{count} container, {active} running · {reclaimable} reclaimable | {count} containers, {active} running · {reclaimable} reclaimable",
+      "imagesCaption": "{count} image, {active} in use · {reclaimable} reclaimable | {count} images, {active} in use · {reclaimable} reclaimable",
+      "volumesCaption": "{count} volume, {active} in use · {reclaimable} reclaimable | {count} volumes, {active} in use · {reclaimable} reclaimable",
+      "buildCacheCaption": "{count} record, {active} in use · {reclaimable} reclaimable | {count} records, {active} in use · {reclaimable} reclaimable"
     }
   },
   "engine": {

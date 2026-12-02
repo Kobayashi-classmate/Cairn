@@ -74,6 +74,9 @@ func (m *Module) Info() module.Info {
 // with one line here.
 func (m *Module) Routes(r *api.Router) {
 	m.engineRoutes(r)
+	m.networkRoutes(r)
+	m.volumeRoutes(r)
+	m.cleanupRoutes(r)
 }
 
 // doc documents a route of this module.

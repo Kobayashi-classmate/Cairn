@@ -198,7 +198,18 @@
       "settings": "修改了 Docker 设置",
       "service": "控制了 Docker 服务",
       "registry_login": "以 {username} 登录了镜像仓库 {server}",
-      "registry_logout": "退出了镜像仓库 {server} 的登录"
+      "registry_logout": "退出了镜像仓库 {server} 的登录",
+      "network": {
+        "create": "创建了网络 {name}",
+        "remove": "删除了网络 {name}",
+        "connect": "把容器 {container} 连接到网络 {network}",
+        "disconnect": "把容器 {container} 从网络 {network} 断开"
+      },
+      "volume": {
+        "create": "创建了数据卷 {name}",
+        "remove": "删除了数据卷 {name}"
+      },
+      "prune": "清理了未使用的 Docker 对象"
     },
     "file": {
       "copy": "将 {path} 复制到了 {dest}",

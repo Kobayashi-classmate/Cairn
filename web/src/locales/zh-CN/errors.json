@@ -337,7 +337,16 @@
       "daemon_json_invalid": "{path} 不是 JSON 对象（{detail}），请先修好它。未做任何更改。",
       "log_driver": "Docker 使用 {driver} 日志驱动，它不写可轮转的文件。未做任何更改。",
       "login_failed": "{server} 拒绝了登录，或者无法连接（{status}）：{message}",
-      "registry_unknown": "没有保存 {server} 的登录。"
+      "registry_unknown": "没有保存 {server} 的登录。",
+      "network_not_found": "网络 {name} 不存在（或已被删除）。",
+      "network_exists": "已有名为 {name} 的网络。",
+      "network_builtin": "{name} 是 Docker 自带的网络：不能删除，host 和 none 网络也不能连接或断开容器。",
+      "network_in_use": "网络 {name} 上连着容器（{containers}）：请先断开或删除它们，包括已停止的。",
+      "subnet_overlap": "{subnet} 与网络 {network}（{networkSubnet}）重叠。",
+      "subnet_host": "{subnet} 与本服务器的地址段或路由 {host} 重叠，服务器将无法再访问那里。",
+      "volume_not_found": "数据卷 {name} 不存在（或已被删除）。",
+      "volume_exists": "已有名为 {name} 的数据卷。",
+      "volume_in_use": "有容器在使用数据卷 {name}（{containers}）：请先删除它们，包括已停止的。"
     },
     "file": {
       "root_unavailable": "{root}不可用。",
@@ -544,7 +553,16 @@
     "restore_not_running": "Docker 用新设置无法启动，已放回原来的 daemon.json，但 Docker 用它也没能启动。请立即检查服务。",
     "login_failed": "镜像仓库拒绝了登录，或者无法连接。",
     "registry_unknown": "没有保存这个镜像仓库的登录。",
-    "locked": "这台服务器已锁定：所请求的操作会让容器拿到主机的 root 权限。"
+    "locked": "这台服务器已锁定：所请求的操作会让容器拿到主机的 root 权限。",
+    "network_not_found": "网络不存在（或已被删除）。",
+    "network_exists": "已有同名网络。",
+    "network_builtin": "Docker 自带的网络不能删除，host 和 none 网络也不能连接或断开容器。",
+    "network_in_use": "有容器连在这个网络上：请先断开或删除它们。",
+    "subnet_overlap": "子网与另一个网络的子网重叠。",
+    "subnet_host": "子网与本服务器的某个地址段或路由重叠。",
+    "volume_not_found": "数据卷不存在（或已被删除）。",
+    "volume_exists": "已有同名数据卷。",
+    "volume_in_use": "有容器（包括已停止的）在使用这个数据卷：请先删除它们。"
   },
   "file": {
     "root_unavailable": "此位置不可用。",

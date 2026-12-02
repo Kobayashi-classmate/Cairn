@@ -213,7 +213,13 @@
     "registryMirrors": "镜像加速地址",
     "logMaxSize": "单个文件大小",
     "logMaxFiles": "保留文件数",
-    "server": "镜像仓库"
+    "server": "镜像仓库",
+    "subnet": "子网",
+    "gateway": "网关",
+    "labels": "标签",
+    "alias": "别名",
+    "container": "容器",
+    "network": "网络"
   },
   "boot": {
     "failed": "无法加载面板",
