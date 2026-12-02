@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -177,6 +178,7 @@ func run(cfgPath, account string, log *slog.Logger) error {
 	helper.RegisterPanelPort(reg, e.panel)
 	helper.RegisterHost(reg, ops, e.host)
 	helper.RegisterDocker(reg, ops, e.docker)
+	helper.RegisterDockerFirewall(reg, e.dockerFirewall)
 	updater := &helper.Updater{
 		ConfigPath: cfgPath, StateDir: stateDir, Version: buildinfo.Version,
 		Format: format, Arch: runtime.GOARCH, Executable: exe, Log: log, Ops: ops,
@@ -234,10 +236,12 @@ type engines struct {
 	backups  *helper.Backups
 	cron     *helper.Cron
 	firewall *helper.Firewall
-	ssh      *helper.SSH
-	host     *helper.Host
-	panel    *helper.PanelPort
-	docker   *helper.Docker
+	// dockerFirewall is the firewall's side of the containers' ports.
+	dockerFirewall *helper.DockerFirewall
+	ssh            *helper.SSH
+	host           *helper.Host
+	panel          *helper.PanelPort
+	docker         *helper.Docker
 }
 
 func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Logger) (*engines, error) {
@@ -259,8 +263,6 @@ func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Log
 	// An engine the panel installs rotates its containers' logs from the
 	// start, and gets the firewall backend its kernel can run (daemon.json).
 	e.docker = &helper.Docker{Software: software, RootAccess: cfg.Security.RootAccess, Log: log}
-	software.ContainerEngineInstalled = e.docker.Installed
-	software.ContainerEngineRemoved = e.docker.Removed
 	if _, port, err := net.SplitHostPort(cfg.Server.Listen); err == nil {
 		e.sites.PanelPort, _ = strconv.Atoi(port)
 	}
@@ -285,6 +287,16 @@ func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Log
 		}
 	}
 	e.sites.Firewall, e.dbs.Firewall = e.firewall, e.firewall
+	// Published ports may not take the panel's, SSH's or the apps' ports,
+	// and the firewall's rules open them; an engine just installed gets
+	// the guard of its published ports at once.
+	e.dockerFirewall = &helper.DockerFirewall{Firewall: e.firewall, Sites: e.sites, Docker: e.docker}
+	e.docker.Ports = e.dockerFirewall
+	software.ContainerEngineInstalled = func(ctx context.Context, log io.Writer) {
+		e.docker.Installed(ctx, log)
+		e.firewall.DockerInstalled(ctx, log)
+	}
+	software.ContainerEngineRemoved = e.docker.Removed
 	return e, nil
 }
 
@@ -355,12 +367,14 @@ func runPanel(args []string, log *slog.Logger) error {
 //	cairn-helper firewall panel-open             (let every host reach the panel again, at
 //	                                             once; from the console when access to the
 //	                                             panel was limited and it cannot be reached)
+//	cairn-helper firewall docker-forward         (the port forwards' rules in Docker's
+//	                                             DOCKER-USER chain, once Docker has started)
 //
 // --ssh-port is the server port of the SSH connection the installer runs
 // in (the fourth field of SSH_CONNECTION): it stays open whatever the
 // detection of the SSH ports finds.
 func runFirewall(args []string, log *slog.Logger) error {
-	const usage = "usage: cairn-helper firewall plan|setup [--ssh-port N] [--confirm] | confirm|undo|rollback <tx> | recover | ssh-open | panel-open"
+	const usage = "usage: cairn-helper firewall plan|setup [--ssh-port N] [--confirm] | confirm|undo|rollback <tx> | recover | ssh-open | panel-open | docker-forward"
 	if os.Geteuid() != 0 {
 		return errors.New("the firewall commands run as root")
 	}
@@ -422,6 +436,11 @@ func runFirewall(args []string, log *slog.Logger) error {
 			return errors.New(usage)
 		}
 		return e.firewall.OpenPanel(ctx, os.Stdout)
+	case "docker-forward":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		return e.firewall.DockerForwards(ctx, os.Stdout)
 	case "confirm", "undo", "rollback":
 		if len(args) != 2 || !helperapi.ValidFirewallTxID(args[1]) {
 			return errors.New(usage)
