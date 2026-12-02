@@ -35,6 +35,14 @@
 #               only; then all unused volumes and images. It removes
 #               everything unused on the VM, so it comes after the sections
 #               that keep containers, images or volumes for later
+#   compose     a Compose project of two services made through the panel
+#               (files private, in /srv/docker), deployed, its containers
+#               and logs on the page, edited and deployed again, a version
+#               restored, stopped and started, taken down and deleted; a
+#               project started outside the panel listed and stopped
+#               through the engine, its files out of reach; on a locked
+#               server (root_access = "never") a privileged service, a
+#               bind mount of / and /etc/shadow as an env file refused
 #   remove      the engine uninstalled through the panel
 #
 # Containers run this host's own programs (probe_image): no registry is
@@ -44,7 +52,7 @@ grep_q() { grep "$@" >/dev/null; }
 R=http://10.0.2.2:8080/releases
 . /etc/os-release
 step() { printf '  - %s\n' "$*"; }
-SECTIONS=(engine networks volumes cleanup)
+SECTIONS=(engine compose networks volumes cleanup)
 family=debian
 case " $ID ${ID_LIKE:-} " in *" rhel "* | *" fedora "* | *" rocky "* | *" almalinux "*) family=el ;; esac
 selinux=no
@@ -210,6 +218,17 @@ probe_image() {
 	rm -rf "$r"
 }
 crun() { docker run -v /usr:/usr:ro -v /etc/ld.so.cache:/etc/ld.so.cache:ro "$@"; }
+
+# need_engine: Docker installed through the panel and running, for a
+# section run without the engine section before it.
+need_engine() {
+	local line
+	[ "$(status 'd["reachable"], d["supported"]')" = "True True" ] && return 0
+	line=$(offer 'o.get("line")')
+	follow POST /api/v1/software/docker/install "{\"line\":\"$line\"}"
+	[ "$(status 'd["reachable"], d["supported"]')" = "True True" ] || fail "Docker does not answer after the install: $(status 'd')"
+	step "Docker $line installed through the panel"
+}
 
 # --- engine -----------------------------------------------------------------
 section_engine() {
@@ -462,6 +481,202 @@ section_cleanup() {
 	[ "$r" = 3 ] || fail "the cleanups' audit: $(api "$base/api/v1/audit?action=docker.prune&limit=3")"
 	step "cleanup: anonymous volumes only (cairn-keep kept), then all unused volumes and images; audited"
 	no_denials cleanup
+}
+
+# --- compose ----------------------------------------------------------------
+# compose_body NAME FILE ENV [BASE]: the JSON body of a project's files:
+# its name (left out when ""), the compose file's content, .env's text and
+# the hash the files were read with (left out when "").
+compose_body() {
+	python3 -c 'import json, sys
+name, path, env, base = sys.argv[1:5]
+body = {"compose": open(path).read(), "env": env}
+if name:
+    body["name"] = name
+if base:
+    body["base"] = base
+print(json.dumps(body))' "$1" "$2" "$3" "${4:-}"
+}
+# project NAME EXPR: EXPR over the project p of the list (None when it is
+# not listed).
+project() {
+	api "$base/api/v1/docker/compose" | python3 -c '
+import json, sys
+p = next((p for p in json.load(sys.stdin)["projects"] if p["name"] == sys.argv[1]), None)
+v = eval(sys.argv[2])
+print(" ".join(map(str, v)) if isinstance(v, tuple) else v)' "$1" "$2"
+}
+# states NAME: the project's containers, service=state, by service.
+states() { docker ps -a --filter "label=com.docker.compose.project=$1" --format '{{.Label "com.docker.compose.service"}}={{.State}}' | sort | tr '\n' ' '; }
+# compose_logs NAME QUERY: the project's log lines on the page, "service text".
+compose_logs() { api "$base/api/v1/docker/compose/$1/logs?$2" | show '"\n".join(l["service"] + " " + l["text"] for l in d["lines"])'; }
+# wait_log NAME SERVICE TEXT: until the service's log on the page has TEXT.
+wait_log() {
+	for _ in $(seq 30); do
+		compose_logs "$1" "service=$2&tail=20" | grep_q "$3" && return 0
+		sleep 1
+	done
+	fail "$1's $2 did not log $3: $(compose_logs "$1" "service=$2&tail=20")"
+}
+# locked_refusal FILE: what the panel answers to a new project of that
+# compose file: "<error code> <what>".
+locked_refusal() {
+	api -X POST "$base/api/v1/docker/compose" -d "$(compose_body locked "$1" '')" | show '(d["error"]["code"], d["error"]["params"].get("what"))'
+}
+# root_access VALUE: [security] root_access in the panel's configuration
+# ("" removes it); the helper restarts to read it.
+root_access() {
+	sed -i '/^root_access = /d' /etc/cairn/config.toml
+	if [ -n "$1" ]; then
+		if grep -q '^\[security\]' /etc/cairn/config.toml; then
+			sed -i "/^\[security\]/a root_access = \"$1\"" /etc/cairn/config.toml
+		else
+			printf '\n[security]\nroot_access = "%s"\n' "$1" >>/etc/cairn/config.toml
+		fi
+	fi
+	systemctl restart cairn-helper.service
+	for _ in $(seq 30); do
+		api "$base/api/v1/docker/compose" | grep_q '"projects"' && return 0
+		sleep 1
+	done
+	fail "the Compose list does not answer after the helper's restart"
+}
+
+section_compose() {
+	local r base0 id dir=/srv/docker/shop
+	need_engine
+	probe_image
+	# Two services of the host's own programs (no registry): a web server
+	# published on 127.0.0.1 and a worker that logs what .env says.
+	mkdir -p /root/compose
+	cat >/root/compose/shop.yaml <<'EOF'
+services:
+  web:
+    image: cairn-vm/probe:1
+    pull_policy: never
+    command: ["python3", "-m", "http.server", "8000", "--bind", "0.0.0.0", "--directory", "/www"]
+    ports:
+      - "127.0.0.1:18080:8000"
+    volumes:
+      - /usr:/usr:ro
+      - /etc/ld.so.cache:/etc/ld.so.cache:ro
+      - ./www:/www:ro
+  worker:
+    image: cairn-vm/probe:1
+    pull_policy: never
+    command: ["sh", "-c", "while :; do echo \"worker says $${MSG}\"; sleep 1; done"]
+    environment:
+      MSG: ${MSG}
+    volumes:
+      - /usr:/usr:ro
+      - /etc/ld.so.cache:/etc/ld.so.cache:ro
+EOF
+	sed 's/worker says/worker now says/' /root/compose/shop.yaml >/root/compose/shop2.yaml
+
+	# Made through the panel: its directory and files root's, .env private.
+	r=$(api -X POST "$base/api/v1/docker/compose" -d "$(compose_body shop /root/compose/shop.yaml $'MSG=tick\n')")
+	printf '%s' "$r" | grep_q '"hash"' || fail "create: $r"
+	[ "$(stat -c '%U %a' $dir) $(stat -c %a $dir/compose.yaml) $(stat -c %a $dir/.env)" = "root 750 640 600" ] ||
+		fail "the project's files: $(stat -c '%n %U %a' $dir $dir/compose.yaml $dir/.env)"
+	[ "$(stat -c %a /var/lib/cairn-helper/compose)" = 700 ] || fail "/var/lib/cairn-helper/compose is $(stat -c %a /var/lib/cairn-helper/compose)"
+	mkdir -p $dir/www
+	echo cairn-compose >$dir/www/index.html
+	[ "$(project shop 'p["panel"], p["state"], [s["name"] for s in p["services"]]')" = "True none ['web', 'worker']" ] ||
+		fail "the new project: $(project shop 'p')"
+	# A directory the panel did not make is not taken over.
+	mkdir -p /srv/docker/other
+	r=$(api -X POST "$base/api/v1/docker/compose" -d '{"name":"other","compose":"services: {}\n","env":""}' | show 'd["error"]["code"]')
+	[ "$r" = docker.compose_dir_exists ] || fail "a directory there already: $r"
+	rmdir /srv/docker/other
+	# Compose refuses a broken file; nothing changes.
+	base0=$(api "$base/api/v1/docker/compose/shop" | show 'd["hash"]')
+	printf 'services:\n  web: [\n' >/root/compose/bad.yaml
+	r=$(api -X PUT "$base/api/v1/docker/compose/shop" -d "$(compose_body '' /root/compose/bad.yaml '' "$base0")" | show 'd["error"]["code"]')
+	[ "$r" = docker.compose_invalid ] || fail "a broken file: $r"
+	[ "$(api "$base/api/v1/docker/compose/shop" | show 'd["hash"], len(d["versions"])')" = "$base0 0" ] || fail "the broken file changed something"
+	step "project shop made through the panel ($dir root's 0750, .env 0600); a directory not made by the panel and a broken file refused"
+
+	follow POST /api/v1/docker/compose/shop/deploy '{"pull":false,"recreate":false,"openPorts":false}'
+	grep_q 'Checking /srv/docker/shop/compose.yaml' /root/job.log || fail "the deployment did not check the files: $(cat /root/job.log)"
+	[ "$(states shop)" = "web=running worker=running " ] || fail "after the deployment: $(states shop)"
+	[ "$(project shop 'p["state"], p["running"], p["total"], p.get("changed", False)')" = "running 2 2 False" ] || fail "the list: $(project shop 'p')"
+	r=$(docker ps -q --filter label=com.docker.compose.project=shop --filter label=com.docker.compose.service=web)
+	[ "$(docker inspect "$r" --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')" = $dir ] || fail "the working directory label"
+	for _ in $(seq 30); do
+		[ "$(curl -s -m 2 http://127.0.0.1:18080/ || true)" = cairn-compose ] && break
+		sleep 1
+	done
+	[ "$(curl -s -m 2 http://127.0.0.1:18080/ || true)" = cairn-compose ] || fail "the published port does not answer"
+	wait_log shop worker 'worker says tick'
+	compose_logs shop "tail=50" | grep_q '^web .*GET / ' || fail "the web server's log: $(compose_logs shop tail=50)"
+	step "deployed: web on 127.0.0.1:18080 and worker running, the logs of both on the page"
+
+	# Edited and deployed again; the earlier files are kept as a version.
+	r=$(api -X PUT "$base/api/v1/docker/compose/shop" -d "$(compose_body '' /root/compose/shop2.yaml $'MSG=tock\n' "$base0")")
+	printf '%s' "$r" | grep_q '"changed":true' || fail "save: $r"
+	[ "$(project shop 'p.get("changed", False)')" = True ] || fail "not marked changed: $(project shop 'p')"
+	r=$(api -X PUT "$base/api/v1/docker/compose/shop" -d "$(compose_body '' /root/compose/shop2.yaml '' "$base0")" | show 'd["error"]["code"]')
+	[ "$r" = docker.compose_changed ] || fail "a save from stale files: $r"
+	follow POST /api/v1/docker/compose/shop/deploy '{"pull":false,"recreate":false,"openPorts":false}'
+	wait_log shop worker 'worker now says tock'
+	[ "$(project shop 'p.get("changed", False)')" = False ] || fail "still marked changed after the deployment"
+	id=$(api "$base/api/v1/docker/compose/shop" | show 'd["versions"][0]["id"]')
+	r=$(api "$base/api/v1/docker/compose/shop/versions/$id" | show 'd["env"]')
+	[ "$r" = "MSG=tick" ] || fail "the kept version's .env: $r"
+	# Restored (checked as a save is), deployed again.
+	r=$(api -X POST "$base/api/v1/docker/compose/shop/versions/$id/restore" -d "{\"base\":\"$(api "$base/api/v1/docker/compose/shop" | show 'd["hash"]')\"}")
+	printf '%s' "$r" | grep_q '"changed":true' || fail "restore: $r"
+	follow POST /api/v1/docker/compose/shop/deploy '{"pull":false,"recreate":true,"openPorts":false}'
+	wait_log shop worker 'worker says tick'
+	[ "$(api "$base/api/v1/docker/compose/shop" | show 'len(d["versions"])')" = 2 ] || fail "the versions after the restore"
+	step "edited and deployed again (worker now says tock), a save from stale files refused, the first version restored and deployed"
+
+	follow POST /api/v1/docker/compose/shop/control '{"action":"stop"}'
+	[ "$(states shop)" = "web=exited worker=exited " ] || fail "after the stop: $(states shop)"
+	[ "$(project shop 'p["state"]')" = stopped ] || fail "the list after the stop: $(project shop 'p')"
+	follow POST /api/v1/docker/compose/shop/control '{"action":"start"}'
+	[ "$(states shop)" = "web=running worker=running " ] || fail "after the start: $(states shop)"
+	follow POST /api/v1/docker/compose/shop/control '{"action":"restart"}'
+	[ "$(states shop)" = "web=running worker=running " ] || fail "after the restart: $(states shop)"
+	step "stopped, started and restarted"
+
+	# A project started outside the panel: listed, stopped through the
+	# engine; its files are not the panel's to change.
+	mkdir -p /root/legacy
+	sed -n '/^  worker:/,$p' /root/compose/shop.yaml | sed '1i services:' >/root/legacy/compose.yaml
+	MSG=legacy docker compose -p legacy -f /root/legacy/compose.yaml up -d >/root/legacy.log 2>&1 || fail "docker compose up of legacy: $(cat /root/legacy.log)"
+	[ "$(project legacy 'p["panel"], p["dir"], p["running"]')" = "False /root/legacy 1" ] || fail "the project started outside: $(project legacy 'p')"
+	r=$(api -X PUT "$base/api/v1/docker/compose/legacy" -d "$(compose_body '' /root/legacy/compose.yaml '' "$base0")" | show 'd["error"]["code"]')
+	[ "$r" = docker.compose_external ] || fail "saving the project started outside: $r"
+	follow POST /api/v1/docker/compose/legacy/control '{"action":"stop"}'
+	[ "$(states legacy)" = "worker=exited " ] || fail "the project started outside after the stop: $(states legacy)"
+	docker compose -p legacy -f /root/legacy/compose.yaml down >/dev/null 2>&1 || true
+	step "a project started outside the panel listed and stopped through the engine; saving its files refused"
+
+	# Down, then delete: the containers, the directory and the versions go.
+	follow POST /api/v1/docker/compose/shop/down '{"volumes":true}'
+	[ -z "$(states shop)" ] || fail "containers left after the down: $(states shop)"
+	[ "$(project shop 'p["state"]')" = none ] || fail "the list after the down: $(project shop 'p')"
+	follow DELETE "/api/v1/docker/compose/shop?volumes=true"
+	[ ! -e $dir ] && [ ! -e /var/lib/cairn-helper/compose/shop ] || fail "left after the delete: $(ls -d $dir /var/lib/cairn-helper/compose/shop 2>&1)"
+	[ "$(project shop 'p')" = None ] || fail "still listed after the delete"
+	step "taken down (containers and networks gone), deleted (directory and versions gone)"
+
+	# A locked server refuses what would give root on the host.
+	root_access never
+	printf 'services:\n  x:\n    image: cairn-vm/probe:1\n    privileged: true\n' >/root/compose/privileged.yaml
+	printf 'services:\n  x:\n    image: cairn-vm/probe:1\n    volumes:\n      - /:/host\n' >/root/compose/root.yaml
+	printf 'services:\n  x:\n    image: cairn-vm/probe:1\n    env_file: /etc/shadow\n' >/root/compose/shadow.yaml
+	r=$(locked_refusal /root/compose/privileged.yaml)
+	[ "$r" = "docker.compose_locked privileged" ] || fail "locked, a privileged service: $r"
+	r=$(locked_refusal /root/compose/root.yaml)
+	[ "$r" = "docker.compose_locked mount" ] || fail "locked, a bind mount of /: $r"
+	r=$(locked_refusal /root/compose/shadow.yaml)
+	[ "$r" = "docker.compose_locked env_file" ] || fail "locked, /etc/shadow as an env file: $r"
+	[ ! -e /srv/docker/locked ] || fail "a refused project left its directory"
+	root_access ""
+	step "root_access = never: a privileged service, a bind mount of / and /etc/shadow as an env file refused"
+	no_denials compose
 }
 
 # --- remove -----------------------------------------------------------------
