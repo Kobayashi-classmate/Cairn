@@ -176,6 +176,7 @@ func run(cfgPath, account string, log *slog.Logger) error {
 	helper.RegisterSSH(reg, ops, e.ssh)
 	helper.RegisterPanelPort(reg, e.panel)
 	helper.RegisterHost(reg, ops, e.host)
+	helper.RegisterDocker(reg, ops, e.docker)
 	updater := &helper.Updater{
 		ConfigPath: cfgPath, StateDir: stateDir, Version: buildinfo.Version,
 		Format: format, Arch: runtime.GOARCH, Executable: exe, Log: log, Ops: ops,
@@ -236,6 +237,7 @@ type engines struct {
 	ssh      *helper.SSH
 	host     *helper.Host
 	panel    *helper.PanelPort
+	docker   *helper.Docker
 }
 
 func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Logger) (*engines, error) {
@@ -254,6 +256,10 @@ func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Log
 	// just installed would refuse the users it makes for any host when they
 	// connect from this machine.
 	software.MySQLInstalled = e.dbs.DropAnonymous
+	// An engine the panel installs rotates its containers' logs from the
+	// start (daemon.json).
+	e.docker = &helper.Docker{Software: software, RootAccess: cfg.Security.RootAccess, Log: log}
+	software.ContainerEngineInstalled = e.docker.Installed
 	if _, port, err := net.SplitHostPort(cfg.Server.Listen); err == nil {
 		e.sites.PanelPort, _ = strconv.Atoi(port)
 	}
