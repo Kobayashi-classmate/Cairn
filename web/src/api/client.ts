@@ -186,8 +186,12 @@ async function request<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', ...authHeaders(method), ...options.headers }
-  let payload: string | undefined
-  if (body !== undefined) {
+  let payload: string | Blob | undefined
+  if (body instanceof Blob) {
+    // A file sent as it is (an upload); the server tells what it is from its content.
+    headers['Content-Type'] = 'application/octet-stream'
+    payload = body
+  } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
   }

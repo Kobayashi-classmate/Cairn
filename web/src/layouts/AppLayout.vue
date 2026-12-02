@@ -7,7 +7,7 @@ import { useMediaQuery } from '@vueuse/core'
 import { Menu } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import type { Announcement } from '@/api/announcements'
-import CairnLogo from '@/components/common/CairnLogo.vue'
+import BrandLogo from '@/components/common/BrandLogo.vue'
 import ConfirmHost from '@/components/common/ConfirmHost.vue'
 import Notice from '@/components/common/Notice.vue'
 import ThemeSwitcher from '@/components/common/ThemeSwitcher.vue'
@@ -22,6 +22,7 @@ import { pickLocalized } from '@/i18n'
 import { errorMessage } from '@/i18n/errors'
 import { useAnnouncementsStore } from '@/stores/announcements'
 import { useNavStore } from '@/stores/nav'
+import { useSessionStore } from '@/stores/session'
 import { homeLocation, resolveNav } from './navigation'
 
 // The signed-in shell (interface spec, section 6). At 1024px and wider the
@@ -31,6 +32,7 @@ const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const nav = useNavStore()
+const session = useSessionStore()
 const announcements = useAnnouncementsStore()
 
 useAnnouncementPolling()
@@ -55,7 +57,7 @@ watch(isTablet, (wide) => {
 
 const pageTitle = computed(() => {
   const key = route.meta.titleKey
-  return key && te(key) ? t(key) : t('common.app.name')
+  return key && te(key) ? t(key) : session.branding.title
 })
 
 // Screen readers do not notice a client-side page change; say the new page's
@@ -133,10 +135,10 @@ async function markBannerRead(item: Announcement) {
         <a
           :href="href"
           class="-mx-1.5 inline-flex shrink-0 items-center justify-center rounded-md p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-          :aria-label="t('common.app.name')"
+          :aria-label="session.branding.title"
           @click="navigate"
         >
-          <CairnLogo class="size-6" />
+          <BrandLogo class="size-6" />
         </a>
       </RouterLink>
       <span class="min-w-0 flex-1 truncate font-semibold">{{ pageTitle }}</span>

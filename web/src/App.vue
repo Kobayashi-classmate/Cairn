@@ -5,11 +5,12 @@ import { useI18n } from 'vue-i18n'
 import { RouterView, useRoute } from 'vue-router'
 import { CircleAlert, KeyRound } from '@lucide/vue'
 import { entryExpired } from '@/auth/entryGate'
-import CairnLogo from '@/components/common/CairnLogo.vue'
+import BrandLogo from '@/components/common/BrandLogo.vue'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { errorMessage } from '@/i18n/errors'
+import { setFavicon } from '@/settings/branding'
 import { useJobDockStore } from '@/stores/jobDock'
 import { useSessionStore } from '@/stores/session'
 import { useThemeStore } from '@/stores/theme'
@@ -27,10 +28,18 @@ const dock = useJobDockStore()
 const toastOffset = computed(() => (dock.height > 0 && !dock.aside ? { bottom: dock.height + 28, right: 16 } : undefined))
 const toastMobileOffset = computed(() => (dock.height > 0 ? { bottom: dock.height + (dock.aside ? 96 : 28) } : undefined))
 
+// The tab shows the panel's own title (settings › General); until the
+// metadata has come, the one cairn-web wrote into the page, so that the
+// tab does not show a default in between.
+const servedTitle = document.title
 watchEffect(() => {
-  const app = t('common.app.name')
+  const app = session.meta ? session.branding.tabTitle : servedTitle
   const key = route.meta.titleKey
   document.title = key ? t('common.app.pageTitle', { page: t(key), app }) : app
+})
+// The tab icon follows the logo; cairn-web wrote the right one into the page.
+watchEffect(() => {
+  if (session.meta) setFavicon(document, session.branding.logo)
 })
 
 function reload() {
@@ -62,7 +71,7 @@ function reload() {
       class="flex min-h-dvh items-center justify-center"
       role="status"
     >
-      <CairnLogo class="size-9 animate-pulse" />
+      <BrandLogo class="size-9 animate-pulse" />
       <span class="sr-only">{{ t('common.boot.loading') }}</span>
     </div>
     <RouterView v-else />

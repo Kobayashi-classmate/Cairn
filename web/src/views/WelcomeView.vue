@@ -19,7 +19,7 @@ import {
 import { fetchEntry, setStepUp, type EntrySettings } from '@/api/settings'
 import { fetchSites } from '@/api/sites'
 import { saveWizardState, type WizardState } from '@/api/wizard'
-import CairnLogo from '@/components/common/CairnLogo.vue'
+import BrandLogo from '@/components/common/BrandLogo.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import LocaleSelect from '@/components/common/LocaleSelect.vue'
 import Notice from '@/components/common/Notice.vue'
@@ -424,8 +424,8 @@ const jobErrorText = computed(() => {
   <div class="min-h-dvh bg-background text-foreground">
     <header class="flex flex-wrap items-center gap-2.5 px-4 py-3 sm:px-6">
       <span class="flex items-center gap-2.5">
-        <CairnLogo />
-        <span class="text-base font-bold tracking-tight">{{ t('common.app.name') }}</span>
+        <BrandLogo />
+        <span class="text-base font-bold tracking-tight" dir="auto">{{ session.branding.title }}</span>
       </span>
       <span class="flex-1" />
       <LocaleSelect size="sm" />

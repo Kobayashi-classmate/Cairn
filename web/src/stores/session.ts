@@ -6,6 +6,7 @@ import { borrowSessionKey, clearSessionKey, sessionKey, shareSessionKey } from '
 import * as sessionApi from '@/api/session'
 import { isMfaChallenge, isThemeMode } from '@/api/session'
 import type {
+  Branding,
   ElevateRequest,
   LoginMfaRequest,
   LoginRequest,
@@ -25,6 +26,7 @@ import {
 } from '@/i18n'
 import { matchLocale } from '@/i18n/negotiate'
 import { readStoredLocale, storeLocale } from '@/i18n/preference'
+import { brandingOf } from '@/settings/branding'
 import { DEFAULT_TERMINAL_SCHEME, isTerminalSchemeId, type TerminalSchemeId } from '@/terminal/schemeIds'
 import { resetAccountData } from './accountReset'
 import { useNavStore } from './nav'
@@ -76,6 +78,14 @@ export const useSessionStore = defineStore('session', () => {
     resetAccountData()
   }
   const setupRequired = computed(() => meta.value?.setupRequired === true)
+
+  /** How the panel names and shows itself, with the defaults filled in. */
+  const branding = computed<Branding>(() => brandingOf(meta.value))
+
+  /** Keeps the branding in step after it was changed on the settings page. */
+  function setBranding(next: Branding): void {
+    if (meta.value) meta.value.branding = next
+  }
 
   /** Locales both bundled in this build and enabled on the server. */
   const supportedLocales = computed<readonly string[]>(() => {
@@ -336,6 +346,8 @@ export const useSessionStore = defineStore('session', () => {
     notice,
     isAuthenticated,
     setupRequired,
+    branding,
+    setBranding,
     supportedLocales,
     can,
     init,

@@ -73,6 +73,37 @@
     "readOnly": "Your role can view these settings but not change them.",
     "saved": "Settings saved."
   },
+  "branding": {
+    "title": "Branding",
+    "description": "How the panel names and shows itself, for everyone and on the sign-in page too.",
+    "sidebarTitle": "Sidebar title",
+    "sidebarTitleHint": "Shown at the top of the sidebar and on the sign-in page. Empty: {name}.",
+    "saveTitle": "Save title",
+    "tabTitle": "Browser tab title",
+    "tabTitleHint": "The name in the browser tab and in bookmarks. Empty: the same as the sidebar title.",
+    "saveTabTitle": "Save tab title",
+    "saved": "Branding saved.",
+    "logo": "Logo",
+    "logoDefault": "The default logo.",
+    "logoDetails": "{type}, {width} × {height} pixels, {size}.",
+    "logoHint": "Shown in the sidebar and on the sign-in page, and as the browser tab's icon. A PNG or JPEG image of at most {size} and {side} × {side} pixels.",
+    "logoPreview": "Current logo",
+    "upload": "Upload logo",
+    "useDefault": "Use default",
+    "logoSaved": "Logo uploaded.",
+    "logoReset": "The default logo is back.",
+    "resetTitle": "Use the default logo?",
+    "resetText": "The uploaded logo is deleted. The sidebar, the sign-in page and the browser tab show the default logo again.",
+    "resetConfirm": "Use default",
+    "card": "Server card",
+    "cardHint": "What the card at the top of the sidebar shows. With all three off, the sidebar shows no card.",
+    "cardField": {
+      "hostname": "Host name",
+      "address": "IP address",
+      "os": "Operating system"
+    },
+    "cardAddressHint": "Masked until shown with the eye button on the card; copying always takes the real address."
+  },
   "panelPort": {
     "title": "The panel's port",
     "intro": "The panel listens on one port. After a move it listens on the new port only, and the old one stops working.",

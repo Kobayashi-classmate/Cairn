@@ -1,6 +1,5 @@
 {
   "app": {
-    "name": "Cairn",
     "pageTitle": "{page} · {app}"
   },
   "nav": {
@@ -207,7 +206,9 @@
     "toPort": "目标端口",
     "forwards": "端口转发",
     "allowSymlinks": "提供网站自身用户之间的链接",
-    "hours": "小时数"
+    "hours": "小时数",
+    "title": "侧边栏标题",
+    "tabTitle": "标签页标题"
   },
   "boot": {
     "failed": "无法加载面板",

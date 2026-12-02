@@ -1,33 +1,49 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Copy, Eye, EyeOff, Server } from '@lucide/vue'
 import { fetchSystemHost, type HostSummary } from '@/api/system'
 import { maskAddress, useAddressMask } from '@/composables/useAddressMask'
 import { copyText } from '@/lib/notify'
+import { hasLines, serverCardLines, serverCardOn } from '@/settings/branding'
 import { useSessionStore } from '@/stores/session'
 
-// The server this panel manages: host name, its primary address and the
-// operating system, from the light host endpoint (only for users who may
-// read the system status). The addresses are masked unless this browser
-// chose to show them; copying always takes the real address.
+// The server this panel manages, from the light host endpoint (only for
+// users who may read the system status). What it shows is the
+// administrators' choice (settings › General): by default the primary
+// address only; the host name and the operating system can be added, and
+// with nothing chosen there is no card. The addresses are masked unless
+// this browser chose to show them; copying always takes the real address.
 const { t } = useI18n()
 const session = useSessionStore()
 const host = ref<HostSummary | null>(null)
 const { shown } = useAddressMask()
 
-onMounted(async () => {
-  if (!session.can('system.read')) return
-  try {
-    host.value = await fetchSystemHost()
-  } catch (err) {
-    // The card is informational; the overview page reports errors.
-    console.warn('cairn: failed to load host information', err)
-  }
-})
+const card = computed(() => session.branding.card)
+let loading = false
 
-const address = computed(() => host.value?.addresses[0] ?? '')
+// Asked for once the card is to be shown (it may be switched on later).
+watch(
+  () => serverCardOn(card.value),
+  async (on) => {
+    if (!on || host.value || loading || !session.can('system.read')) return
+    loading = true
+    try {
+      host.value = await fetchSystemHost()
+    } catch (err) {
+      // The card is informational; the overview page reports errors.
+      console.warn('cairn: failed to load host information', err)
+    } finally {
+      loading = false
+    }
+  },
+  { immediate: true },
+)
+
+const lines = computed(() => serverCardLines(host.value, card.value))
+const visible = computed(() => serverCardOn(card.value) && hasLines(lines.value))
+const address = computed(() => lines.value.address ?? '')
 /** Every address, one per line, for the tooltip; masked like the first. */
 const allAddresses = computed(
   () => host.value?.addresses.map((a) => (shown.value ? a : maskAddress(a))).join('\n') ?? '',
@@ -41,16 +57,19 @@ const copyLabel = computed(() =>
 
 <template>
   <section
-    v-if="host"
+    v-if="visible"
     :aria-label="t('shell.server')"
     class="flex items-center gap-2.5 rounded-md border border-sidebar-border bg-card py-2 ps-2.5 pe-1 text-card-foreground"
   >
     <Server class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     <span class="flex min-w-0 flex-1 flex-col leading-tight">
-      <span class="truncate text-detail font-semibold" :title="host.hostname">{{ host.hostname }}</span>
+      <span v-if="lines.hostname" class="truncate text-detail font-semibold" :title="lines.hostname">{{ lines.hostname }}</span>
       <span
         v-if="address"
-        class="truncate font-mono text-xs text-sidebar-foreground"
+        :class="[
+          'truncate font-mono text-sidebar-foreground',
+          lines.hostname ? 'text-xs' : 'text-detail font-semibold',
+        ]"
         dir="ltr"
         :title="allAddresses"
       >
@@ -61,7 +80,13 @@ const copyLabel = computed(() =>
           <span class="sr-only">{{ t('shell.addressHidden') }}</span>
         </template>
       </span>
-      <span v-if="host.os" class="truncate text-xs text-muted-foreground" :title="host.os">{{ host.os }}</span>
+      <span
+        v-if="lines.os"
+        :class="['truncate', lines.hostname || address ? 'text-xs text-muted-foreground' : 'text-detail font-semibold']"
+        :title="lines.os"
+      >
+        {{ lines.os }}
+      </span>
     </span>
     <button
       v-if="address"

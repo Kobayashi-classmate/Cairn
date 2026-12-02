@@ -73,6 +73,37 @@
     "readOnly": "你的角色可以查看这些设置，但不能修改。",
     "saved": "设置已保存。"
   },
+  "branding": {
+    "title": "面板外观",
+    "description": "面板的名称和标识，对所有用户生效，登录页也会显示。",
+    "sidebarTitle": "侧边栏标题",
+    "sidebarTitleHint": "显示在侧边栏顶部和登录页。留空则为 {name}。",
+    "saveTitle": "保存标题",
+    "tabTitle": "浏览器标签页标题",
+    "tabTitleHint": "浏览器标签页和书签中的名称。留空则与侧边栏标题相同。",
+    "saveTabTitle": "保存标签页标题",
+    "saved": "面板外观已保存。",
+    "logo": "Logo",
+    "logoDefault": "默认 Logo。",
+    "logoDetails": "{type}，{width} × {height} 像素，{size}。",
+    "logoHint": "显示在侧边栏和登录页，也用作浏览器标签页的图标。支持 PNG 或 JPEG 图片，不超过 {size}，尺寸不超过 {side} × {side} 像素。",
+    "logoPreview": "当前 Logo",
+    "upload": "上传 Logo",
+    "useDefault": "恢复默认",
+    "logoSaved": "Logo 已上传。",
+    "logoReset": "已恢复默认 Logo。",
+    "resetTitle": "恢复默认 Logo？",
+    "resetText": "上传的 Logo 会被删除，侧边栏、登录页和浏览器标签页重新显示默认 Logo。",
+    "resetConfirm": "恢复默认",
+    "card": "服务器卡片",
+    "cardHint": "侧边栏顶部卡片显示的内容。三项都关闭时，侧边栏不显示这张卡片。",
+    "cardField": {
+      "hostname": "主机名",
+      "address": "IP 地址",
+      "os": "操作系统"
+    },
+    "cardAddressHint": "默认遮挡，点卡片上的眼睛按钮才显示；复制时始终复制真实地址。"
+  },
   "panelPort": {
     "title": "面板端口",
     "intro": "面板只监听一个端口。改端口后只监听新端口，旧端口不再可用。",

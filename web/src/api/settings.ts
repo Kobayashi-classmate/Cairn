@@ -3,6 +3,7 @@
 // Panel-wide settings: `settings.read` to view, `settings.manage` to change.
 import { useSessionStore } from '@/stores/session'
 import { api } from './client'
+import type { ServerCardFields } from './session'
 
 export interface PanelSettings {
   defaultLocale: string
@@ -30,6 +31,60 @@ export async function setStepUp(enabled: boolean): Promise<{ enabled: boolean }>
   const answer = await api.put<{ enabled: boolean }>('/settings/step-up', { enabled })
   useSessionStore().setStepUpRequired(answer.enabled)
   return answer
+}
+
+/** The uploaded logo, as the settings page describes it. */
+export interface BrandingLogo {
+  /** Where it is served, with its version. */
+  url: string
+  /** image/png or image/jpeg. */
+  type: string
+  /** Bytes. */
+  size: number
+  width: number
+  height: number
+  sha256: string
+}
+
+/** The branding as set (`settings.read`): empty titles stand for the defaults. */
+export interface BrandingSettings {
+  /** The sidebar title; "" shows defaultTitle. */
+  title: string
+  /** The browser tab's title; "" follows the sidebar title. */
+  tabTitle: string
+  defaultTitle: string
+  card: ServerCardFields
+  /** null while the panel shows its default logo. */
+  logo: BrandingLogo | null
+}
+
+/** A change of the branding; what is left out stays as it is. */
+export interface BrandingChange {
+  title?: string
+  tabTitle?: string
+  card?: ServerCardFields
+}
+
+export function fetchBranding(): Promise<BrandingSettings> {
+  return api.get<BrandingSettings>('/settings/branding')
+}
+
+/** Changes the titles or the server card (`settings.manage`); answers with the branding as stored. */
+export function saveBranding(change: BrandingChange): Promise<BrandingSettings> {
+  return api.put<BrandingSettings>('/settings/branding', change)
+}
+
+/**
+ * Uploads the panel's logo (`settings.manage`). The server decides what it
+ * takes by decoding the file: a PNG or JPEG image within its limits.
+ */
+export function uploadLogo(file: Blob): Promise<BrandingSettings> {
+  return api.put<BrandingSettings>('/settings/branding/logo', file)
+}
+
+/** Goes back to the default logo (`settings.manage`). */
+export function resetLogo(): Promise<BrandingSettings> {
+  return api.delete<BrandingSettings>('/settings/branding/logo')
 }
 
 /**

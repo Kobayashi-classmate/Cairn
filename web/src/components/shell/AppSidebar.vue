@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, type RouteLocationRaw } from 'vue-router'
 import { LogOut, Search } from '@lucide/vue'
-import CairnLogo from '@/components/common/CairnLogo.vue'
+import BrandLogo from '@/components/common/BrandLogo.vue'
 import ThemeSwitcher from '@/components/common/ThemeSwitcher.vue'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -12,13 +12,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useSignOut } from '@/composables/useSignOut'
 import { sidebarSections, type NavItem } from '@/layouts/navigation'
 import { cn } from '@/lib/utils'
+import { useSessionStore } from '@/stores/session'
 import ElevationIndicator from './ElevationIndicator.vue'
 import ServerCard from './ServerCard.vue'
 import UserMenu from './UserMenu.vue'
 
-// Sidebar contents (interface spec, section 6): logo, server card, search,
-// the grouped menu, then the theme switch and the account row. "rail" is the
-// 64px icon-only form used on tablets; labels move into tooltips.
+// Sidebar contents (interface spec, section 6): logo and title (the panel's
+// branding), server card, search, the grouped menu, then the theme switch
+// and the account row. "rail" is the 64px icon-only form used on tablets;
+// labels move into tooltips.
 const props = defineProps<{
   items: readonly NavItem[]
   home: RouteLocationRaw
@@ -31,6 +33,7 @@ const emit = defineEmits<{ search: [] }>()
 
 const { t, te } = useI18n()
 const route = useRoute()
+const session = useSessionStore()
 const { signingOut, signOut } = useSignOut()
 
 const sections = computed(() => sidebarSections(props.items))
@@ -57,12 +60,12 @@ const activeClass = 'bg-sidebar-accent font-semibold text-sidebar-accent-foregro
     <RouterLink v-slot="{ href, navigate }" :to="home" custom>
       <a
         :href="href"
-        :aria-label="props.rail ? t('common.app.name') : undefined"
+        :aria-label="props.rail ? session.branding.title : undefined"
         :class="cn('flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50', props.rail ? 'p-1.5' : 'px-2 pt-1 pb-3')"
         @click="navigate"
       >
-        <CairnLogo />
-        <span v-if="!props.rail" class="text-base font-bold tracking-tight text-foreground">{{ t('common.app.name') }}</span>
+        <BrandLogo />
+        <span v-if="!props.rail" class="min-w-0 truncate text-base font-bold tracking-tight text-foreground" dir="auto">{{ session.branding.title }}</span>
       </a>
     </RouterLink>
 

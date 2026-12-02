@@ -104,7 +104,10 @@
       "panel_port_confirm": "Confirmed the move of the panel to port {port}",
       "panel_port_rollback": "Put the panel back on port {port}: the move to port {unconfirmed} was not confirmed in time",
       "entry": "Changed the panel's entry address",
-      "entry_hours": "Set how long a browser keeps access through the entry address to {hours} h"
+      "entry_hours": "Set how long a browser keeps access through the entry address to {hours} h",
+      "branding": "Changed the panel's branding",
+      "branding_logo": "Uploaded a logo for the panel",
+      "branding_logo_reset": "Went back to the panel's default logo"
     },
     "notify": {
       "channel_create": "Added notification channel {name}",

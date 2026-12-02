@@ -15,6 +15,7 @@ import { localeNativeName } from '@/i18n'
 import { notifyError, notifySuccess } from '@/lib/notify'
 import { useNavStore } from '@/stores/nav'
 import { useSessionStore } from '@/stores/session'
+import BrandingSettings from './BrandingSettings.vue'
 import DownloadPolicySettings from './DownloadPolicySettings.vue'
 import PanelAccessSettings from './PanelAccessSettings.vue'
 import PanelCertSettings from './PanelCertSettings.vue'
@@ -24,8 +25,9 @@ import SettingRow from './SettingRow.vue'
 import SettingRows from './SettingRows.vue'
 import StepUpSettings from './StepUpSettings.vue'
 
-// Panel-wide settings: the default language, re-authentication for
-// sensitive operations, how the panel is reached (its port, who may reach
+// Panel-wide settings: the default language, the panel's branding (its
+// titles, logo and server card), re-authentication for sensitive
+// operations, how the panel is reached (its port, who may reach
 // it, the secret entry address for administrators, the certificate it
 // serves) and where runtimes are downloaded from.
 // Quick changes save at once.
@@ -107,6 +109,7 @@ async function changeLocale(value: string) {
     </SettingRows>
   </Card>
 
+  <BrandingSettings />
   <StepUpSettings />
   <PanelPortSettings />
   <PanelAccessSettings v-if="showPanelAccess" />

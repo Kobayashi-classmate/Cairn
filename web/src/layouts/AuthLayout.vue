@@ -2,14 +2,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import CairnLogo from '@/components/common/CairnLogo.vue'
+import BrandLogo from '@/components/common/BrandLogo.vue'
 import LocaleSelect from '@/components/common/LocaleSelect.vue'
 import ThemeSwitcher from '@/components/common/ThemeSwitcher.vue'
 import { useSessionStore } from '@/stores/session'
 
 // Sign-in and first-setup pages: language and colour scheme at the top
-// right (remembered in this browser only), one centred card, the version
-// below it.
+// right (remembered in this browser only), one centred card with the
+// panel's logo and title (its branding), the version below it.
 withDefaults(
   defineProps<{
     title: string
@@ -38,9 +38,9 @@ const version = computed(() => session.meta?.version ?? '')
     <div class="flex flex-1 flex-col items-center justify-center gap-5 px-4 pt-6 pb-16">
       <main class="flex w-full max-w-[400px] flex-col gap-[22px] rounded-xl border border-border bg-card p-6 text-card-foreground sm:p-7">
         <div class="flex items-center gap-2.5">
-          <CairnLogo class="size-8 rounded-[9px]" />
+          <BrandLogo class="size-8 rounded-[9px]" />
           <span class="flex min-w-0 flex-col">
-            <span class="text-base leading-tight font-bold tracking-tight">{{ t('common.app.name') }}</span>
+            <span class="truncate text-base leading-tight font-bold tracking-tight" dir="auto">{{ session.branding.title }}</span>
             <span v-if="address" class="truncate text-xs text-muted-foreground">{{ address }}</span>
           </span>
         </div>

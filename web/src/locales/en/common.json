@@ -1,6 +1,5 @@
 {
   "app": {
-    "name": "Cairn",
     "pageTitle": "{page} · {app}"
   },
   "nav": {
@@ -207,7 +206,9 @@
     "toPort": "Target port",
     "forwards": "Port forwards",
     "allowSymlinks": "Serving links between the site's own users",
-    "hours": "Hours"
+    "hours": "Hours",
+    "title": "Sidebar title",
+    "tabTitle": "Tab title"
   },
   "boot": {
     "failed": "Cannot load the panel",

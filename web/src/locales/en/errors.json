@@ -387,7 +387,9 @@
       "port_invalid": "Port {port} cannot be the panel's port.",
       "port_in_use": "Port {port} is already in use.",
       "port_no_free": "No free port is left from {min} to {max}; enter one yourself.",
-      "port_elsewhere": "The move can only be confirmed from the new address, on port {port}."
+      "port_elsewhere": "The move can only be confirmed from the new address, on port {port}.",
+      "logo_too_large": "The logo file is larger than {max}.",
+      "logo_too_big": "The logo is {width} × {height} pixels; it may be at most {maxSide} × {maxSide}."
     },
     "ssh": {
       "config_invalid": "The SSH configuration is not valid: {output}",
@@ -624,7 +626,10 @@
       "ssh": "Port {port} is an SSH port.",
       "app": "An app or a layer-4 proxy uses port {port}.",
       "forward": "A port forward takes port {port}."
-    }
+    },
+    "logo_not_image": "The logo must be a PNG or JPEG image.",
+    "logo_too_large": "The logo file is too large.",
+    "logo_too_big": "The logo's width or height is too large."
   },
   "ssh": {
     "not_installed": "The SSH server is not installed.",

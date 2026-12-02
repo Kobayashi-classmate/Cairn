@@ -387,7 +387,9 @@
       "port_invalid": "端口 {port} 不能用作面板端口。",
       "port_in_use": "端口 {port} 已被占用。",
       "port_no_free": "{min} 到 {max} 之间已经没有空闲端口，请自己填写一个。",
-      "port_elsewhere": "只能从新地址（端口 {port}）确认这次修改。"
+      "port_elsewhere": "只能从新地址（端口 {port}）确认这次修改。",
+      "logo_too_large": "Logo 文件超过 {max}。",
+      "logo_too_big": "Logo 为 {width} × {height} 像素，最大只能是 {maxSide} × {maxSide}。"
     },
     "ssh": {
       "config_invalid": "SSH 配置无效：{output}",
@@ -624,7 +626,10 @@
       "ssh": "端口 {port} 是 SSH 端口。",
       "app": "有应用或四层代理在使用端口 {port}。",
       "forward": "有端口转发占用了端口 {port}。"
-    }
+    },
+    "logo_not_image": "Logo 必须是 PNG 或 JPEG 图片。",
+    "logo_too_large": "Logo 文件太大。",
+    "logo_too_big": "Logo 的宽度或高度超出限制。"
   },
   "ssh": {
     "not_installed": "未安装 SSH 服务器。",

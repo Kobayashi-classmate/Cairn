@@ -3,12 +3,32 @@ import { api } from './client'
 import { deviceKey, setDeviceKey, setSessionKey } from './credentials'
 import type { Permission, Role } from '@/auth/permissions'
 
+/** What the server card at the top of the sidebar shows; with nothing on, it is not shown. */
+export interface ServerCardFields {
+  hostname: boolean
+  address: boolean
+  os: boolean
+}
+
+/** How the panel names and shows itself (settings › General › Branding), in effect. */
+export interface Branding {
+  /** The sidebar title (the default when none is set). */
+  title: string
+  /** The browser tab's title (the sidebar title when none is set). */
+  tabTitle: string
+  /** Address of the uploaded logo with its version; "" for the default logo. */
+  logo: string
+  card: ServerCardFields
+}
+
 /** Public panel metadata, available without a session. */
 export interface Meta {
   version: string
   setupRequired: boolean
   defaultLocale: string
   locales: string[]
+  /** Missing from servers older than the branding settings. */
+  branding?: Branding
 }
 
 /** Colour scheme of the UI: fixed light or dark, or following the operating system. */
