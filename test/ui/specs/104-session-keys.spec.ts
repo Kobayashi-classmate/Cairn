@@ -24,7 +24,10 @@ async function keys(page: Page) {
 function recordApi(page: Page): Request[] {
   const seen: Request[] = []
   page.on('request', (r) => {
-    if (new URL(r.url()).pathname.startsWith('/api/')) seen.push(r)
+    const path = new URL(r.url()).pathname
+    // An uploaded logo (the page's images and tab icon) is public: the
+    // browser loads it without the key, as it should.
+    if (path.startsWith('/api/') && path !== '/api/v1/branding/logo') seen.push(r)
   })
   return seen
 }
