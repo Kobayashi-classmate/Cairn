@@ -1351,6 +1351,9 @@ access_up
 rp=$(api "$base/api/v1/settings/panel-port/random" | json 'd["port"]') || fail "random panel port: $(api "$base/api/v1/settings/panel-port/random")"
 [ "$rp" -ge 30000 ] && [ "$rp" -le 39999 ] || fail "random panel port $rp outside 30000-39999"
 ! listening "$rp" || fail "random panel port $rp is in use: $(ss -Htlnp sport = :"$rp")"
+# A step-up of its own first: a refresh while the move waits would go
+# to $base, the port the panel has just left.
+elevate
 mv=$(move_to "$rp") || exit 1
 read -r move token <<<"$mv"
 answers "$rp"
@@ -1391,6 +1394,9 @@ for _ in 1 2 3 4 5; do
 	[ "$rp2" != "$rp" ] && break
 done
 [ "$rp2" != "$rp" ] || fail "the random port is the panel's own ($rp)"
+# A step-up of its own first: a refresh while the move waits would go
+# to $base, the port the panel has just left.
+elevate
 mv=$(move_to "$rp2") || exit 1
 read -r move2 _ <<<"$mv"
 answers "$rp2"
@@ -1415,6 +1421,9 @@ api "$base/api/v1/audit?action=settings.panel_port_confirm&since=$t8&limit=10" |
 	fail "audit of the confirmation: $(api "$base/api/v1/audit?action=settings.panel_port_confirm&limit=10")"
 
 # Back on the port it was installed with, confirmed from this host.
+# A step-up of its own first: a refresh while the move waits would go
+# to $base, the port the panel has just left.
+elevate
 mv=$(move_to "$first") || exit 1
 read -r move3 token3 <<<"$mv"
 answers "$first"
