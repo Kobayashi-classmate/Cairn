@@ -1641,9 +1641,11 @@ p_notty=$!
 sshbg /root/sess-fwd.log -n -N -L "127.0.0.1:18443:127.0.0.1:$port" sshsess@10.99.0.1 &
 p_fwd=$!
 t_sess=$(date +%s)
+# logind lists a session once PAM opens it, before the terminal the client
+# asked for is set up: wait for the terminal too.
 for _ in $(seq 30); do
 	api "$base/api/v1/ssh/sessions" | sess_list >/root/sess.txt 2>/dev/null || true
-	[ "$(grep -c . /root/sess.txt)" -ge 3 ] && break
+	[ "$(grep -c . /root/sess.txt)" -ge 3 ] && [ "$(awk '$4 ~ /^pts\//' /root/sess.txt | grep -c .)" -ge 1 ] && break
 	sleep 1
 done
 [ "$(grep -c . /root/sess.txt)" = 3 ] ||
