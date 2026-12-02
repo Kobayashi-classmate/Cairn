@@ -59,7 +59,7 @@ function sleep(ms: number): Promise<void> {
 function toApiError(err: Error | DetailedError): ApiError {
   const response = 'originalResponse' in err ? err.originalResponse : null
   if (!response) return new ApiError(0, ClientErrorCode.network)
-  const error = apiErrorFromBody(response.getStatus(), response.getBody())
+  const error = apiErrorFromBody(response.getStatus(), response.getBody(), response.getHeader('Content-Type') ?? null)
   if (error.status === 401) reportUnauthorized(error)
   return error
 }

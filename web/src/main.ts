@@ -5,12 +5,14 @@ import { createPinia } from 'pinia'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 import App from './App.vue'
+import { installEntryGate } from './auth/entryGate'
 import { installStepUp } from './auth/stepUp'
 import { i18n } from './i18n'
 import { createAppRouter } from './router'
 import './styles/main.css'
 
 installStepUp()
+installEntryGate()
 
 const app = createApp(App)
 app.use(createPinia())

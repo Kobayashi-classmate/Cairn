@@ -179,7 +179,12 @@
     "confirmDescription": "The panel will answer only at the address below. The old address stops working at once, in every browser, and this browser moves to the new one. If you lose it, run “sudo cairn panel-url” on the server.",
     "confirmSaved": "I have saved the new address",
     "confirmLabel": "Change address",
-    "changed": "Entry address changed."
+    "changed": "Entry address changed.",
+    "hoursTitle": "Keep access for",
+    "hoursDescription": "After this many hours, a browser has to open the entry address again; signing in starts the time anew. A shorter time also applies at once to browsers that opened the address earlier.",
+    "hoursUnit": "hours",
+    "hoursSave": "Save",
+    "hoursSaved": "Browsers keep access for {hours} hour after opening the entry address. | Browsers keep access for {hours} hours after opening the entry address."
   },
   "navLabel": "Settings categories",
   "group": {

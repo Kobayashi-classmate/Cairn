@@ -206,11 +206,17 @@
     "toAddress": "目标地址",
     "toPort": "目标端口",
     "forwards": "端口转发",
-    "allowSymlinks": "提供网站自身用户之间的链接"
+    "allowSymlinks": "提供网站自身用户之间的链接",
+    "hours": "小时数"
   },
   "boot": {
     "failed": "无法加载面板",
     "loading": "正在加载面板…"
+  },
+  "entryExpired": {
+    "title": "请重新打开面板的入口地址",
+    "text": "这个浏览器通过安全入口地址获得的访问已经到期（有效时间为设定的小时数），或者入口地址已被更改。请打开你保存的入口地址（例如书签或密码管理器中的地址）继续使用。",
+    "lost": "找不到地址？管理员可以在服务器上运行“sudo cairn panel-url”查看。"
   },
   "format": {
     "bytes": "{value} {unit}",

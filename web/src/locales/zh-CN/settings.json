@@ -179,7 +179,12 @@
     "confirmDescription": "面板将只响应下面的地址。旧地址会立即在所有浏览器中失效，当前浏览器会跳转到新地址。如果忘记了地址，可以在服务器上运行“sudo cairn panel-url”查看。",
     "confirmSaved": "我已保存新地址",
     "confirmLabel": "更改地址",
-    "changed": "入口地址已更改。"
+    "changed": "入口地址已更改。",
+    "hoursTitle": "保持访问",
+    "hoursDescription": "超过这个小时数后，浏览器需要重新打开入口地址；登录会重新开始计时。改短后，之前打开过入口地址的浏览器也立即按新的时间计算。",
+    "hoursUnit": "小时",
+    "hoursSave": "保存",
+    "hoursSaved": "浏览器打开入口地址后，可以保持访问 {hours} 小时。"
   },
   "navLabel": "设置分类",
   "group": {

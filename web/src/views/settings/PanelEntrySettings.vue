@@ -2,8 +2,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, Eye, EyeOff } from '@lucide/vue'
-import { fetchEntry, saveEntry } from '@/api/settings'
+import { Copy, Eye, EyeOff, LoaderCircle } from '@lucide/vue'
+import { fetchEntry, saveEntry, saveEntryHours } from '@/api/settings'
 import Card from '@/components/common/Card.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import Notice from '@/components/common/Notice.vue'
@@ -12,8 +12,17 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { confirmAction } from '@/composables/useConfirmDialog'
 import { validationMessage } from '@/i18n/errors'
-import { copyText, notifySuccess } from '@/lib/notify'
-import { ENTRY_MAX, entryRule, entryUrl, maskedEntryUrl, randomEntry } from '@/settings/entry'
+import { copyText, notifyError, notifySuccess } from '@/lib/notify'
+import {
+  ENTRY_HOURS_MAX,
+  ENTRY_HOURS_MIN,
+  ENTRY_MAX,
+  entryRule,
+  entryUrl,
+  maskedEntryUrl,
+  parseEntryHours,
+  randomEntry,
+} from '@/settings/entry'
 import SettingRow from './SettingRow.vue'
 import SettingRows from './SettingRows.vue'
 
@@ -22,7 +31,9 @@ import SettingRows from './SettingRows.vue'
 // for; a new one, random or typed, is saved after a confirmation that
 // shows the whole address and asks whether it was kept, and after a
 // re-authentication. The old address stops working at once, in every
-// browser; this one moves to the new address.
+// browser; this one moves to the new address. How many hours a browser
+// keeps access once it opened the address is set here too (with a
+// re-authentication); a shorter time applies to every browser at once.
 const { t } = useI18n()
 
 const entry = ref<string | null>(null)
@@ -31,11 +42,19 @@ const shown = ref(false)
 const customOpen = ref(false)
 const custom = ref('')
 const customError = ref<string | null>(null)
+/** The hours in force, and the field that changes them. */
+const hours = ref(0)
+const hoursText = ref('')
+const hoursError = ref<string | null>(null)
+const savingHours = ref(false)
 
 async function load() {
   loadError.value = null
   try {
-    entry.value = await fetchEntry()
+    const settings = await fetchEntry()
+    entry.value = settings.entry
+    hours.value = settings.hours
+    hoursText.value = String(settings.hours)
   } catch (err) {
     loadError.value = err
   }
@@ -87,6 +106,23 @@ function submitCustom() {
   const rule = entryRule(value)
   customError.value = rule ? validationMessage('entry', rule) : null
   if (!rule) void change(value)
+}
+
+async function submitHours() {
+  const value = parseEntryHours(hoursText.value)
+  hoursError.value = value === null ? validationMessage('hours', 'range', { min: ENTRY_HOURS_MIN, max: ENTRY_HOURS_MAX }) : null
+  if (value === null || value === hours.value || savingHours.value) return
+  savingHours.value = true
+  try {
+    // Step-up protected: the client asks to re-authenticate and retries.
+    hours.value = await saveEntryHours(value)
+    hoursText.value = String(hours.value)
+    notifySuccess(t('settings.entry.hoursSaved', { hours: hours.value }, hours.value))
+  } catch (err) {
+    notifyError(err)
+  } finally {
+    savingHours.value = false
+  }
 }
 </script>
 
@@ -147,6 +183,30 @@ function submitCustom() {
           <p v-if="customError" id="entry-custom-error" class="m-0 text-xs font-medium text-destructive">{{ customError }}</p>
           <p id="entry-custom-hint" class="m-0 text-detail text-muted-foreground">{{ t('settings.entry.customHint') }}</p>
         </form>
+        <SettingRow v-if="entry" :title="t('settings.entry.hoursTitle')" label-for="entry-hours" :level="4">
+          <template #description>
+            <span id="entry-hours-hint">{{ t('settings.entry.hoursDescription') }}</span>
+            <span v-if="hoursError" id="entry-hours-error" class="mt-1 block text-xs font-medium text-destructive">{{ hoursError }}</span>
+          </template>
+          <form class="flex flex-wrap items-center gap-2" novalidate @submit.prevent="submitHours">
+            <Input
+              id="entry-hours"
+              v-model="hoursText"
+              inputmode="numeric"
+              autocomplete="off"
+              maxlength="4"
+              class="w-20 tabular-nums"
+              :disabled="savingHours"
+              :aria-invalid="hoursError ? true : undefined"
+              :aria-describedby="hoursError ? 'entry-hours-error entry-hours-hint' : 'entry-hours-hint'"
+            />
+            <span class="text-sm text-muted-foreground">{{ t('settings.entry.hoursUnit') }}</span>
+            <Button type="submit" variant="outline" size="sm" class="max-md:h-11" :disabled="savingHours || hoursText.trim() === String(hours)">
+              <LoaderCircle v-if="savingHours" class="animate-spin" aria-hidden="true" />
+              {{ t('settings.entry.hoursSave') }}
+            </Button>
+          </form>
+        </SettingRow>
       </SettingRows>
       <Notice v-if="!entry" tone="warning" class="mx-4 mt-1 md:mx-[18px]">{{ t('settings.entry.offWarning') }}</Notice>
       <div class="flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3 md:px-[18px]">

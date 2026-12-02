@@ -103,7 +103,8 @@
       "panel_port": "把面板改到端口 {port}",
       "panel_port_confirm": "确认把面板改到端口 {port}",
       "panel_port_rollback": "面板退回端口 {port}：改到端口 {unconfirmed} 后没有及时确认",
-      "entry": "修改了面板的入口地址"
+      "entry": "修改了面板的入口地址",
+      "entry_hours": "将浏览器通过入口地址保持访问的时间改为 {hours} 小时"
     },
     "notify": {
       "channel_create": "添加了通知渠道 {name}",

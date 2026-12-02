@@ -206,11 +206,17 @@
     "toAddress": "Target address",
     "toPort": "Target port",
     "forwards": "Port forwards",
-    "allowSymlinks": "Serving links between the site's own users"
+    "allowSymlinks": "Serving links between the site's own users",
+    "hours": "Hours"
   },
   "boot": {
     "failed": "Cannot load the panel",
     "loading": "Loading the panel…"
+  },
+  "entryExpired": {
+    "title": "Open the panel's entry address again",
+    "text": "This browser's access through the panel's secret entry address has ended: it lasts a set number of hours, or the address was changed. Open the entry address you saved, from your bookmarks or password manager, to go on.",
+    "lost": "Lost it? An administrator can show it on the server with “sudo cairn panel-url”."
   },
   "format": {
     "bytes": "{value} {unit}",

@@ -2,16 +2,17 @@
 //
 // Short toasts (interface spec, section 7: bottom right, 3 seconds).
 import { toast } from 'vue-sonner'
-import { isAbortError, isStepUpRequired } from '@/api/client'
+import { isAbortError, isEntryExpired, isStepUpRequired } from '@/api/client'
 import { i18n } from '@/i18n'
 import { errorMessage } from '@/i18n/errors'
 
 /**
  * Shows an API error. Cancelled requests and a declined re-authentication
- * are not errors from the user's point of view and stay silent.
+ * are not errors from the user's point of view and stay silent; so does a
+ * request the entry gate turned away, which the whole page reports.
  */
 export function notifyError(err: unknown): void {
-  if (isAbortError(err) || isStepUpRequired(err)) return
+  if (isAbortError(err) || isStepUpRequired(err) || isEntryExpired(err)) return
   toast.error(errorMessage(err))
 }
 

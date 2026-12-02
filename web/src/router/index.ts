@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createRouter, createWebHistory, type Router, type RouteRecordRaw } from 'vue-router'
 import { setUnauthorizedHandler } from '@/api/client'
+import { fetchMeta } from '@/api/session'
 import type { Permission } from '@/auth/permissions'
 import { legacyFilesQuery } from '@/files/route'
 import { homeLocation } from '@/layouts/navigation'
@@ -305,6 +306,13 @@ export function createAppRouter(): Router {
       return homeLocation(router)
     }
     return true
+  })
+
+  // A page whose code would not load may have met the entry gate (this
+  // browser's access through the entry address ended): one request to the
+  // API tells, and the API client then shows the page that says so.
+  router.onError(() => {
+    void fetchMeta().catch(() => undefined)
   })
 
   // A 401 on any authenticated call means the session is gone: return to the

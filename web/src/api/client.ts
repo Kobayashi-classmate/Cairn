@@ -18,6 +18,11 @@ export const ClientErrorCode = {
   http: 'client.http_error',
   /** A successful response body could not be decoded. */
   badResponse: 'client.bad_response',
+  /**
+   * The panel's entry gate turned the request away: this browser's access
+   * through the secret entry address ran out, or the address changed.
+   */
+  entryExpired: 'client.entry_expired',
 } as const
 
 /** A failed API call, normalized from the server's `{"error":{"code","params"}}` body. */
@@ -37,6 +42,11 @@ export class ApiError extends Error {
 
 export function isApiError(err: unknown): err is ApiError {
   return err instanceof ApiError
+}
+
+/** True when the entry gate turned a request away (the page then shows only that). */
+export function isEntryExpired(err: unknown): boolean {
+  return err instanceof ApiError && err.code === ClientErrorCode.entryExpired
 }
 
 /** True when a request was cancelled through its AbortSignal. */
@@ -95,6 +105,23 @@ export function isStepUpRequired(err: unknown): boolean {
 
 type UnauthorizedHandler = (error: ApiError) => void
 
+/** The plain answer of the entry gate (internal/entry: NotFound). */
+const ENTRY_GATE_BODY = '404 page not found'
+
+/**
+ * Whether an error answer to an API request is the entry gate's rather
+ * than the API's: the API answers its own 404s in JSON, the gate with the
+ * plain text every request gets that has not come through the panel's
+ * secret entry address (or whose access through it ran out).
+ */
+export function isEntryGateAnswer(status: number, contentType: string | null, body: string): boolean {
+  return (
+    status === 404 &&
+    (contentType ?? '').trim().toLowerCase().startsWith('text/plain') &&
+    body.trim() === ENTRY_GATE_BODY
+  )
+}
+
 /**
  * Asks the user to re-authenticate. Resolves once the session is elevated;
  * rejects (with the given error) when the user cancels.
@@ -103,6 +130,7 @@ type StepUpHandler = (error: ApiError) => Promise<void>
 
 let unauthorizedHandler: UnauthorizedHandler | null = null
 let stepUpHandler: StepUpHandler | null = null
+let entryExpiredHandler: (() => void) | null = null
 
 /** Registers the callback invoked when an authenticated request returns 401. */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
@@ -112,6 +140,11 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 /** Registers the re-authentication prompt used for `auth.step_up_required`. */
 export function setStepUpHandler(handler: StepUpHandler | null): void {
   stepUpHandler = handler
+}
+
+/** Registers the callback invoked when the entry gate turns an API request away. */
+export function setEntryExpiredHandler(handler: (() => void) | null): void {
+  entryExpiredHandler = handler
 }
 
 // The server's clock, estimated from the Date header of API responses.
@@ -202,23 +235,27 @@ async function request<T>(
 }
 
 async function readError(response: Response): Promise<ApiError> {
+  let body = ''
   try {
-    const data: unknown = await response.json()
-    if (isObject(data) && isObject(data.error) && typeof data.error.code === 'string') {
-      return new ApiError(response.status, data.error.code, sanitizeParams(data.error.params))
-    }
+    body = await response.text()
   } catch {
-    // Not JSON (for example an error page from a reverse proxy); handled below.
+    // Unreadable: an error without a Cairn body.
   }
-  return new ApiError(response.status, ClientErrorCode.http, { status: response.status })
+  return apiErrorFromBody(response.status, body, response.headers.get('Content-Type'))
 }
 
 /**
  * Turns an error response body (already read as text) into an ApiError, the
- * way JSON requests do. For callers that cannot use fetch, such as uploads
- * with progress through XMLHttpRequest.
+ * way JSON requests do; also for callers that cannot use fetch, such as
+ * uploads with progress through XMLHttpRequest. The entry gate's answer
+ * (see isEntryGateAnswer, with the response's Content-Type) also tells the
+ * page that its access through the entry address has ended.
  */
-export function apiErrorFromBody(status: number, body: string): ApiError {
+export function apiErrorFromBody(status: number, body: string, contentType: string | null = null): ApiError {
+  if (isEntryGateAnswer(status, contentType, body)) {
+    entryExpiredHandler?.()
+    return new ApiError(status, ClientErrorCode.entryExpired)
+  }
   try {
     const data: unknown = JSON.parse(body)
     if (isObject(data) && isObject(data.error) && typeof data.error.code === 'string') {

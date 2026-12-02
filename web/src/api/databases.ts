@@ -303,7 +303,7 @@ export function uploadDump(
         }
         return
       }
-      const error = apiErrorFromBody(xhr.status, xhr.responseText)
+      const error = apiErrorFromBody(xhr.status, xhr.responseText, xhr.getResponseHeader('Content-Type'))
       if (xhr.status === 401) reportUnauthorized(error)
       reject(error)
     }

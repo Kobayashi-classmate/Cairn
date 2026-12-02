@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The panel's secret entry path (settings › General): the rules the server
-// checks (internal/config: CheckNewEntry), a random path like the one a
-// first install gets, and the address it makes.
+// checks (internal/config: CheckNewEntry, ValidEntryHours), a random path
+// like the one a first install gets, and the address it makes.
 
 /** Lower-case letters and digits without the look-alikes 0, 1, i, l and o. */
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
@@ -10,6 +10,10 @@ const RANDOM_LENGTH = 12
 
 export const ENTRY_MIN = 6
 export const ENTRY_MAX = 64
+
+/** How many hours a browser may keep access through the entry path (internal/config: EntryHoursMin, EntryHoursMax). */
+export const ENTRY_HOURS_MIN = 1
+export const ENTRY_HOURS_MAX = 720
 
 /**
  * First path segments the panel uses itself: the API, the web UI's files
@@ -49,4 +53,15 @@ export function entryUrl(entry: string, origin = window.location.origin): string
 /** The address with the path replaced by bullets, for showing on screen. */
 export function maskedEntryUrl(origin = window.location.origin): string {
   return `${origin}/••••••••••••`
+}
+
+/**
+ * The hours a browser keeps access through the entry path, from what was
+ * typed: a whole number within the server's bounds, or null.
+ */
+export function parseEntryHours(text: string): number | null {
+  const value = text.trim()
+  if (!/^\d{1,4}$/.test(value)) return null
+  const hours = Number(value)
+  return hours >= ENTRY_HOURS_MIN && hours <= ENTRY_HOURS_MAX ? hours : null
 }

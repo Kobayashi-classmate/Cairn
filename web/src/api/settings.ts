@@ -132,9 +132,17 @@ export function confirmPanelMove(id: string, token: string): Promise<void> {
   return api.post<void>('/settings/panel-port/confirm', { id, token })
 }
 
-/** The panel's secret entry path; "" when it has none (`settings.manage`, browser sessions). */
-export async function fetchEntry(): Promise<string> {
-  return (await api.get<{ entry: string }>('/settings/entry')).entry
+/** The panel's secret entry path and how long a browser keeps access through it. */
+export interface EntrySettings {
+  /** "" when the panel has none. */
+  entry: string
+  /** Hours from opening the entry path (or signing in) until it has to be opened again. */
+  hours: number
+}
+
+/** The panel's secret entry path and its hours (`settings.manage`, browser sessions). */
+export function fetchEntry(): Promise<EntrySettings> {
+  return api.get<EntrySettings>('/settings/entry')
 }
 
 /**
@@ -144,4 +152,14 @@ export async function fetchEntry(): Promise<string> {
  */
 export async function saveEntry(entry: string): Promise<string> {
   return (await api.put<{ entry: string }>('/settings/entry', { entry })).entry
+}
+
+/**
+ * Sets how many hours a browser keeps access once it opened the entry path
+ * (`settings.manage`, step-up). It applies at once to browsers that opened
+ * it before; this browser gets a new cookie for the new time with the
+ * answer.
+ */
+export async function saveEntryHours(hours: number): Promise<number> {
+  return (await api.put<{ hours: number }>('/settings/entry-hours', { hours })).hours
 }

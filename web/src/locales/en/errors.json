@@ -3,7 +3,8 @@
   "client": {
     "network_error": "Cannot reach the server. Check your network connection and try again.",
     "http_error": "The server returned an unexpected response (HTTP {status}).",
-    "bad_response": "The server's response could not be read."
+    "bad_response": "The server's response could not be read.",
+    "entry_expired": "This browser's access through the panel's entry address has ended. Open the entry address again."
   },
   "auth": {
     "invalid_credentials": "Incorrect username or password.",
