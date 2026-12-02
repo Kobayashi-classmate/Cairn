@@ -257,9 +257,10 @@ func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Log
 	// connect from this machine.
 	software.MySQLInstalled = e.dbs.DropAnonymous
 	// An engine the panel installs rotates its containers' logs from the
-	// start (daemon.json).
+	// start, and gets the firewall backend its kernel can run (daemon.json).
 	e.docker = &helper.Docker{Software: software, RootAccess: cfg.Security.RootAccess, Log: log}
 	software.ContainerEngineInstalled = e.docker.Installed
+	software.ContainerEngineRemoved = e.docker.Removed
 	if _, port, err := net.SplitHostPort(cfg.Server.Listen); err == nil {
 		e.sites.PanelPort, _ = strconv.Atoi(port)
 	}

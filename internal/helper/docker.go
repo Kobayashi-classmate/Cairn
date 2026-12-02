@@ -66,15 +66,48 @@ const (
 
 // defaultDaemonJSON is what the panel writes for an engine it installs:
 // container logs rotate (helperapi.DockerLogSizeDefault, ...), or they
-// fill the disk.
-var defaultDaemonJSON = []byte(`{
-  "log-driver": "json-file",
-  "log-opts": {
-    "max-file": "3",
-    "max-size": "10m"
-  }
+// fill the disk; with nft, the engine makes its rules with nftables
+// (iptablesCompat).
+func defaultDaemonJSON(nft bool) []byte {
+	keys := map[string]any{
+		"log-driver": "json-file",
+		"log-opts":   map[string]string{"max-file": "3", "max-size": "10m"},
+	}
+	if nft {
+		keys["firewall-backend"] = "nftables"
+	}
+	data, _ := json.MarshalIndent(keys, "", "  ")
+	return append(data, '\n')
 }
-`)
+
+// dockerSysctlConf keeps IPv4 forwarding on for an engine that makes its
+// rules with nftables: unlike with iptables, it does not switch
+// forwarding on itself, and refuses to start its bridge without it.
+const dockerSysctlConf = "/etc/sysctl.d/60-cairn-docker.conf"
+
+// iptablesCompat reports whether the running kernel has the iptables
+// extensions Docker's iptables rules use (xt_addrtype stands for them).
+// EL 10 moved them into kernel-modules-extra, which is not installed by
+// default; installing it would bring a newer kernel along and need a
+// reboot, so there the engine makes its rules with nftables instead
+// (Docker 29, still marked experimental by Docker). Without a module
+// tree to look in (a container), Docker's default stays.
+func iptablesCompat(root string) bool {
+	if _, err := os.Stat(filepath.Join(root, "/sys/module/xt_addrtype")); err == nil { //nolint:gosec // G703: a fixed path below the test root.
+		return true
+	}
+	rel, err := os.ReadFile(filepath.Join(root, "/proc/sys/kernel/osrelease")) //nolint:gosec // G304: a fixed path.
+	if err != nil {
+		return true
+	}
+	dir := filepath.Join(root, "/lib/modules", strings.TrimSpace(string(rel)))
+	dep, err := os.ReadFile(filepath.Join(dir, "modules.dep")) //nolint:gosec // G304: the running kernel's module list.
+	if err != nil {
+		return true
+	}
+	builtin, _ := os.ReadFile(filepath.Join(dir, "modules.builtin")) //nolint:gosec // G304: the running kernel's module list.
+	return bytes.Contains(dep, []byte("/xt_addrtype.ko")) || bytes.Contains(builtin, []byte("/xt_addrtype.ko"))
+}
 
 // Docker manages the engine.
 type Docker struct {
@@ -461,22 +494,34 @@ func (d *Docker) setManaged() error {
 }
 
 // Installed is the software's hook for an engine line the panel has just
-// installed: without a daemon.json yet, it writes the default log
-// rotation, and restarts the engine once if it runs already (Debian's and
-// Ubuntu's packages start it themselves). An existing daemon.json was
-// there before the panel and stays as it is.
+// installed, called before its service is started: without a daemon.json
+// yet, it writes the default log rotation, and on a kernel without
+// iptables' extensions (iptablesCompat) the nftables backend and IPv4
+// forwarding for it; then it restarts the engine once if it runs already
+// (Debian's and Ubuntu's packages start it themselves). An existing
+// daemon.json was there before the panel and stays as it is.
 func (d *Docker) Installed(ctx context.Context, log io.Writer) {
 	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(log, format, a...) }
+	nft := !iptablesCompat(d.Root)
 	_, _, err := readConfFile(d.Root, daemonJSONPath, daemonJSONMax)
 	switch {
 	case err == nil:
 		logf("%s exists already; it is left as it is.\n", daemonJSONPath)
+		if nft {
+			logf("This kernel lacks the iptables extensions Docker uses by default (xt_addrtype): unless %s sets \"firewall-backend\": \"nftables\", Docker may not start.\n", daemonJSONPath)
+		}
 		return
 	case !errors.Is(err, fs.ErrNotExist):
 		logf("%s cannot be read (%v); it is left as it is.\n", daemonJSONPath, err)
 		return
 	}
-	if err := writeConfFile(d.Root, daemonJSONPath, defaultDaemonJSON, confWrite{Create: true, Mode: 0o644, MkdirAll: true}); err != nil {
+	if nft {
+		if err := d.forwardForNftables(log); err != nil {
+			logf("Switching on IPv4 forwarding failed: %v\n", err)
+			d.Log.Warn("docker: IPv4 forwarding not switched on", "err", err)
+		}
+	}
+	if err := writeConfFile(d.Root, daemonJSONPath, defaultDaemonJSON(nft), confWrite{Create: true, Mode: 0o644, MkdirAll: true}); err != nil {
 		logf("Writing %s failed: %v\n", daemonJSONPath, err)
 		d.Log.Warn("docker default daemon.json not written", "err", err)
 		return
@@ -485,6 +530,9 @@ func (d *Docker) Installed(ctx context.Context, log io.Writer) {
 		d.Log.Warn("docker state not recorded", "err", err)
 	}
 	logf("Wrote %s: container logs rotate at %s, %d files kept.\n", daemonJSONPath, helperapi.DockerLogSizeDefault, helperapi.DockerLogFilesDefault)
+	if nft {
+		logf("This kernel lacks the iptables extensions Docker uses by default (xt_addrtype, in kernel-modules-extra on EL 10): Docker makes its firewall rules with nftables instead.\n")
+	}
 	if !systemdRunning() || unitActive(ctx, dockerUnit) != "active" {
 		return
 	}
@@ -492,6 +540,43 @@ func (d *Docker) Installed(ctx context.Context, log io.Writer) {
 	if err := runCommand(ctx, log, "systemctl", "restart", dockerUnit); err != nil || !waitActiveFor(ctx, dockerUnit, dockerStartWait) {
 		logf("Docker did not restart; it reads %s when it starts next.\n", daemonJSONPath)
 		d.Log.Warn("docker restart after install failed", "err", err)
+	}
+}
+
+// forwardForNftables switches IPv4 forwarding on, now and at boot, for an
+// engine with nftables rules (dockerSysctlConf). IPv6 forwarding stays as
+// it is: switched on, it would stop the host from taking its IPv6 address
+// from router advertisements.
+func (d *Docker) forwardForNftables(log io.Writer) error {
+	conf := filepath.Join(d.Root, dockerSysctlConf)
+	if err := os.MkdirAll(filepath.Dir(conf), 0o755); err != nil { //nolint:gosec // G301: /etc/sysctl.d is world-readable.
+		return err
+	}
+	body := "# Managed by Cairn: Docker makes its rules with nftables here and needs IPv4 forwarding.\nnet.ipv4.ip_forward = 1\n"
+	if err := writeFileMode(conf, []byte(body), 0o644); err != nil {
+		return err
+	}
+	proc := filepath.Join(d.Root, ipForwardProc)
+	if cur, err := os.ReadFile(proc); err == nil && strings.TrimSpace(string(cur)) == "1" { //nolint:gosec // G304: a fixed path.
+		return nil
+	}
+	if err := os.WriteFile(proc, []byte("1\n"), 0o644); err != nil { //nolint:gosec // G306: a kernel setting.
+		return err
+	}
+	_, _ = fmt.Fprintln(log, "IPv4 forwarding switched on for Docker.")
+	return nil
+}
+
+// Removed is the software's hook for an engine line the panel has just
+// removed: IPv4 forwarding is no longer kept on at boot for it. It stays
+// on until then, as an engine with iptables rules leaves it.
+func (d *Docker) Removed(log io.Writer) {
+	err := os.Remove(filepath.Join(d.Root, dockerSysctlConf))
+	switch {
+	case err == nil:
+		_, _ = fmt.Fprintf(log, "Removed %s: IPv4 forwarding is no longer switched on at boot for Docker.\n", dockerSysctlConf)
+	case !errors.Is(err, fs.ErrNotExist):
+		d.Log.Warn("docker sysctl file not removed", "err", err)
 	}
 }
 

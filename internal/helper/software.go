@@ -80,9 +80,12 @@ type Software struct {
 	// see DBs.DropAnonymous).
 	MySQLInstalled func(ctx context.Context, log io.Writer) *helperapi.AnonymousCleanup
 	// ContainerEngineInstalled is called, with the docker lock held, once
-	// a container engine line was installed (nil: nothing to do; see
-	// Docker.Installed).
+	// the packages of a container engine line are in and before its
+	// service is started (nil: nothing to do; see Docker.Installed).
 	ContainerEngineInstalled func(ctx context.Context, log io.Writer)
+	// ContainerEngineRemoved is called once an engine line is removed
+	// (Docker.Removed).
+	ContainerEngineRemoved func(log io.Writer)
 
 	probing sync.Mutex
 	// originsMu guards the record of where installed lines came from.
@@ -519,6 +522,12 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 			s.Log.Warn("software origin not recorded", "software", sw.ID, "line", o.Line, "err", err)
 		}
 		timeSync = timeSync || sw.ProvidesCap(catalog.CapTimeSync)
+		// Before the service starts: an engine started without the
+		// panel's daemon.json may not start at all (EL 10, see
+		// Docker.Installed).
+		if sw.ProvidesCap(catalog.CapContainerEngine) && s.ContainerEngineInstalled != nil {
+			s.ContainerEngineInstalled(ctx, log)
+		}
 		if len(o.Services) > 0 {
 			if !systemdRunning() {
 				logf("systemd is not running; services not started: %s\n", strings.Join(o.Services, " "))
@@ -531,9 +540,6 @@ func (s *Software) installPackages(ctx context.Context, log io.Writer, items []l
 		}
 		if isFresh, ok := fresh[i]; ok && s.MySQLInstalled != nil {
 			res.Anonymous = s.dropAnonymous(ctx, log, sw, o, isFresh, res.ServicesStarted)
-		}
-		if sw.ProvidesCap(catalog.CapContainerEngine) && s.ContainerEngineInstalled != nil {
-			s.ContainerEngineInstalled(ctx, log)
 		}
 		out[i].res = res
 		s.Log.Info("software installed", "software", sw.ID, "line", o.Line, "method", o.Method, "repo", o.Repo)
@@ -808,6 +814,9 @@ func (s *Software) remove(ctx context.Context, _ helperapi.Caller, req helperapi
 	if o.Method == catalog.MethodVendor {
 		s.dropLinePrefs(log, sw.ID, o)
 		s.dropRepoIfUnused(ctx, log, o)
+	}
+	if sw.ProvidesCap(catalog.CapContainerEngine) && s.ContainerEngineRemoved != nil {
+		s.ContainerEngineRemoved(log)
 	}
 	s.Log.Info("software removed", "software", sw.ID, "line", o.Line, "origin", o.Origin)
 	return helperapi.InstallResult{Software: sw.ID, Line: o.Line, Method: o.Method, Repo: o.Repo, Origin: o.Origin, Packages: res}, nil

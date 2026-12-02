@@ -488,6 +488,65 @@ func TestDockerInstalledHook(t *testing.T) {
 	if e2.f.ran("systemctl restart") || e2.daemonJSON(t) == "" {
 		t.Fatalf("stopped: %v", e2.f.cmds)
 	}
+	if strings.Contains(e2.daemonJSON(t), "firewall-backend") {
+		t.Fatal("nftables without a module tree to look in")
+	}
+}
+
+// On a kernel without iptables' extensions (EL 10 without
+// kernel-modules-extra) the engine gets the nftables backend and IPv4
+// forwarding, which it does not switch on itself with nftables; removing
+// the engine drops the forwarding at boot.
+func TestDockerInstalledNftables(t *testing.T) {
+	kernel := func(t *testing.T, root string, dep string) {
+		t.Helper()
+		writeSystemFile(t, root, "/proc/sys/kernel/osrelease", "6.12.0-55.el10_0.x86_64\n")
+		writeSystemFile(t, root, "/proc/sys/net/ipv4/ip_forward", "0\n")
+		writeSystemFile(t, root, "/lib/modules/6.12.0-55.el10_0.x86_64/modules.dep", dep)
+	}
+	e := newDockerEnv(t)
+	e.f.isActive = "inactive"
+	kernel(t, e.s.Root, "kernel/net/netfilter/nf_tables.ko.xz:\nkernel/net/netfilter/nft_nat.ko.xz: kernel/net/netfilter/nf_tables.ko.xz\n")
+	var log strings.Builder
+	e.d.Installed(context.Background(), &log)
+	var keys map[string]any
+	if err := json.Unmarshal([]byte(e.daemonJSON(t)), &keys); err != nil || keys["firewall-backend"] != "nftables" || keys["log-driver"] != "json-file" {
+		t.Fatalf("daemon.json: %v %v", keys, err)
+	}
+	conf, err := os.ReadFile(filepath.Join(e.s.Root, dockerSysctlConf))
+	if err != nil || !strings.Contains(string(conf), "net.ipv4.ip_forward = 1") {
+		t.Fatalf("sysctl: %q %v", conf, err)
+	}
+	if fw, _ := os.ReadFile(filepath.Join(e.s.Root, ipForwardProc)); strings.TrimSpace(string(fw)) != "1" {
+		t.Fatalf("forwarding: %q", fw)
+	}
+	if !strings.Contains(log.String(), "nftables instead") {
+		t.Fatalf("log: %s", log.String())
+	}
+	e.d.Removed(&log)
+	if _, err := os.Stat(filepath.Join(e.s.Root, dockerSysctlConf)); !os.IsNotExist(err) {
+		t.Fatalf("sysctl file left: %v", err)
+	}
+	// The extensions there (a module, or built in): iptables, nothing else.
+	for _, f := range []string{"modules.dep", "modules.builtin"} {
+		e2 := newDockerEnv(t)
+		e2.f.isActive = "inactive"
+		kernel(t, e2.s.Root, "kernel/net/netfilter/nf_tables.ko.xz:\n")
+		writeSystemFile(t, e2.s.Root, "/lib/modules/6.12.0-55.el10_0.x86_64/"+f, "kernel/net/netfilter/xt_addrtype.ko.xz:\n")
+		e2.d.Installed(context.Background(), io.Discard)
+		if strings.Contains(e2.daemonJSON(t), "firewall-backend") || fileExists(filepath.Join(e2.s.Root, dockerSysctlConf)) {
+			t.Fatalf("%s: %s", f, e2.daemonJSON(t))
+		}
+	}
+	// An existing daemon.json stays, with a hint in the log.
+	e3 := newDockerEnv(t)
+	kernel(t, e3.s.Root, "")
+	writeSystemFile(t, e3.s.Root, daemonJSONPath, `{"debug": true}`)
+	log.Reset()
+	e3.d.Installed(context.Background(), &log)
+	if e3.daemonJSON(t) != `{"debug": true}` || !strings.Contains(log.String(), "firewall-backend") || fileExists(filepath.Join(e3.s.Root, dockerSysctlConf)) {
+		t.Fatalf("existing: %s %s", e3.daemonJSON(t), log.String())
+	}
 }
 
 // Installing an engine line holds the docker lock and calls the hook once
@@ -503,6 +562,10 @@ func TestDockerInstallCallsTheHook(t *testing.T) {
 	op, log := e.runOp(t, helperapi.ActionPkgInstall, helperapi.SoftwareRequest{Software: "docker", Line: "29"})
 	if op.State != helperapi.OpSucceeded || !strings.Contains(log, "Wrote /etc/docker/daemon.json") || !e.f.ran("systemctl enable --now docker") {
 		t.Fatalf("install: %+v\n%s", op.Error, log)
+	}
+	// Before the service starts: EL 10's engine would not start without it.
+	if w, en := strings.Index(log, "Wrote /etc/docker/daemon.json"), strings.Index(log, "enable --now"); en >= 0 && w > en {
+		t.Fatalf("daemon.json written after the service started:\n%s", log)
 	}
 	if got := engineLocks(e.s.Catalog, "docker"); strings.Join(got, ",") != LockDocker {
 		t.Fatalf("locks: %v", got)
