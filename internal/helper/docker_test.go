@@ -668,15 +668,20 @@ func TestDockerRootAccess(t *testing.T) {
 	}
 	d.RootAccess = "never"
 	for what, a := range map[string]DockerHostAccess{
-		"privileged":   {Privileged: true},
-		"network":      {NetworkMode: "host"},
-		"pid":          {PidMode: "host"},
-		"ipc":          {IpcMode: "host"},
-		"userns":       {UsernsMode: "host"},
-		"capabilities": {CapAdd: []string{"SYS_ADMIN"}},
-		"devices":      {Devices: []string{"/dev/sda"}},
-		"security_opt": {SecurityOpt: []string{"no-new-privileges", "seccomp=unconfined"}},
-		"mount":        {Mounts: []string{"/srv/docker/app/data", "/etc"}},
+		"privileged":    {Privileged: true},
+		"network":       {NetworkMode: "host"},
+		"pid":           {PidMode: "host"},
+		"ipc":           {IpcMode: "host"},
+		"userns":        {UsernsMode: "host"},
+		"uts":           {UTSMode: "host"},
+		"cgroupns":      {CgroupnsMode: "host"},
+		"capabilities":  {CapAdd: []string{"SYS_ADMIN"}},
+		"devices":       {Devices: []string{"/dev/sda"}},
+		"volumes_from":  {VolumesFrom: []string{"other"}},
+		"cgroup_parent": {CgroupParent: "cairn.slice"},
+		"security_opt":  {SecurityOpt: []string{"no-new-privileges", "seccomp=unconfined"}},
+		"volume_driver": {VolumeDrivers: []string{"local", "rexray"}},
+		"mount":         {Mounts: []string{"/srv/docker/app/data", "/etc"}},
 	} {
 		err := d.CheckRootAccess(a)
 		he, ok := helperapi.AsError(err)
@@ -684,18 +689,78 @@ func TestDockerRootAccess(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
-	for _, p := range []string{"/srv/docker", "/srv/docker/../etc", "/run/docker.sock", "/srv/docker/app/docker.sock", "relative/path", "/srv/dockerx/a"} {
-		if mountAllowed(p) {
-			t.Errorf("%s allowed", p)
-		}
+	if err := d.CheckRootAccess(DockerHostAccess{DeviceRequests: 1}); err == nil {
+		t.Error("a GPU request passes")
 	}
-	for _, opt := range []string{"apparmor=unconfined", "label=disable", "label:disable", "systempaths=unconfined", "label=type:spc_t"} {
-		if !unconfined(opt) {
+	for _, opt := range []string{"apparmor=unconfined", "label=disable", "label:disable", "systempaths=unconfined", "label=type:spc_t",
+		"label=type:container_runtime_t", "seccomp=/etc/profile.json", "apparmor=docker-default"} {
+		if securityOptAllowed(opt) {
 			t.Errorf("%s passes", opt)
 		}
 	}
-	ok := DockerHostAccess{NetworkMode: "bridge", Mounts: []string{"/srv/docker/app/data"}, SecurityOpt: []string{"no-new-privileges:true"}}
+	for _, opt := range []string{"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true", "label=level:s0:c100,c200", "label:user:system_u"} {
+		if !securityOptAllowed(opt) {
+			t.Errorf("%s refused", opt)
+		}
+	}
+	ok := DockerHostAccess{NetworkMode: "bridge", PidMode: "container:db", Mounts: []string{"/srv/docker/app/data"},
+		SecurityOpt: []string{"no-new-privileges:true"}, VolumeDrivers: []string{"local", ""}}
 	if err := d.CheckRootAccess(ok); err != nil {
 		t.Fatalf("plain container: %v", err)
+	}
+}
+
+// Mount paths are judged with their links followed, also where the path
+// does not exist yet and the engine would make it through a link.
+func TestDockerMountAllowed(t *testing.T) {
+	root := t.TempDir()
+	proj := filepath.Join(root, DockerProjectsDir, "app")
+	if err := os.MkdirAll(filepath.Join(proj, "data"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"abs": "/", "rel": "../../..", "inside": "data", "other": "../other"} {
+		if err := os.Symlink(target, filepath.Join(proj, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"/srv/docker/app/data", "/srv/docker/app/new/dir", "/srv/docker/app/inside", "/srv/docker/app/inside/x",
+		"/srv/docker/app/other/y"} {
+		if !mountAllowed(root, p) {
+			t.Errorf("%s refused", p)
+		}
+	}
+	for _, p := range []string{"/", "/etc", "/srv/docker", "/srv/docker/../etc", "/run/docker.sock", "/srv/docker/app/docker.sock",
+		"relative/path", "/srv/dockerx/a", "/srv/docker/app/abs", "/srv/docker/app/abs/etc", "/srv/docker/app/abs/root/.ssh",
+		"/srv/docker/app/rel", "/srv/docker/app/rel/new"} {
+		if mountAllowed(root, p) {
+			t.Errorf("%s allowed", p)
+		}
+	}
+	if src, ok := volumeBindSource(map[string]string{"type": "none", "o": "bind", "device": "/etc"}); !ok || src != "/etc" {
+		t.Errorf("bind volume: %q %v", src, ok)
+	}
+	if _, ok := volumeBindSource(map[string]string{"type": "nfs", "o": "addr=10.0.0.1,rw", "device": ":/export"}); ok {
+		t.Error("an NFS volume binds a host path")
+	}
+	if src, ok := volumeBindSource(map[string]string{"o": "rbind,ro", "device": "/srv/docker/app/data"}); !ok || src != "/srv/docker/app/data" {
+		t.Errorf("rbind volume: %q %v", src, ok)
+	}
+}
+
+func TestDockerPublishValidate(t *testing.T) {
+	for _, p := range []helperapi.DockerPublish{{HostPort: 8080, ContainerPort: 80, Protocol: "tcp"},
+		{HostIP: "127.0.0.1", HostPort: 53, ContainerPort: 53, Protocol: "udp"}, {HostIP: "::", HostPort: 1, ContainerPort: 65535, Protocol: "tcp"}} {
+		if err := p.Validate(); err != nil {
+			t.Errorf("%+v: %v", p, err)
+		}
+	}
+	for _, p := range []helperapi.DockerPublish{{HostPort: 0, ContainerPort: 80, Protocol: "tcp"}, {HostPort: 80, ContainerPort: 80, Protocol: "sctp"},
+		{HostIP: "localhost", HostPort: 80, ContainerPort: 80, Protocol: "tcp"}} {
+		if err := p.Validate(); err == nil {
+			t.Errorf("%+v passes", p)
+		}
+	}
+	if !(helperapi.DockerPublish{HostIP: "127.0.0.1"}).Local() || !(helperapi.DockerPublish{HostIP: "::1"}).Local() || (helperapi.DockerPublish{}).Local() {
+		t.Error("Local")
 	}
 }

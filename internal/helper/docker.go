@@ -89,7 +89,9 @@ type Docker struct {
 	Software *Software
 	// RootAccess is the server's [security] root_access (CheckRootAccess).
 	RootAccess string
-	Log        *slog.Logger
+	// Ports is the firewall's side of published ports (nil: none).
+	Ports DockerPorts
+	Log   *slog.Logger
 
 	// mu guards the files of StateDir.
 	mu         sync.Mutex

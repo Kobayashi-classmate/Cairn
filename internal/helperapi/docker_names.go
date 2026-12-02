@@ -3,6 +3,7 @@
 package helperapi
 
 import (
+	"errors"
 	"net"
 	"regexp"
 	"strconv"
@@ -152,4 +153,36 @@ func ValidPortString(s string) bool {
 	}
 	n, err := strconv.Atoi(s)
 	return err == nil && ValidPort(n)
+}
+
+// DockerPublish is a container port published on the host: the
+// address ("" or "0.0.0.0" for all IPv4 addresses, "::" for all IPv6
+// ones, "127.0.0.1" or "::1" for this host only, or one of its
+// addresses), the host port, the container's port and the protocol.
+type DockerPublish struct {
+	HostIP        string `json:"hostIp"`
+	HostPort      int    `json:"hostPort"`
+	ContainerPort int    `json:"containerPort"`
+	Protocol      string `json:"protocol"`
+}
+
+// Validate checks the numbers, the protocol and the address.
+func (p DockerPublish) Validate() error {
+	if !ValidPort(p.HostPort) || !ValidPort(p.ContainerPort) {
+		return errors.New("bad port")
+	}
+	if p.Protocol != "tcp" && p.Protocol != "udp" {
+		return errors.New("bad protocol")
+	}
+	if p.HostIP != "" && net.ParseIP(p.HostIP) == nil {
+		return errors.New("bad host address")
+	}
+	return nil
+}
+
+// Local reports whether the port is published on a loopback address
+// only, out of reach of other hosts whatever the firewall says.
+func (p DockerPublish) Local() bool {
+	ip := net.ParseIP(p.HostIP)
+	return ip != nil && ip.IsLoopback()
 }
