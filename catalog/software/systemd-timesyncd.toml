@@ -5,14 +5,14 @@
 # CanNTP), as the project owner decided (2026-12-01). Its version is the
 # release's systemd. It conflicts with every other time daemon
 # (time-daemon: chrony, ntpsec, openntpd), which apt would remove to
-# install it: such an install is refused (no_removals). EL does not build
-# it; chrony is EL's. Checked 2026-12-01.
+# install it: the panel refuses such an install, as it refuses every
+# install that would remove installed packages. EL does not build it;
+# chrony is EL's. Checked 2026-12-01.
 id = "systemd-timesyncd"
 name = "systemd-timesyncd"
 category = "tool"
 homepage = "https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html"
 provides = ["time-sync"]
-no_removals = true
 
 lines = [
   { version = "259" },

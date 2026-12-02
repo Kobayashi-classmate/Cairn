@@ -185,11 +185,8 @@ func TestTimeSyncOnEveryRelease(t *testing.T) {
 			t.Errorf("%s: %s %s: %+v", rel, w.id, w.line, o)
 		}
 	}
-	// apt would replace another time daemon to install systemd-timesyncd
-	// (they all conflict on time-daemon): that install is refused instead.
-	for id, noRemovals := range map[string]bool{"systemd-timesyncd": true, "chrony": false} {
-		sw, ok := c.Find(id)
-		if !ok || sw.Category != "tool" || sw.NoRemovals != noRemovals {
+	for _, id := range []string{"systemd-timesyncd", "chrony"} {
+		if sw, ok := c.Find(id); !ok || sw.Category != "tool" {
 			t.Errorf("%s: %+v", id, sw)
 		}
 	}
