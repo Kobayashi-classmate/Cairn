@@ -1,7 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
 import BrandLogo from '@/components/common/BrandLogo.vue'
 import LocaleSelect from '@/components/common/LocaleSelect.vue'
 import ThemeSwitcher from '@/components/common/ThemeSwitcher.vue'
@@ -9,7 +7,10 @@ import { useSessionStore } from '@/stores/session'
 
 // Sign-in and first-setup pages: language and colour scheme at the top
 // right (remembered in this browser only), one centred card with the
-// panel's logo and title (its branding), the version below it.
+// panel's logo and title (its branding). Nothing here names the software
+// or its version: whoever got past the entry address but has no account
+// learns no more than the branding tells. Signed-in users find the
+// version and the source in the account menu.
 withDefaults(
   defineProps<{
     title: string
@@ -20,12 +21,10 @@ withDefaults(
   { subtitle: undefined, localeSwitcher: true },
 )
 
-const { t } = useI18n()
 const session = useSessionStore()
 
 // The address this panel was opened at, so it is clear which server this is.
 const address = window.location.hostname
-const version = computed(() => session.meta?.version ?? '')
 </script>
 
 <template>
@@ -50,9 +49,6 @@ const version = computed(() => session.meta?.version ?? '')
         </div>
         <slot />
       </main>
-      <footer v-if="version" class="text-xs text-muted-foreground">
-        {{ t('auth.footer', { version }) }}
-      </footer>
     </div>
   </div>
 </template>

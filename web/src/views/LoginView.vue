@@ -230,11 +230,7 @@ async function backToPassword() {
         <LoaderCircle v-if="submitting" class="animate-spin" aria-hidden="true" />
         {{ t('auth.login.submit') }}
       </Button>
-      <i18n-t keypath="auth.login.forgot" tag="p" class="m-0 text-detail text-muted-foreground">
-        <template #command>
-          <code class="rounded-sm bg-muted px-1.5 py-px font-mono text-xs whitespace-nowrap text-foreground">cairn reset-password</code>
-        </template>
-      </i18n-t>
+      <p class="m-0 text-detail text-muted-foreground">{{ t('auth.login.forgot') }}</p>
     </form>
 
     <form v-else class="flex flex-col gap-4" novalidate @submit.prevent="submitMfa">

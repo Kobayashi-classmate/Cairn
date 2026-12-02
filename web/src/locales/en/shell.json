@@ -34,5 +34,7 @@
   "copyHiddenAddress": "Copy the server's address",
   "showAddress": "Show the server's addresses",
   "hideAddress": "Hide the server's addresses",
-  "addressHidden": "Address hidden"
+  "addressHidden": "Address hidden",
+  "version": "Cairn {version} · AGPL-3.0",
+  "source": "Source code"
 }

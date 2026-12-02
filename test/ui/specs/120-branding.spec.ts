@@ -197,7 +197,31 @@ test('the sign-in page shows the title and the logo; the page served carries the
   await expect(card.locator('img').first()).toHaveAttribute('src', LOGO_URL)
   await expect(page).toHaveTitle(tabOf(TAB))
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', LOGO_URL)
+  // With a title of its own, nothing on the page names the software or its
+  // version, the password hint included.
+  await expect(page.locator('body')).not.toContainText('Cairn')
+  const { version } = (await (await page.request.get('/api/v1/meta')).json()) as { version: string }
+  await expect(page.locator('body')).not.toContainText(version)
   await page.screenshot({ path: shot('120-sign-in') })
+  expect(errors).toEqual([])
+})
+
+test('the account menu tells the version and links to its source', async ({ page }) => {
+  const errors = watchErrors(page)
+  await prefer(page, { lang })
+  await signIn(page, lang)
+  const version = (await (await page.request.get('/api/v1/meta')).json()).version as string
+  // getByRole leaves out the hidden copy of the menu (phones have their own).
+  await page.getByRole('button', { name: new RegExp(`^${t(lang, 'shell.accountMenu')}`) }).first().click()
+  const menu = page.getByRole('menu')
+  await expect(menu.getByText(t(lang, 'shell.version', { version }), { exact: true })).toBeVisible()
+  const source = menu.getByRole('menuitem', { name: t(lang, 'shell.source') })
+  const release = /^\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$/.test(version)
+  await expect(source).toHaveAttribute('href', release
+    ? `https://github.com/Kobayashi-classmate/Cairn/tree/v${version}`
+    : 'https://github.com/Kobayashi-classmate/Cairn')
+  await expect(source).toHaveAttribute('target', '_blank')
+  await page.keyboard.press('Escape')
   expect(errors).toEqual([])
 })
 

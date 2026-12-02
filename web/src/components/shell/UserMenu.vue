@@ -3,7 +3,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { Languages, LogOut, Megaphone, ShieldAlert, UserRound } from '@lucide/vue'
+import { Code, Languages, LogOut, Megaphone, ShieldAlert, UserRound } from '@lucide/vue'
 import type { AcceptableValue } from 'reka-ui'
 import {
   DropdownMenu,
@@ -22,6 +22,7 @@ import { roleLabel } from '@/auth/permissions'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { useLocaleChoice } from '@/composables/useLocaleChoice'
 import { useSignOut } from '@/composables/useSignOut'
+import { sourceUrl } from '@/lib/source'
 import { cn } from '@/lib/utils'
 import { useAnnouncementsStore } from '@/stores/announcements'
 import { useSessionStore } from '@/stores/session'
@@ -45,6 +46,8 @@ const { locale, choices, switching, select } = useLocaleChoice()
 const { signingOut, signOut } = useSignOut()
 
 const user = computed(() => session.user)
+// The running version and its source, which the AGPL offers every user.
+const version = computed(() => session.meta?.version ?? '')
 const initial = computed(() => (user.value?.username.charAt(0) ?? '?').toUpperCase())
 const role = computed(() => (user.value ? roleLabel(user.value.role) : ''))
 const totpOff = computed(() => user.value !== null && !user.value.totpEnabled)
@@ -140,6 +143,16 @@ function onLocale(value: AcceptableValue) {
       <DropdownMenuItem :disabled="signingOut" @select="signOut">
         <LogOut aria-hidden="true" />
         {{ t('common.action.signOut') }}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel v-if="version" class="text-xs font-normal text-muted-foreground" dir="ltr">
+        {{ t('shell.version', { version }) }}
+      </DropdownMenuLabel>
+      <DropdownMenuItem as-child>
+        <a :href="sourceUrl(version)" target="_blank" rel="noopener noreferrer">
+          <Code aria-hidden="true" />
+          {{ t('shell.source') }}
+        </a>
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
