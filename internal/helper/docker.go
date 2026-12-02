@@ -149,6 +149,9 @@ func RegisterDocker(r *Registry, o *Ops, d *Docker) {
 		return helperapi.Empty{}, d.logout(q)
 	})
 	// The later parts register here: registerDockerContainers(r, o, d), ...
+	registerDockerNetworks(r, d)
+	registerDockerVolumes(r, d)
+	registerDockerCleanup(r, o, d)
 }
 
 func dockerErr(code string, params map[string]any) error {
