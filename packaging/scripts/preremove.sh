@@ -18,7 +18,8 @@ case "$1" in
 			if [ -d /var/lib/cairn-helper ]; then
 				: >/var/lib/cairn-helper/enabled-before-remove
 				for u in cairn-helper.socket cairn-web.service cairn-firewall.service cairn-forward.service \
-					cairn-appguard.service /etc/systemd/system/cairn-cron-*.timer; do
+					cairn-appguard.service cairn-dockerguard.service cairn-docker-forward.service \
+					/etc/systemd/system/cairn-cron-*.timer; do
 					u=${u##*/}
 					case "$u" in *'*'*) continue ;; esac
 					systemctl is-enabled --quiet "$u" 2>/dev/null && echo "$u" >>/var/lib/cairn-helper/enabled-before-remove
@@ -31,11 +32,14 @@ case "$1" in
 			done
 			# A pending firewall rollback would run the helper too.
 			systemctl stop 'cairn-fw-rollback-*.timer' 'cairn-ssh-port-*.timer' >/dev/null 2>&1 || true
-			# Cairn's nftables tables (its firewall, and the port forwards
-			# on ufw and firewalld systems) stay loaded until the next boot;
-			# their unit files go away with the package. firewalld and ufw
-			# keep the other rules made in the panel.
-			systemctl disable cairn-firewall.service cairn-forward.service >/dev/null 2>&1 || true
+			# Cairn's nftables tables (its firewall, the port forwards on
+			# ufw and firewalld systems, the guard of the containers'
+			# published ports) stay loaded until the next boot; their unit
+			# files go away with the package. firewalld and ufw keep the
+			# other rules made in the panel, and Docker's DOCKER-USER chain
+			# the port forwards' rules until Docker's chains are made anew.
+			systemctl disable cairn-firewall.service cairn-forward.service cairn-dockerguard.service \
+				cairn-docker-forward.service >/dev/null 2>&1 || true
 			# The port guard of the panel and the apps goes now (stopping it
 			# deletes its table): the apps keep running, and with nobody to
 			# bring it up to date it could refuse an app the port another one

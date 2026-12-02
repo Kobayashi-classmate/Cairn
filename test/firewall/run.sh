@@ -5,7 +5,10 @@
 # CAP_NET_ADMIN in their own network namespace only): nftables on Debian,
 # ufw on Ubuntu, and on Rocky firewalld's policy file checked offline, then
 # firewalld itself (on a system bus of the container's own) for the port
-# forwards. Between the phases a second container checks which ports are
+# forwards, and the guard of the containers' published ports (nft's check
+# and the kernel's load of it next to each backend's rules; what it lets
+# through needs Docker, and is tested in VMs by test/vm/docker.sh).
+# Between the phases a second container checks which ports are
 # reachable, and what passes when it uses the server as its router; a
 # third is the other host that a port forward sends connections to. The
 # target "installer" checks the firewall
@@ -132,6 +135,7 @@ run_backend() {
 		phase firewalld setup || return 1
 		expect open 80 28443 || return 1
 		expect closed 8081 || return 1
+		phase firewalld docker-guard || return 1
 		run_forwards firewalld || return 1
 		return
 	fi
@@ -142,6 +146,9 @@ run_backend() {
 	phase "$backend" setup || return 1
 	expect open 80 28443 || return 1
 	expect closed 8081 3306 || return 1
+	# The guard of the containers' published ports loads next to the
+	# backend's rules, and goes with Docker.
+	phase "$backend" docker-guard || return 1
 	phase "$backend" allow8081 || return 1
 	expect open 8081 || return 1
 	phase "$backend" blockclient || return 1

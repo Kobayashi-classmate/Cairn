@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Lets the connections of Cairn's port forwards to other hosts past Docker's
+# FORWARD policy. When Docker switches IPv4 forwarding on itself, it sets
+# the policy of iptables' FORWARD chain to DROP, which drops those
+# connections whatever Cairn's own tables accept; Cairn puts an accept rule
+# for each forward into Docker's chain for this, DOCKER-USER. Docker makes
+# its chains anew when it starts at boot, so this unit, wanted by
+# docker.service and started after it, puts the rules back each time
+# Docker starts (a restart of Docker restarts it too). Docker keeps the
+# chain's rules across its own restarts and firewalld's reloads. Enabled by
+# the helper while port forwards to other hosts exist and Docker is on the
+# host; with Docker's nftables backend there is no such chain and nothing
+# to do.
+[Unit]
+Description=Cairn port forwards past Docker's FORWARD policy
+Documentation=https://github.com/Kobayashi-classmate/Cairn
+After=docker.service
+PartOf=docker.service
+ConditionPathExists=/var/lib/cairn-helper/firewall/state.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/cairn/cairn-helper firewall docker-forward
+
+[Install]
+WantedBy=docker.service

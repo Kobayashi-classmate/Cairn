@@ -1153,6 +1153,11 @@ func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, l
 			return nil, fwErr(helperapi.CodeFirewallBackendMissing, map[string]any{"backend": sys.backend, "detail": errDetail(err)})
 		}
 	}
+	// The guard of the containers' published ports needs nft (enable holds
+	// the package lock): without it they would stay open to everyone.
+	if err := f.dockerNft(ctx, log); err != nil {
+		_, _ = fmt.Fprintf(log, "Warning: nftables could not be installed: %v\n", err)
+	}
 	// From here on nothing follows the caller's context any more.
 	ctx = context.WithoutCancel(ctx)
 	if o.seedWeb && len(cfg.Rules) == 0 {
@@ -1251,17 +1256,11 @@ func (f *Firewall) Disable(ctx context.Context, log io.Writer) error {
 // confirmation: it only ever allows. Sources the user set on the rule are
 // kept.
 func (f *Firewall) SetManaged(ctx context.Context, log io.Writer, owner, protocol string, ports []string) error {
-	ctx = context.WithoutCancel(ctx)
-	unlock, err := f.lock()
-	if err != nil {
-		return err
+	what := fmt.Sprintf("Opening %s/%s in the firewall for %s.\n", strings.Join(ports, ","), protocol, owner)
+	if ports == nil {
+		what = fmt.Sprintf("Closing the firewall for %s.\n", owner)
 	}
-	defer unlock()
-	cfg, err := f.load()
-	if err != nil {
-		return err
-	}
-	set := func(c *fwConfig) bool {
+	return f.setManaged(ctx, log, what, func(c *fwConfig) bool {
 		i := slices.IndexFunc(c.Rules, func(r helperapi.FirewallRule) bool { return r.Owner == owner })
 		switch {
 		case ports == nil && i < 0:
@@ -1278,6 +1277,23 @@ func (f *Firewall) SetManaged(ctx context.Context, log io.Writer, owner, protoco
 			c.Rules[i].Protocol, c.Rules[i].Ports = protocol, ports
 		}
 		return true
+	})
+}
+
+// setManaged changes the rules of other features with set, which reports
+// whether it changed anything, and puts them in force at once while the
+// firewall is on; what is written to log first. A pending change gets the
+// same, in the configuration it would go back to.
+func (f *Firewall) setManaged(ctx context.Context, log io.Writer, what string, set func(*fwConfig) bool) error {
+	ctx = context.WithoutCancel(ctx)
+	unlock, err := f.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	cfg, err := f.load()
+	if err != nil {
+		return err
 	}
 	if !set(&cfg) {
 		return nil
@@ -1299,11 +1315,7 @@ func (f *Firewall) SetManaged(ctx context.Context, log io.Writer, owner, protoco
 	if !on {
 		return nil
 	}
-	if ports == nil {
-		_, _ = fmt.Fprintf(log, "Closing the firewall for %s.\n", owner)
-	} else {
-		_, _ = fmt.Fprintf(log, "Opening %s/%s in the firewall for %s.\n", strings.Join(ports, ","), protocol, owner)
-	}
+	_, _ = io.WriteString(log, what)
 	var out bytes.Buffer
 	actx, cancel := detached(ctx, fwApplyLimit)
 	defer cancel()
@@ -1440,6 +1452,7 @@ func (f *Firewall) Status(ctx context.Context) helperapi.FirewallStatus {
 		p := cfg.Pending.FirewallPending
 		st.Pending = &p
 	}
+	st.DockerGuard = f.dockerGuardStatus(ctx, cfg, sys, ssh.ports)
 	if sys.conflict != "" {
 		return st
 	}

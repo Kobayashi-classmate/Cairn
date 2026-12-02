@@ -125,7 +125,8 @@ func remoteForwards(forwards []helperapi.FirewallForward) bool {
 // IP forwarding --------------------------------------------------------------
 
 // fwForwarding wraps a backend: once its rules are in place (or gone), the
-// kernel's IPv4 forwarding follows the forwards to other hosts.
+// kernel's IPv4 forwarding follows the forwards to other hosts, and what
+// Cairn puts in place for Docker follows the rules (firewall_docker.go).
 type fwForwarding struct {
 	fwBackend
 	f *Firewall
@@ -143,21 +144,28 @@ func (w fwForwarding) apply(ctx context.Context, log io.Writer, r fwRender) erro
 	if err := w.fwBackend.apply(ctx, log, w.withForwarding(r)); err != nil {
 		return err
 	}
-	return w.f.ipForward(log, remoteForwards(r.Forwards))
+	if err := w.f.ipForward(log, remoteForwards(r.Forwards)); err != nil {
+		return err
+	}
+	return w.f.dockerRules(ctx, log, &r)
 }
 
 // current asks the backend whether its rules are r's; one that cannot tell
-// counts as current, and is left alone.
+// counts as current, and is left alone. The guard of the containers'
+// published ports must be r's as well.
 func (w fwForwarding) current(ctx context.Context, r fwRender) bool {
 	c, ok := w.fwBackend.(fwCurrent)
-	return !ok || c.current(ctx, w.withForwarding(r))
+	return (!ok || c.current(ctx, w.withForwarding(r))) && dockerGuardCurrent(w.f.Root, w.f.dockerGuardFor(&r))
 }
 
 func (w fwForwarding) disable(ctx context.Context, log io.Writer) error {
 	if err := w.fwBackend.disable(ctx, log); err != nil {
 		return err
 	}
-	return w.f.ipForward(log, false)
+	if err := w.f.ipForward(log, false); err != nil {
+		return err
+	}
+	return w.f.dockerRules(ctx, log, nil)
 }
 
 // ipForwardOn reads whether the kernel forwards IPv4 packets.

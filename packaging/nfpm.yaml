@@ -56,6 +56,14 @@ contents:
     dst: /usr/lib/systemd/system/cairn-appguard.service
     file_info:
       mode: 0644
+  - src: packaging/systemd/cairn-dockerguard.service
+    dst: /usr/lib/systemd/system/cairn-dockerguard.service
+    file_info:
+      mode: 0644
+  - src: packaging/systemd/cairn-docker-forward.service
+    dst: /usr/lib/systemd/system/cairn-docker-forward.service
+    file_info:
+      mode: 0644
   - src: packaging/systemd/cairn-firewall-recover.service
     dst: /usr/lib/systemd/system/cairn-firewall-recover.service
     file_info:

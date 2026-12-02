@@ -394,6 +394,46 @@ func TestFirewallSystem(t *testing.T) {
 		} else {
 			want(t, false, "table inet cairn")
 		}
+	case "docker-guard":
+		// The guard of the containers' published ports: this system's nft
+		// takes every shape of it, and the kernel loads it next to the
+		// backend's rules. With Docker on the host (its daemon stands in
+		// here) the firewall puts it in force; without, it goes.
+		r := sampleRender()
+		r.Forwards = sampleForwards
+		guard := t.TempDir() + "/docker.nft"
+		if err := os.WriteFile(guard, []byte(renderDockerGuard(r)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sh(t, nftBinary, "-c", "-f", guard)
+		if err := os.WriteFile("/usr/bin/dockerd", []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Refresh(ctx, os.Stdout); err != nil {
+			t.Fatal(err)
+		}
+		table := sh(t, nftBinary, "list", "table", "inet", dockerGuardTable)
+		for _, w := range []string{"hook forward", `oifname "docker0" jump published`, "ct original proto-dst 22 accept",
+			"ct original proto-dst 28443 accept", "ct original ip daddr 127.0.0.0/8 drop"} {
+			if !strings.Contains(table, w) {
+				t.Fatalf("guard lacks %q:\n%s", w, table)
+			}
+		}
+		if g := f.Status(ctx).DockerGuard; !g.Docker || !g.Active || g.Stale || g.Reason != "" {
+			t.Fatalf("guard status %+v", g)
+		}
+		if err := os.Remove("/usr/bin/dockerd"); err != nil {
+			t.Fatal(err)
+		}
+		if g := f.Status(ctx).DockerGuard; !g.Stale {
+			t.Fatalf("guard status without Docker %+v", g)
+		}
+		if changed, err := f.SyncDockerGuard(ctx, os.Stdout); err != nil || !changed {
+			t.Fatalf("sync %v %v", changed, err)
+		}
+		if out, err := exec.Command(nftBinary, "list", "table", "inet", dockerGuardTable).CombinedOutput(); err == nil {
+			t.Fatalf("guard left without Docker:\n%s", out)
+		}
 	case "firewalld-offline":
 		// Before firewalld runs: check the policy file, and that this
 		// system's nft takes the port forwards' NAT table.

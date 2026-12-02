@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Loads the guard of the ports containers publish (nftables table inet
+# cairn_docker) at boot. Docker translates the connections to a published
+# port before the firewall's own rules see them; while the firewall is on,
+# this table lets another host reach a published port only when the
+# firewall's rules let that port in. It works with every firewall backend
+# (nftables, ufw, firewalld) and next to Docker's iptables rules or its
+# nftables tables: a drop in any table is final. Enabled by the helper
+# while the firewall is on and Docker is on the host.
+# It is loaded before Docker starts its containers, and after
+# nftables.service, whose start and reload flush every table: this unit
+# follows it.
+[Unit]
+Description=Cairn guard of the containers' published ports (nftables)
+Documentation=https://github.com/Kobayashi-classmate/Cairn
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target docker.service
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+Conflicts=shutdown.target
+ConditionPathExists=/etc/cairn-firewall/docker.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/cairn-firewall/docker.nft
+ExecReload=/usr/sbin/nft -f /etc/cairn-firewall/docker.nft
+ExecStop=-/usr/sbin/nft delete table inet cairn_docker
+ProtectHome=yes
+
+[Install]
+WantedBy=sysinit.target

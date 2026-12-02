@@ -49,7 +49,8 @@ const (
 	OwnerSSH   = "ssh"   // protected: the SSH ports
 	OwnerPanel = "panel" // protected: the panel port
 	// OwnerStreamPrefix and OwnerDBPrefix mark rules opened by another
-	// feature: "stream:<code>", "db:<engine>".
+	// feature: "stream:<code>", "db:<engine>"; DockerOwner
+	// (firewall_docker.go) those of containers and Compose projects.
 	OwnerStreamPrefix = "stream:"
 	OwnerDBPrefix     = "db:"
 )
@@ -233,6 +234,9 @@ type FirewallStatus struct {
 	// while a change of the panel's port waits for confirmation, the one
 	// it moves from as well.
 	PanelPorts []int `json:"panelPorts"`
+	// DockerGuard is the guard of the ports containers publish
+	// (firewall_docker.go).
+	DockerGuard FirewallDockerGuard `json:"dockerGuard"`
 }
 
 // FirewallSSHAccess limits who may reach the SSH ports from other hosts:
@@ -456,7 +460,7 @@ func (r FirewallRule) Validate() error {
 		return invalid("note", "max")
 	}
 	if r.Owner != "" && r.Owner != OwnerSSH && r.Owner != OwnerPanel &&
-		!strings.HasPrefix(r.Owner, OwnerStreamPrefix) && !strings.HasPrefix(r.Owner, OwnerDBPrefix) {
+		!strings.HasPrefix(r.Owner, OwnerStreamPrefix) && !strings.HasPrefix(r.Owner, OwnerDBPrefix) && !ValidDockerOwner(r.Owner) {
 		return invalid("owner", "oneof")
 	}
 	return nil

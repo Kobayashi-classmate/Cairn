@@ -230,6 +230,7 @@ if [ "${SMOKE_SYSTEMD_VERIFY:-0}" = 1 ]; then
 	units="/usr/lib/systemd/system/cairn-helper.socket /usr/lib/systemd/system/cairn-helper.service /usr/lib/systemd/system/cairn-web.service"
 	units="$units /usr/lib/systemd/system/cairn-firewall.service /usr/lib/systemd/system/cairn-forward.service"
 	units="$units /usr/lib/systemd/system/cairn-appguard.service"
+	units="$units /usr/lib/systemd/system/cairn-dockerguard.service /usr/lib/systemd/system/cairn-docker-forward.service"
 	units="$units /usr/lib/systemd/system/cairn-firewall-recover.service"
 	# The package itself links the unit that takes over a pending firewall
 	# change at boot into multi-user.target.
