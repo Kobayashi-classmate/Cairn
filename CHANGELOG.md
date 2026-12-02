@@ -27,8 +27,21 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   which warns again until you trust the new certificate.
   `cairn reset-panel-cert --name NAME` does the same from the server's
   console. The name is kept when the certificate is made anew.
+- Administrators can brand the panel under Settings › General › Branding:
+  the title at the top of the sidebar (Cairn by default), the browser tab's
+  title (by default the sidebar title) and a logo of their own (PNG or JPEG,
+  at most 512 KiB and 1024 × 1024 pixels), which also becomes the tab's
+  icon. The sign-in and first-run pages show them too, and the changes are
+  audited.
+- The browser tab shows an icon, the Cairn mark, when no logo of your own
+  is set.
 
 ### Changed
+
+- The server card at the top of the sidebar shows only the server's IP
+  address by default, masked as before. Administrators can add the host
+  name and the operating system, or turn the card off, under Settings ›
+  General › Branding.
 
 - The entry address now lets a browser in for a set number of hours, 12 by
   default (the longest a sign-in lasts), counted from opening the address or
