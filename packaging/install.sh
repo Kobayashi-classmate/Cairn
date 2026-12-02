@@ -18,8 +18,9 @@
 # the firewall on only when the SSH ports are known for certain: the SSH
 # connection the installer runs in, or an SSH server found listening.
 # Nothing else changes: system mirrors, /bin/sh, /etc/hosts and other global
-# settings are left alone. Every step can be reproduced by hand; see the
-# README.
+# settings are left alone, and no installed package is removed (apt stops
+# with --no-remove instead of removing one that conflicts). Every step can be
+# reproduced by hand; see the README.
 #
 # Options:
 #   --lang en|zh-CN   default language of the panel (skips the question)
@@ -317,7 +318,7 @@ install_from_release() {
 			say installing_openssl
 			if [ "$family" = deb ]; then
 				DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
-				DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssl >/dev/null
+				DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove openssl >/dev/null
 			else
 				dnf install -y -q openssl >/dev/null
 			fi
@@ -366,7 +367,7 @@ install_from_release() {
 		# The package's dependencies (nftables) come from the system's
 		# repositories, whose lists a fresh cloud image does not have yet.
 		DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null || true
-		CAIRN_LANG=$CHOSEN_LANG DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$tmp/$name"
+		CAIRN_LANG=$CHOSEN_LANG DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-install-recommends "$tmp/$name"
 	else
 		CAIRN_LANG=$CHOSEN_LANG dnf install -y "$tmp/$name"
 	fi
@@ -395,7 +396,7 @@ check_fingerprint() { # keyfile
 		# Minimal Debian and Ubuntu systems have gpgv only.
 		say installing_gpg
 		if [ "$family" = deb ]; then
-			{ apt-get update -qq && apt-get install -y -qq gpg; } >/dev/null 2>&1 || die no_gpg
+			{ apt-get update -qq && apt-get install -y -qq --no-remove gpg; } >/dev/null 2>&1 || die no_gpg
 		else
 			dnf install -y -q gnupg2 >/dev/null 2>&1 || die no_gpg
 		fi
@@ -432,7 +433,7 @@ EOF
 		export DEBIAN_FRONTEND=noninteractive
 		apt-get update
 		say installing "(repository)"
-		CAIRN_LANG=$CHOSEN_LANG apt-get install -y "$pkg"
+		CAIRN_LANG=$CHOSEN_LANG apt-get install -y --no-remove "$pkg"
 	else
 		# Fetch and check the key ourselves instead of letting dnf download it.
 		install -d -m 0755 /etc/pki/rpm-gpg
