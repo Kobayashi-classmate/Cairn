@@ -58,15 +58,17 @@ port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 step "config written: port $port, ownership and modes correct"
 
 # A first install hides the panel behind a secret entry path, of 12
-# characters from an alphabet without look-alikes; the setup link and the
-# panel's address lead through it. The helper may rewrite the file with
-# single quotes, hence both in the pattern.
+# characters from an alphabet without look-alikes, which lets a browser in
+# for 12 hours; the setup link and the panel's address lead through it. The
+# helper may rewrite the file with single quotes, hence both in the pattern.
 entry_of() { sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml; }
 entry=$(entry_of)
 printf '%s\n' "$entry" | grep_q -Ex '[abcdefghjkmnpqrstuvwxyz23456789]{12}' || fail "entry path '$entry' in the fresh configuration"
 grep -q "/$entry?token=$token" /tmp/setup-link.log || fail "the setup link does not lead through the entry path: $(cat /tmp/setup-link.log)"
 cairn panel-url 2>&1 | grep_q "https://.*:$port/$entry\$" || fail "cairn panel-url does not name the entry path: $(cairn panel-url 2>&1)"
-step "entry path chosen at install; the setup link and cairn panel-url lead through it"
+grep -q '^entry_hours = 12$' /etc/cairn/config.toml || fail "entry hours in the fresh configuration: $(grep -n entry_hours /etc/cairn/config.toml)"
+cairn panel-url --lang en 2>&1 | grep_q "keeps access for 12 hours" || fail "cairn panel-url does not tell the hours: $(cairn panel-url --lang en 2>&1)"
+step "entry path chosen at install (12 hours); the setup link and cairn panel-url lead through it"
 
 /usr/lib/cairn/cairn-helper >/tmp/helper.log 2>&1 &
 for _ in $(seq 50); do [ -S /run/cairn/helper.sock ] && break; sleep 0.1; done
@@ -82,7 +84,7 @@ jar=/tmp/jar
 # Without the entry path's cookie the panel is a plain 404 that does not
 # give itself away (the wait loop above only needs an answer); the path
 # answers 303 to "/", keeps the query (the setup link's token) and sets the
-# cookie, HttpOnly and Secure.
+# cookie, HttpOnly and Secure, for 12 hours.
 for p in / /api/v1/meta /login; do
 	code=$(curl -sk -o /tmp/gate.body -w '%{http_code}' "$base$p")
 	[ "$code" = 404 ] || fail "$p without the entry cookie returned $code"
@@ -90,9 +92,12 @@ for p in / /api/v1/meta /login; do
 done
 loc=$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$entry?token=probe")
 [ "$loc" = "303 $base/?token=probe" ] || fail "the entry path with a query answered '$loc'"
-loc=$(curl -sk -c "$jar" -b "$jar" -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$entry")
+loc=$(curl -sk -c "$jar" -b "$jar" -D /tmp/gate.h -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$entry")
 [ "$loc" = "303 $base/" ] || fail "the entry path answered '$loc'"
 grep -q '#HttpOnly_127.0.0.1.*TRUE.*__Host-cairn_entry' "$jar" || fail "entry cookie missing, or not HttpOnly and Secure"
+# set_entry HEADERS: the entry cookie an answer set (curl -D), if any.
+set_entry() { tr -d '\r' <"$1" | grep -i '^set-cookie: *__Host-cairn_entry=' || true; }
+set_entry /tmp/gate.h | grep_q -i 'Max-Age=43200' || fail "the entry cookie does not last 12 hours: $(set_entry /tmp/gate.h)"
 step "without the entry cookie: 404 that does not name the panel; the entry path sets the cookie (303)"
 # enter gives a jar the entry cookie: once, and again after the jar was
 # removed for a new sign-in; without an entry it does nothing.
@@ -131,6 +136,7 @@ grep -qE "default_locale = ['\"]$OTHER_LANG['\"]" /etc/cairn/config.toml || fail
 api "$base/api/v1/meta" | grep_q "\"defaultLocale\":\"$OTHER_LANG\"" || fail "meta default locale"
 grep -q 'action=config.set_default_locale result=ok user=admin' /tmp/helper.log || fail "helper audit line"
 [ "$(entry_of)" = "$entry" ] || fail "the helper's rewrite of the config lost the entry path: $(grep -n entry /etc/cairn/config.toml)"
+grep -q '^entry_hours = 12$' /etc/cairn/config.toml || fail "the helper's rewrite of the config lost the entry hours: $(grep -n entry /etc/cairn/config.toml)"
 step "default language changed through the root helper (audited, entry path kept)"
 
 # The jar's entry cookie goes along: these reach the API's own checks.
@@ -145,8 +151,12 @@ newpw=$(cairn reset-password --lang en | sed -n 's/.*New password: //p')
 rm -f "$jar"
 code=$(api -o /dev/null -w '%{http_code}' -X POST "$base/api/v1/auth/login" -d '{"username":"admin","password":"smoke-test-password-1"}')
 [ "$code" = 401 ] || fail "old password still works ($code)"
-api -X POST "$base/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$newpw\"}" | keep_key | grep_q '"username":"admin"' || fail "login with reset password"
-step "cairn reset-password works, old password rejected"
+api -D /tmp/login.h -X POST "$base/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$newpw\"}" | keep_key | grep_q '"username":"admin"' || fail "login with reset password"
+# The sign-in gives the browser's entry cookie anew; other requests do not.
+set_entry /tmp/login.h | grep_q -i 'Max-Age=43200' || fail "the sign-in did not renew the entry cookie: $(set_entry /tmp/login.h)"
+api -D /tmp/login.h -o /dev/null "$base/api/v1/auth/me"
+[ -z "$(set_entry /tmp/login.h)" ] || fail "an ordinary request renewed the entry cookie: $(set_entry /tmp/login.h)"
+step "cairn reset-password works, old password rejected; the sign-in renews the entry cookie"
 
 newop='{"username":"ops","password":"smoke-operator-password","role":"operator"}'
 api -X POST "$base/api/v1/users" -d "$newop" | grep_q '"auth.step_up_required"' || fail "creating a user without step-up"
