@@ -124,6 +124,27 @@ func containerRefs(ctx context.Context, c *docker.Client) ([]ctrRefs, error) {
 	return list, nil
 }
 
+// withAliases fills in the aliases of the containers' network endpoints:
+// the engine's container list leaves them out, only a container's own
+// details have them.
+func withAliases(ctx context.Context, c *docker.Client, refs []ctrRefs) {
+	for i := range refs {
+		if len(refs[i].NetworkSettings.Networks) == 0 {
+			continue
+		}
+		var detail ctrRefs
+		if err := c.GetJSON(ctx, "/containers/"+refs[i].ID+"/json", nil, &detail); err != nil {
+			continue // gone meanwhile: listed without aliases
+		}
+		for name, ep := range refs[i].NetworkSettings.Networks {
+			if in, ok := detail.NetworkSettings.Networks[name]; ok && len(in.Aliases) > 0 {
+				ep.Aliases = in.Aliases
+				refs[i].NetworkSettings.Networks[name] = ep
+			}
+		}
+	}
+}
+
 // hasEndpoints reports a container state in which the container has its
 // network endpoints (the engine's "docker system prune" spares these).
 func hasEndpoints(state string) bool {
@@ -202,6 +223,7 @@ func (d *Docker) netList(ctx context.Context) (helperapi.DockerNetworks, error) 
 	if err != nil {
 		return helperapi.DockerNetworks{}, err
 	}
+	withAliases(ctx, c, refs)
 	out := helperapi.DockerNetworks{Networks: make([]helperapi.DockerNetwork, 0, len(nets))}
 	for _, n := range nets {
 		out.Networks = append(out.Networks, netOf(n, refs))
@@ -224,6 +246,7 @@ func (d *Docker) netDetail(ctx context.Context, ref string) (helperapi.DockerNet
 	if err != nil {
 		return helperapi.DockerNetworkDetail{}, err
 	}
+	withAliases(ctx, c, refs)
 	out := helperapi.DockerNetworkDetail{DockerNetwork: netOf(n, refs), Attachable: n.Attachable, IPAMDriver: n.IPAM.Driver, Options: n.Options}
 	if out.Options == nil {
 		out.Options = map[string]string{}

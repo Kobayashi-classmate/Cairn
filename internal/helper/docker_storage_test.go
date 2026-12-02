@@ -140,7 +140,7 @@ var (
 	testContainers = []map[string]any{
 		{"Id": "c1" + strings.Repeat("a", 62), "Names": []string{"/shop-web-1"}, "State": "running",
 			"NetworkSettings": map[string]any{"Networks": map[string]any{"shop_default": map[string]any{
-				"NetworkID": "5d" + strings.Repeat("1", 62), "IPAddress": "172.18.0.2", "Aliases": []string{"web"}}}},
+				"NetworkID": "5d" + strings.Repeat("1", 62), "IPAddress": "172.18.0.2"}}},
 			"Mounts": []map[string]any{{"Type": "volume", "Name": "shop_data", "Destination": "/var/lib/data", "RW": true},
 				{"Type": "bind", "Source": "/srv/docker/shop", "Destination": "/app"}}},
 		{"Id": "c2" + strings.Repeat("b", 62), "Names": []string{"/worker"}, "State": "created",
@@ -163,6 +163,9 @@ func networkByName(name string) map[string]any {
 func (s *storeEngine) withNetworks() {
 	s.answer("GET /networks", 200, testNetworks)
 	s.answer("GET /containers/json", 200, testContainers)
+	// The list leaves the aliases out; a container's details have them.
+	s.answer("GET /containers/c1"+strings.Repeat("a", 62)+"/json", 200, map[string]any{"NetworkSettings": map[string]any{"Networks": map[string]any{
+		"shop_default": map[string]any{"Aliases": []string{"web"}}}}})
 	for _, n := range testNetworks {
 		s.answer("GET /networks/"+n["Name"].(string), 200, n)
 		s.answer("GET /networks/"+n["Id"].(string), 200, n)
