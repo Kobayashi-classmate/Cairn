@@ -43,6 +43,7 @@ Commands:
                     --name NAME also makes a new one with that name)
   panel-url         print the panel's address, with its secret entry path
   reset-entry       give the panel a new random entry path (--off: remove it)
+  entry-hours       set how many hours a browser keeps access through the entry path
 
 Run "cairn <command> -h" for the flags of a command.
 `
@@ -106,6 +107,14 @@ func main() {
 		})
 		if err == nil {
 			err = app.resetEntry(off)
+		}
+	case "entry-hours":
+		var hours int
+		app, err = newCLI("entry-hours", args, func(f *flag.FlagSet) {
+			f.IntVar(&hours, "hours", 0, fmt.Sprintf("hours (%d to %d) a browser keeps access after opening the entry path or signing in", config.EntryHoursMin, config.EntryHoursMax))
+		})
+		if err == nil {
+			err = app.setEntryHours(hours)
 		}
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -299,7 +308,29 @@ func (c *cli) panelURL() error {
 	}
 	if c.cfg.Security.Entry == "" {
 		fmt.Println(c.t("cli.panel_url.no_entry", nil))
+	} else {
+		fmt.Println(c.t("cli.panel_url.hours", map[string]any{"Hours": c.cfg.Security.EntryHours}))
 	}
+	return nil
+}
+
+// setEntryHours sets how long a browser keeps access once it opened the
+// entry path, through the helper as the panel's settings do; cairn-web
+// follows the config file within seconds.
+func (c *cli) setEntryHours(hours int) error {
+	if !config.ValidEntryHours(hours) {
+		return errors.New(c.t("cli.entry_hours.invalid", map[string]any{"Min": config.EntryHoursMin, "Max": config.EntryHoursMax}))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	h := helperapi.NewClient(c.cfg.Paths.HelperSocket)
+	if err := h.Call(ctx, helperapi.ActionSetEntryHours, helperapi.Caller{Source: "cli"}, helperapi.SetEntryHoursRequest{Hours: hours}, nil); err != nil {
+		return err
+	}
+	if err := audit.Record(ctx, c.db, audit.Entry{Action: "settings.entry_hours", Params: map[string]any{"hours": hours}, Result: "ok", Source: "cli"}); err != nil {
+		return err
+	}
+	fmt.Println(c.t("cli.entry_hours.done", map[string]any{"Hours": hours}))
 	return nil
 }
 

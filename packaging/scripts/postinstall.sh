@@ -126,6 +126,10 @@ helper_socket = "/run/cairn/helper.sock"
 # The panel's secret entry path, https://<server>:<port>/<entry>: show the
 # address with "sudo cairn panel-url", change it with "sudo cairn reset-entry".
 entry = "${entry}"
+# How many hours (1 to 720) a browser keeps access after opening that
+# address or signing in; then it has to open the address again. Change it
+# in the panel or with "sudo cairn entry-hours -hours N".
+entry_hours = 12
 EOF
 	chown root:cairn /etc/cairn/config.toml
 	chmod 0640 /etc/cairn/config.toml

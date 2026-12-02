@@ -111,3 +111,26 @@ func TestCatalogRendersAndFallsBack(t *testing.T) {
 		t.Errorf("unknown id should be returned as-is, got %q", got)
 	}
 }
+
+// The entry's hours read as one hour or several in English (the template
+// picks the form), and as the number in Chinese.
+func TestEntryHoursMessages(t *testing.T) {
+	c, err := NewCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"cli.panel_url.hours", "cli.entry_hours.done"} {
+		if got := c.T("en", id, map[string]any{"Hours": 1}); !strings.Contains(got, " 1 hour ") {
+			t.Errorf("%s, 1 hour: %q", id, got)
+		}
+		if got := c.T("en", id, map[string]any{"Hours": 12}); !strings.Contains(got, " 12 hours ") {
+			t.Errorf("%s, 12 hours: %q", id, got)
+		}
+		if got := c.T("zh-CN", id, map[string]any{"Hours": 12}); !strings.Contains(got, "12") || got == id {
+			t.Errorf("%s, zh-CN: %q", id, got)
+		}
+	}
+	if got := c.T("en", "cli.entry_hours.invalid", map[string]any{"Min": 1, "Max": 720}); !strings.Contains(got, "1 to 720") {
+		t.Errorf("invalid: %q", got)
+	}
+}

@@ -160,10 +160,14 @@ func (m *Module) Routes(r *api.Router) {
 		api.Body(stepUpBody{}), api.Returns(200, stepUpResponse{}))
 
 	r.Handle("GET /api/v1/settings/entry", m.getEntry, api.Require(authz.SettingsManage), account,
-		settingsDoc("The panel's secret entry path (empty: none)"), api.Returns(200, entryBody{}))
+		settingsDoc("The panel's secret entry path (empty: none) and how many hours a browser keeps access once it opened it"),
+		api.Returns(200, entryResponse{}))
 	r.Handle("PUT /api/v1/settings/entry", m.setEntry, api.Require(authz.SettingsManage), account, api.StepUp(),
 		settingsDoc("Set the panel's secret entry path, or remove it with an empty one; the old path and every browser's entry cookie stop working at once"),
-		api.Body(entryBody{}), api.Returns(200, entryBody{}))
+		api.Body(entryBody{}), api.Returns(200, entryResponse{}))
+	r.Handle("PUT /api/v1/settings/entry-hours", m.setEntryHours, api.Require(authz.SettingsManage), account, api.StepUp(),
+		settingsDoc("Set how many hours (1 to 720) a browser keeps access once it opened the entry path or signed in; applies to browsers that opened it before too"),
+		api.Body(entryHoursBody{}), api.Returns(200, entryHoursBody{}))
 
 	r.Handle("GET /api/v1/overview", m.overview, self, api.Doc("meta", "The overview page: services, checks and notices of the modules the caller may read"),
 		api.Returns(200, module.Overview{}))
@@ -825,6 +829,11 @@ func (m *Module) signIn(w http.ResponseWriter, r *http.Request, u *auth.User, el
 		Name: auth.CookieName, Value: token, Path: "/",
 		MaxAge: int(auth.AbsoluteTimeout / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
+	// The browser came in through the entry path: its access through it
+	// starts anew with the session, so that it does not run out midway.
+	if m.Entry != nil {
+		m.Entry.Renew(w, r)
+	}
 	// This browser is now a known device of the account (see signInKeys).
 	known, err := m.knownDevice(r, u.Username)
 	if err != nil {

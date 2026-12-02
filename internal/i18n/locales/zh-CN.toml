@@ -22,6 +22,9 @@
 "cli.reset_entry.done" = "已为面板设置新的入口地址。现在只能通过下面的地址访问："
 "cli.reset_entry.off" = "已取消面板的入口地址。现在通过本机的任何地址都能访问面板："
 "cli.reset_entry.note" = "旧地址已在所有浏览器中失效。面板几秒内会生效，无需重启。"
+"cli.panel_url.hours" = "浏览器打开这个地址或登录后，可以保持访问 {{.Hours}} 小时，之后需要重新打开这个地址。可以在面板的“设置 › 常规”中修改，或运行：sudo cairn entry-hours -hours N"
+"cli.entry_hours.done" = "现在浏览器打开入口地址或登录后，可以保持访问 {{.Hours}} 小时。打开时间早于此的浏览器需要重新打开入口地址。面板几秒内会生效，无需重启。"
+"cli.entry_hours.invalid" = "请用 -hours 指定小时数，范围为 {{.Min}} 到 {{.Max}}。"
 
 "notify.security.lockout.title" = "[Cairn] {{.host}} 的登录已被锁定"
 "notify.security.lockout.body" = "账号 {{.username}} 从 {{.ip}} 多次登录失败，接下来 {{.minutes}} 分钟内的登录尝试将被拒绝。"

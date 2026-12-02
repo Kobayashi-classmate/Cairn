@@ -67,4 +67,17 @@ func RegisterCore(r *Registry, d Deps) {
 		d.Log.Info("panel entry address changed", "set", req.Entry != "", "user", c.Username, "source", c.Source)
 		return helperapi.Empty{}, nil
 	})
+
+	Register(r, helperapi.ActionSetEntryHours, func(_ context.Context, c helperapi.Caller, req helperapi.SetEntryHoursRequest) (helperapi.Empty, error) {
+		cfg, err := config.Load(d.ConfigPath)
+		if err != nil {
+			return helperapi.Empty{}, err
+		}
+		cfg.Security.EntryHours = req.Hours
+		if err := config.Save(d.ConfigPath, cfg, 0o640, 0, d.ConfigGID); err != nil {
+			return helperapi.Empty{}, err
+		}
+		d.Log.Info("panel entry address access time changed", "hours", req.Hours, "user", c.Username, "source", c.Source)
+		return helperapi.Empty{}, nil
+	})
 }

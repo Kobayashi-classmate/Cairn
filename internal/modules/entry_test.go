@@ -3,6 +3,7 @@
 package modules_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,7 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/Kobayashi-classmate/Cairn/internal/auth"
+	"github.com/Kobayashi-classmate/Cairn/internal/config"
 	"github.com/Kobayashi-classmate/Cairn/internal/entry"
 	"github.com/Kobayashi-classmate/Cairn/internal/events"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
@@ -108,7 +112,7 @@ func TestEntryGateHidesThePanel(t *testing.T) {
 				c = k
 			}
 		}
-		if c == nil || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.MaxAge < 86400 {
+		if c == nil || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.MaxAge != config.DefaultEntryHours*3600 {
 			t.Fatalf("%s: cookie %+v", p, c)
 		}
 	}
@@ -264,5 +268,155 @@ func TestUpgradeWithoutEntryStaysOpenWithNotice(t *testing.T) {
 	admin.enter("/someentry9")
 	if slices.Contains(codesOf(notices(admin)), "panel.entry_off") {
 		t.Fatal("notice with an entry set")
+	}
+}
+
+// entrySet is the entry cookie the last answer to c set, or nil.
+func (c *client) entrySet() *http.Cookie {
+	for _, k := range c.set {
+		if k.Name == entry.CookieName {
+			return k
+		}
+	}
+	return nil
+}
+
+// How long a browser keeps access through the entry: administrators set it
+// with a step-up, the helper writes it, the gate takes it at once and the
+// audit log records it (never the path). The browser that changed it gets
+// a cookie for the new time in the same answer, so that a shorter time does
+// not shut it out on the spot.
+func TestEntryHoursSetting(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	e.gate.Set("hoursentry1")
+	admin.enter("/hoursentry1")
+	r := admin.expect(admin.do("GET", "/api/v1/settings/entry", nil), 200, "")
+	if r.body["entry"] != "hoursentry1" || r.body["hours"] != float64(config.DefaultEntryHours) {
+		t.Fatalf("settings: %v", r.body)
+	}
+	admin.expect(admin.do("PUT", "/api/v1/settings/entry-hours", map[string]any{"hours": 3}), 403, "auth.step_up_required")
+	admin.elevate("")
+	for _, h := range []int{0, -1, config.EntryHoursMax + 1, 100000} {
+		r := admin.expect(admin.do("PUT", "/api/v1/settings/entry-hours", map[string]any{"hours": h}), 400, "validation.invalid")
+		p := r.params()
+		if p["field"] != "hours" || p["rule"] != "range" || p["min"] != float64(1) || p["max"] != float64(720) {
+			t.Errorf("%d: %v", h, p)
+		}
+	}
+	for _, body := range []map[string]any{{"hours": "3"}, {"hours": 1.5}, {"hours": 3, "entry": "hoursentry1"}} {
+		admin.expect(admin.do("PUT", "/api/v1/settings/entry-hours", body), 400, "request.invalid_json")
+	}
+	if e.helper.called(helperapi.ActionSetEntryHours) {
+		t.Fatal("a refused value reached the helper")
+	}
+
+	r = admin.expect(admin.do("PUT", "/api/v1/settings/entry-hours", map[string]any{"hours": 3}), 200, "")
+	if r.body["hours"] != float64(3) || !strings.Contains(string(e.helper.requests[helperapi.ActionSetEntryHours]), `"hours":3`) {
+		t.Fatalf("change: %v, helper got %s", r.body, e.helper.requests[helperapi.ActionSetEntryHours])
+	}
+	if e.gate.Hours() != 3 || e.gate.Path() != "hoursentry1" {
+		t.Fatalf("gate: %q %d", e.gate.Path(), e.gate.Hours())
+	}
+	if c := admin.entrySet(); c == nil || c.MaxAge != 3*3600 {
+		t.Fatalf("the answer's entry cookie: %+v", c)
+	}
+	admin.expect(admin.do("GET", "/api/v1/auth/me", nil), 200, "")
+	if admin.entrySet() != nil {
+		t.Fatal("an ordinary request renewed the entry cookie")
+	}
+	if r := admin.expect(admin.do("GET", "/api/v1/settings/entry", nil), 200, ""); r.body["hours"] != float64(3) {
+		t.Fatalf("settings after the change: %v", r.body)
+	}
+	audit := admin.expect(admin.do("GET", "/api/v1/audit?action=settings.entry_hours", nil), 200, "")
+	if !strings.Contains(audit.raw, `"hours":3`) || strings.Contains(audit.raw, "hoursentry") {
+		t.Fatalf("audit: %s", audit.raw)
+	}
+
+	// A new entry path keeps the hours.
+	admin.expect(admin.do("PUT", "/api/v1/settings/entry", map[string]any{"entry": "hoursentry2"}), 200, "")
+	if c := admin.entrySet(); c == nil || c.MaxAge != 3*3600 || e.gate.Hours() != 3 {
+		t.Fatalf("after a new path: %+v, %d hours", c, e.gate.Hours())
+	}
+
+	// A helper that fails leaves the hours as they were.
+	e.helper.err = &helperapi.Error{Code: helperapi.CodeUnavailable}
+	admin.expect(admin.do("PUT", "/api/v1/settings/entry-hours", map[string]any{"hours": 8}), 502, "helper.unavailable")
+	e.helper.err = nil
+	if e.gate.Hours() != 3 || admin.entrySet() != nil {
+		t.Fatalf("after a failed change: %d hours, cookie %+v", e.gate.Hours(), admin.entrySet())
+	}
+
+	// Operators and API tokens cannot.
+	admin.expect(admin.do("POST", "/api/v1/users", map[string]any{"username": "ops", "password": pw, "role": "operator"}), 201, "")
+	ops := e.client()
+	ops.enter("/hoursentry2")
+	ops.expect(ops.login("ops", pw), 200, "")
+	ops.expect(ops.do("PUT", "/api/v1/settings/entry-hours", map[string]any{"hours": 5}), 403, "auth.forbidden")
+	created := admin.expect(admin.do("POST", "/api/v1/me/tokens", map[string]any{"name": "all", "permissions": []string{"settings.read", "settings.manage"}, "expiresInDays": 1}), 201, "")
+	bot := e.client()
+	bot.expect(bot.do("PUT", "/api/v1/settings/entry-hours", map[string]any{"hours": 5}, "Authorization", "Bearer "+created.body["token"].(string)), 403, "auth.forbidden")
+	if e.gate.Hours() != 3 {
+		t.Fatalf("hours: %d", e.gate.Hours())
+	}
+}
+
+// The first-run setup and every sign-in renew the entry cookie of the
+// browser that came through the entry: its access starts anew with the
+// session. A failed sign-in, the first of two steps and ordinary requests
+// set none, and with no entry path there is none to set.
+func TestSignInRenewsTheEntryCookie(t *testing.T) {
+	e := newEnv(t)
+	e.gate.Set("signinentry1")
+	e.gate.SetHours(5)
+	token, err := auth.CreateSetupToken(context.Background(), e.db, auth.SetupTokenTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := e.client()
+	admin.enter("/signinentry1?token=" + token)
+	admin.expect(admin.do("POST", "/api/v1/setup", map[string]any{"token": token, "username": "admin", "password": pw, "locale": "en"}), 200, "")
+	if c := admin.entrySet(); c == nil || c.MaxAge != 5*3600 {
+		t.Fatalf("setup: %+v", c)
+	}
+	admin.expect(admin.do("GET", "/api/v1/overview", nil), 200, "")
+	if admin.entrySet() != nil {
+		t.Fatal("an ordinary request renewed the entry cookie")
+	}
+
+	c := e.client()
+	c.enter("/signinentry1")
+	c.expect(c.login("admin", "not the password"), 401, "auth.invalid_credentials")
+	if c.entrySet() != nil {
+		t.Fatal("a failed sign-in renewed the entry cookie")
+	}
+	c.expect(c.login("admin", pw), 200, "")
+	if k := c.entrySet(); k == nil || k.MaxAge != 5*3600 {
+		t.Fatalf("sign-in: %+v", k)
+	}
+
+	// Two steps: the cookie comes with the second.
+	admin.elevate("")
+	begin := admin.expect(admin.do("POST", "/api/v1/me/totp/begin", nil), 200, "")
+	conf := admin.expect(admin.do("POST", "/api/v1/me/totp/confirm", map[string]any{"code": totp(t, begin.body["secret"].(string), -30*time.Second)}), 200, "")
+	codes, _ := conf.body["recoveryCodes"].([]any)
+	d := e.client()
+	d.enter("/signinentry1")
+	first := d.expect(d.login("admin", pw), 200, "")
+	if first.body["mfaRequired"] != true || d.entrySet() != nil {
+		t.Fatalf("first step: %v %+v", first.body, d.entrySet())
+	}
+	d.expect(d.do("POST", "/api/v1/auth/login/mfa", map[string]any{"mfaToken": first.body["mfaToken"], "recoveryCode": codes[0]}), 200, "")
+	if k := d.entrySet(); k == nil || k.MaxAge != 5*3600 {
+		t.Fatalf("second step: %+v", k)
+	}
+
+	// Without an entry path, no entry cookie at all.
+	e.gate.Set("")
+	plain := e.client()
+	first = plain.expect(plain.login("admin", pw), 200, "")
+	plain.expect(plain.do("POST", "/api/v1/auth/login/mfa", map[string]any{"mfaToken": first.body["mfaToken"], "recoveryCode": codes[1]}), 200, "")
+	if plain.entrySet() != nil {
+		t.Fatalf("sign-in without an entry: %+v", plain.entrySet())
 	}
 }

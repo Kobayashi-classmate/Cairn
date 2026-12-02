@@ -23,6 +23,9 @@
 "cli.reset_entry.done" = "The panel has a new entry address. It answers only at:"
 "cli.reset_entry.off" = "The panel's entry address is removed. It answers at any address of this server again:"
 "cli.reset_entry.note" = "The old address no longer works, in any browser. The panel takes the change within a few seconds, without a restart."
+"cli.panel_url.hours" = "A browser keeps access for {{.Hours}} hour{{if ne .Hours 1}}s{{end}} after opening this address or signing in, then it has to open the address again. Change it in the panel (Settings › General) or with: sudo cairn entry-hours -hours N"
+"cli.entry_hours.done" = "Browsers keep access for {{.Hours}} hour{{if ne .Hours 1}}s{{end}} after opening the entry address or signing in. Those that opened it longer ago have to open it again. The panel takes the change within a few seconds, without a restart."
+"cli.entry_hours.invalid" = "Give the number of hours with -hours, from {{.Min}} to {{.Max}}."
 
 # Notifications. Template data: the event parameters plus "host".
 "notify.security.lockout.title" = "[Cairn] Sign-in locked on {{.host}}"

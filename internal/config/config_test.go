@@ -4,6 +4,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -263,5 +264,64 @@ func TestLoadSaveChannel(t *testing.T) {
 		if got := load(); got != s {
 			t.Fatalf("%s after save: %q", s, got)
 		}
+	}
+}
+
+// How long the entry lets a browser in: 12 hours unless set, 1 to 720, and
+// kept when the helper saves the file for another change.
+func TestLoadEntryHours(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if Default().Security.EntryHours != DefaultEntryHours || DefaultEntryHours != 12 {
+		t.Fatalf("default: %d", Default().Security.EntryHours)
+	}
+	// Unset (an upgraded installation, or a first install of 0.1.0-rc.2).
+	write("[security]\nentry = \"mp5nwpv8atey\"\n")
+	if c, err := Load(path); err != nil || c.Security.EntryHours != DefaultEntryHours {
+		t.Fatalf("unset: %+v %v", c.Security, err)
+	}
+	// As the package's first install writes it.
+	write("[security]\nentry = \"mp5nwpv8atey\"\n# comment\nentry_hours = 12\n")
+	if c, err := Load(path); err != nil || c.Security.EntryHours != 12 {
+		t.Fatalf("first install: %+v %v", c.Security, err)
+	}
+	for _, h := range []int{EntryHoursMin, 24, EntryHoursMax} {
+		write(fmt.Sprintf("[security]\nentry_hours = %d\n", h))
+		if c, err := Load(path); err != nil || c.Security.EntryHours != h {
+			t.Fatalf("%d hours: %+v %v", h, c.Security, err)
+		}
+		if !ValidEntryHours(h) {
+			t.Fatalf("%d hours not valid", h)
+		}
+	}
+	for _, body := range []string{"entry_hours = 0", "entry_hours = -3", "entry_hours = 721", "entry_hours = \"12\"", "entry_hours = 1.5"} {
+		write("[security]\n" + body + "\n")
+		if _, err := Load(path); err == nil {
+			t.Fatalf("%s: loaded", body)
+		}
+	}
+	for _, h := range []int{0, -1, EntryHoursMax + 1} {
+		if ValidEntryHours(h) {
+			t.Fatalf("%d hours valid", h)
+		}
+	}
+	// Saved and loaded again, the entry with it.
+	c := Default()
+	c.Security.Entry, c.Security.EntryHours = "Saved_entry-1", 48
+	if err := Save(path, c, 0o600, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Load(path); err != nil || c.Security.EntryHours != 48 || c.Security.Entry != "Saved_entry-1" {
+		t.Fatalf("after save: %+v %v", c.Security, err)
+	}
+	c.Security.EntryHours = 0
+	if err := Save(path, c, 0o600, -1, -1); err == nil {
+		t.Fatal("saved 0 hours")
 	}
 }

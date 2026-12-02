@@ -45,6 +45,25 @@ type Security struct {
 	// everything else (see internal/entry). Empty means no entry. A first
 	// install gets a random one; upgrades keep what they had.
 	Entry string `toml:"entry"`
+	// EntryHours is how long a browser keeps access once it opened the
+	// entry path, counted from then (EntryHoursMin to EntryHoursMax);
+	// afterwards it has to open the path again. A sign-in counts as
+	// opening it. Unset is DefaultEntryHours.
+	EntryHours int `toml:"entry_hours"`
+}
+
+// How long the entry path lets a browser in (Security.EntryHours). The
+// default is the longest a sign-in lasts (internal/auth: AbsoluteTimeout),
+// so that a browser opens the entry path again for every new session.
+const (
+	EntryHoursMin     = 1
+	EntryHoursMax     = 30 * 24
+	DefaultEntryHours = 12
+)
+
+// ValidEntryHours reports whether h is a lifetime of the entry's access.
+func ValidEntryHours(h int) bool {
+	return h >= EntryHoursMin && h <= EntryHoursMax
 }
 
 // Entry path rules: 6 to 64 characters from A-Za-z0-9_- (unreserved in a
@@ -226,7 +245,7 @@ func Default() Config {
 		UI:       UI{DefaultLocale: i18n.Default},
 		Paths:    Paths{DataDir: "/var/lib/cairn", HelperSocket: "/run/cairn/helper.sock"},
 		Cloud:    Cloud{Enabled: true, BaseURL: DefaultCloudURL, Channel: ChannelAuto},
-		Security: Security{RootAccess: "panel"},
+		Security: Security{RootAccess: "panel", EntryHours: DefaultEntryHours},
 	}
 }
 
@@ -280,6 +299,9 @@ func (c Config) Validate() error {
 	if !ValidEntryFormat(c.Security.Entry) {
 		// The value is a secret: the error does not repeat it.
 		return fmt.Errorf("config: security.entry: %w", &EntryError{Rule: EntryRuleFormat})
+	}
+	if !ValidEntryHours(c.Security.EntryHours) {
+		return fmt.Errorf("config: security.entry_hours %d must be %d to %d", c.Security.EntryHours, EntryHoursMin, EntryHoursMax)
 	}
 	if !ValidChannel(c.Cloud.Channel) {
 		return fmt.Errorf("config: cloud.channel %q must be auto, stable or beta", c.Cloud.Channel)

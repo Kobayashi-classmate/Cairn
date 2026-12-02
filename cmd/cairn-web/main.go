@@ -172,11 +172,12 @@ func run(cfgPath string, log *slog.Logger) error {
 	authenticate := core.Authenticator(db)
 	// The secret entry path: without it, only API tokens get past the
 	// gate. The gate follows the config file, so that cairn reset-entry
-	// takes effect without a restart.
+	// and cairn entry-hours take effect without a restart.
 	gate := entry.New(box.MACKey(entry.MACPurpose), cfg.Security.Entry, func(r *http.Request) bool {
 		p, err := authenticate(r)
 		return err == nil && p.IsToken()
 	})
+	gate.SetHours(cfg.Security.EntryHours)
 	go gate.Watch(ctx, cfgPath, 2*time.Second, log)
 	router := api.NewRouter(authenticate, log)
 	// Administrators can turn re-authentication for sensitive operations

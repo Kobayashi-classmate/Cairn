@@ -331,6 +331,8 @@ type client struct {
 	key string
 	// device is the device key the page keeps across sign-ins.
 	device string
+	// set are the cookies the last answer of do set.
+	set []*http.Cookie
 }
 
 // authorize adds what the panel's page sends with every request: the
@@ -435,6 +437,7 @@ func (c *client) do(method, path string, body any, headers ...string) reply {
 		c.e.t.Fatal(err)
 	}
 	defer res.Body.Close()
+	c.set = res.Cookies()
 	out := reply{status: res.StatusCode, body: map[string]any{}}
 	data, _ := io.ReadAll(res.Body)
 	out.raw = string(data)

@@ -87,6 +87,38 @@ func TestSetDefaultLocaleWritesConfig(t *testing.T) {
 	}
 }
 
+// The entry's hours are written to the config file with the rest of it
+// kept (the entry path above all); a value out of range is refused before
+// the file is touched, without being taken as anything else.
+func TestSetEntryHoursWritesConfig(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	cfg := config.Default()
+	cfg.Security.Entry = "keep-this-entry"
+	if err := config.Save(cfgPath, cfg, 0o640, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	c := startServer(t, func(uint32) bool { return true }, Deps{ConfigPath: cfgPath, ConfigGID: -1})
+	if err := c.Call(callCtx(t), helperapi.ActionSetEntryHours, helperapi.Caller{Source: "test"},
+		helperapi.SetEntryHoursRequest{Hours: 36}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := config.Load(cfgPath)
+	if err != nil || got.Security.EntryHours != 36 || got.Security.Entry != "keep-this-entry" {
+		t.Fatalf("config: %+v %v", got.Security, err)
+	}
+	for _, h := range []int{0, -5, config.EntryHoursMax + 1} {
+		err := c.Call(callCtx(t), helperapi.ActionSetEntryHours, helperapi.Caller{Source: "test"},
+			helperapi.SetEntryHoursRequest{Hours: h}, nil)
+		he, ok := helperapi.AsError(err)
+		if !ok || he.Code != "validation.invalid" || he.Params["field"] != "hours" || he.Params["rule"] != "range" {
+			t.Fatalf("%d hours: %v", h, err)
+		}
+	}
+	if got, err := config.Load(cfgPath); err != nil || got.Security.EntryHours != 36 {
+		t.Fatalf("after refused values: %+v %v", got.Security, err)
+	}
+}
+
 func TestDisallowedPeerIsDropped(t *testing.T) {
 	c := startServer(t, func(uint32) bool { return false }, Deps{})
 	err := c.Call(callCtx(t), helperapi.ActionPing, helperapi.Caller{Source: "test"}, nil, nil)

@@ -159,6 +159,25 @@ func (r SetEntryRequest) Validate() error {
 	return nil
 }
 
+// ActionSetEntryHours changes security.entry_hours, how long a browser keeps
+// access once it opened the entry path, in the root-owned config.
+// cairn-web follows the file.
+const ActionSetEntryHours = "config.set_entry_hours"
+
+// SetEntryHoursRequest is the body of ActionSetEntryHours.
+type SetEntryHoursRequest struct {
+	Hours int `json:"hours"`
+}
+
+// Validate implements the helper's request validation hook.
+func (r SetEntryHoursRequest) Validate() error {
+	if !config.ValidEntryHours(r.Hours) {
+		return &Error{Code: "validation.invalid", Params: map[string]any{"field": "hours", "rule": "range",
+			"min": config.EntryHoursMin, "max": config.EntryHoursMax}}
+	}
+	return nil
+}
+
 // Update actions. The web process only names a version: the helper fetches
 // and verifies the signed release index itself, so a compromised web process
 // cannot make it install an arbitrary package.
