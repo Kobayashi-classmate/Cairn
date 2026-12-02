@@ -74,8 +74,13 @@ printf '%s' "$out" | grep_q '"username":"admin"' || fail "setup: $out"
 step "first-run setup through the API with the printed link"
 
 # The build checks the official index on GitHub with its built-in key: a
-# key that did not sign it would report verification_failed.
+# key that did not sign it would report verification_failed. A release
+# that is no longer the newest on its channel is offered the newer one.
 upd=$(req -X POST "$base/api/v1/updates/check")
-printf '%s' "$upd" | grep_q '"status":"up_to_date"' || fail "update check: $upd"
-step "update check against the official signed index: up to date"
+st=$(printf '%s' "$upd" | sed -n 's/.*"status":"\([a-z_]*\)".*/\1/p')
+case $st in
+up_to_date | available) ;;
+*) fail "update check: $upd" ;;
+esac
+step "update check against the official signed index: $st"
 echo "OK"
