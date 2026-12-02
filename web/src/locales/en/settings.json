@@ -109,7 +109,7 @@
       "sources": "Only these addresses",
       "sourcesHint": "Other hosts cannot open the panel. The list stays with the panel when it moves to another port.",
       "closed": "No other host",
-      "closedHint": "Open the panel through an SSH tunnel to this server, for example: ssh -L {port}:127.0.0.1:{port} root@server, then https://localhost:{port}/"
+      "closedHint": "Open the panel through an SSH tunnel to this server, for example: ssh -L {port}:127.0.0.1:{port} root{'@'}server, then https://localhost:{port}/"
     },
     "state": {
       "open": "Every host can reach the panel",
@@ -126,7 +126,7 @@
     "warning": {
       "cut": "Other hosts can no longer open the panel (port {ports}). Connections already open stay up.",
       "kept": "This server (127.0.0.1, ::1) and the firewall's trusted addresses are not affected. Your address is {ip}: a setting that would keep it out is refused.",
-      "tunnel": "From then on, open the panel through an SSH tunnel: ssh -L {port}:127.0.0.1:{port} root@server, then https://localhost:{port}/",
+      "tunnel": "From then on, open the panel through an SSH tunnel: ssh -L {port}:127.0.0.1:{port} root{'@'}server, then https://localhost:{port}/",
       "console": "If the panel cannot be reached any more, log in through your cloud provider's console (VNC) and run as root: {command}",
       "confirm": "After the change the browser checks over a new connection that the panel can still be reached; without that confirmation within 60 seconds, the previous setting comes back on its own."
     },

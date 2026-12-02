@@ -4,7 +4,8 @@
 // source locale (en):
 //   - every locale has the same files and exactly the same message keys;
 //   - each message uses the same {placeholder} names as its English source;
-//   - every message is a non-empty string with well-formed placeholders;
+//   - every message is a non-empty string with well-formed placeholders
+//     and no unescaped "@" (a linked message in vue-i18n);
 //   - every locale directory is a valid BCP 47 language tag.
 // Exits with status 1 and lists every problem when a check fails.
 import { readdir, readFile } from 'node:fs/promises'
@@ -54,6 +55,11 @@ function checkSyntax(file, key, message) {
   const rest = message.replace(LITERAL, '').replace(PLACEHOLDER, '')
   if (/[{}]/.test(rest)) {
     report(file, key, `malformed placeholder in "${message}"`)
+  }
+  // "@" starts a linked message in vue-i18n: "root@server" fails to compile
+  // when the page shows it (SyntaxError 10), not here. A literal one is {'@'}.
+  if (rest.includes('@')) {
+    report(file, key, `unescaped "@" (write {'@'}) in "${message}"`)
   }
 }
 

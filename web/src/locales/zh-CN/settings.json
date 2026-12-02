@@ -109,7 +109,7 @@
       "sources": "只允许以下地址",
       "sourcesHint": "其他主机无法打开面板。面板改端口后，这份名单继续生效。",
       "closed": "不允许其他主机",
-      "closedHint": "经 SSH 隧道从本机打开面板，例如：ssh -L {port}:127.0.0.1:{port} root@服务器，然后访问 https://localhost:{port}/"
+      "closedHint": "经 SSH 隧道从本机打开面板，例如：ssh -L {port}:127.0.0.1:{port} root{'@'}服务器，然后访问 https://localhost:{port}/"
     },
     "state": {
       "open": "所有主机都能访问面板",
@@ -126,7 +126,7 @@
     "warning": {
       "cut": "其他主机将无法再打开面板（端口 {ports}）。已建立的连接不会断开。",
       "kept": "本机（127.0.0.1、::1）和防火墙里受信任的地址不受影响。你的地址是 {ip}，会把它挡在外面的设置会被拒绝。",
-      "tunnel": "之后要经 SSH 隧道打开面板：ssh -L {port}:127.0.0.1:{port} root@服务器，然后访问 https://localhost:{port}/",
+      "tunnel": "之后要经 SSH 隧道打开面板：ssh -L {port}:127.0.0.1:{port} root{'@'}服务器，然后访问 https://localhost:{port}/",
       "console": "如果面板进不去了，用云服务商的控制台（VNC）登录，以 root 运行：{command}",
       "confirm": "修改后浏览器会经新连接确认面板仍可访问；60 秒内没有确认，自动恢复之前的设置。"
     },
