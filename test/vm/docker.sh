@@ -202,6 +202,18 @@ daemon_json() { show "$1" </etc/docker/daemon.json; }
 
 setup_panel() {
 	echo "== ${PRETTY_NAME} (VM, Docker; $family family, SELinux enforcing: $selinux)"
+	# Run again in a VM kept after a failure (HOLD_ON_FAIL): the panel and
+	# its administrator are there already.
+	if [ -s /etc/cairn/config.toml ] && [ -s "$jar.key" ]; then
+		port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
+		base="https://127.0.0.1:${port}"
+		entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
+		if req "$base/api/v1/auth/me" | grep_q '"username":"admin"'; then
+			elevate
+			step "panel installed before, administrator signed in again"
+			return 0
+		fi
+	fi
 	curl -fsSL "$R/latest/download/install.sh" -o /root/install.sh
 	sh /root/install.sh --mirror "$R" --lang en --yes >/root/install.log 2>&1 || { tail -30 /root/install.log >&2; fail "install.sh"; }
 	port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
@@ -734,7 +746,7 @@ section_containers() {
 		fail "its ports: $(container cairn-web 'c["ports"]')"
 	for _ in $(seq 30); do curl -fs -m 3 http://127.0.0.1:18080/ | grep_q cairn-test-page && break; sleep 1; done
 	curl -fs -m 3 http://127.0.0.1:18080/ | grep_q cairn-test-page || fail "the published port does not serve the host directory"
-	cfg=$(docker inspect cairn-web --format '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{index .Config.Labels "org.cairn.test"}} {{.HostConfig.Privileged}} {{len .HostConfig.CapAdd}}')
+	cfg=$(docker inspect cairn-web --format '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{index .Config.Labels "org.cairn.test"}} {{.HostConfig.Privileged}} {{if .HostConfig.CapAdd}}{{len .HostConfig.CapAdd}}{{else}}0{{end}}')
 	[ "$cfg" = "unless-stopped 134217728 500000000 containers false 0" ] || fail "the container as Docker has it: $cfg"
 	[ "$(docker exec cairn-web printenv CAIRN_TEST)" = hello-env ] || fail "its environment"
 	docker volume inspect cairn-test-data >/dev/null || fail "the named volume was not made"
