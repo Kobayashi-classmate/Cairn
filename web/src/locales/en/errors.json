@@ -370,7 +370,14 @@
       "container_start_failed": "{name} was created but did not start, so it was removed again: {message}",
       "image_not_found": "There is no image {image}.",
       "image_in_use": "Containers use {image} ({containers}): remove them first, or remove the image by force.",
-      "pull_failed": "{image} could not be pulled: {message}"
+      "pull_failed": "{image} could not be pulled: {message}",
+      "port_panel": "Port {port}/{protocol} is the panel's: a container cannot publish it.",
+      "port_ssh": "Port {port}/{protocol} is an SSH port: a container cannot publish it.",
+      "port_app_range": "Port {port}/{protocol} is in {min}–{max}, which the panel keeps for app sites: a container cannot publish it.",
+      "port_app": "Port {port}/{protocol} belongs to app site {site}: a container cannot publish it.",
+      "port_stream": "Layer-4 proxy {stream} uses port {port}/{protocol}: a container cannot publish it.",
+      "port_forward": "A port forward uses port {port}/{protocol}: a container cannot publish it.",
+      "port_in_use": "{process} already listens on port {port}/{protocol}."
     },
     "file": {
       "root_unavailable": "{root} is not available.",
@@ -423,7 +430,8 @@
       "rollback_failed": "The change could not be rolled back: {detail}. Its rules are still in force.",
       "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first: {rules}",
       "panel_elsewhere": "Rules not made by the panel let other hosts reach the panel's port, so limiting it here would not hold. Remove them first: {rules}",
-      "panel_self_block": "Your address {address} could no longer reach the panel. Add it to the allowed addresses or to the trusted addresses first, or make this change from the server itself (through an SSH tunnel)."
+      "panel_self_block": "Your address {address} could no longer reach the panel. Add it to the allowed addresses or to the trusted addresses first, or make this change from the server itself (through an SSH tunnel).",
+      "docker_not_published": "{container} does not publish port {port}/{protocol} on an address other hosts reach."
     },
     "panel": {
       "port_invalid": "Port {port} cannot be the panel's port.",
@@ -632,7 +640,14 @@
     "image_not_found": "There is no such image.",
     "image_in_use": "Containers use this image: remove them first, or remove the image by force.",
     "pull_failed": "The image could not be pulled.",
-    "terminal_not_found": "This container terminal is not open any more."
+    "terminal_not_found": "This container terminal is not open any more.",
+    "port_panel": "This port is the panel's: a container cannot publish it.",
+    "port_ssh": "This port is SSH's: a container cannot publish it.",
+    "port_app_range": "Ports 20000–29999 are kept for app sites: a container cannot publish one of them.",
+    "port_app": "This port belongs to an app site: a container cannot publish it.",
+    "port_stream": "A layer-4 proxy uses this port: a container cannot publish it.",
+    "port_forward": "A port forward uses this port: a container cannot publish it.",
+    "port_in_use": "Another program already listens on this port."
   },
   "file": {
     "root_unavailable": "This location is not available.",
@@ -723,7 +738,8 @@
     "rollback_failed": "The change could not be rolled back; its rules are still in force.",
     "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first.",
     "panel_elsewhere": "Rules not made by the panel let other hosts reach the panel's port, so limiting it here would not hold. Remove them first.",
-    "panel_self_block": "Your own address could no longer reach the panel."
+    "panel_self_block": "Your own address could no longer reach the panel.",
+    "docker_not_published": "The container does not publish this port on an address other hosts reach."
   },
   "panel": {
     "port_invalid": "This port cannot be the panel's port.",

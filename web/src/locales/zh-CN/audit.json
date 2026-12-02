@@ -297,7 +297,10 @@
       "rollback": "回滚了防火墙修改",
       "ssh_ports": "防火墙放行了在面板外改动的 SSH 端口 {ports}",
       "ssh_access": "修改了 SSH 对外访问",
-      "panel_access": "修改了面板的对外访问"
+      "panel_access": "修改了面板的对外访问",
+      "docker_open": "在防火墙放行了容器 {container} 的端口 {port}/{protocol}",
+      "docker_close": "在防火墙关闭了容器 {container} 的端口 {port}/{protocol}",
+      "docker_cleanup": "删除了已不存在的容器的防火墙规则：{owners}"
     },
     "ssh": {
       "key_add": "为 {user} 授权了 SSH 密钥",

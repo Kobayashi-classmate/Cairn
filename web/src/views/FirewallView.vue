@@ -39,6 +39,7 @@ import { useSessionStore } from '@/stores/session'
 import AddressSheet from './firewall/AddressSheet.vue'
 import AddressTable from './firewall/AddressTable.vue'
 import BasicPanel from './firewall/BasicPanel.vue'
+import DockerPortTable from './firewall/DockerPortTable.vue'
 import ForwardSheet from './firewall/ForwardSheet.vue'
 import ForwardTable from './firewall/ForwardTable.vue'
 import { enableText, pendingKindLabel } from './firewall/labels'
@@ -46,12 +47,13 @@ import RuleSheet from './firewall/RuleSheet.vue'
 import RuleTable from './firewall/RuleTable.vue'
 
 // Firewall ("list" skeleton): port rules, trusted and blocked addresses,
-// port forwards and basic settings in four tabs (?tab=). Every change made
+// port forwards, the ports containers publish (while Docker is on the
+// server) and basic settings in tabs (?tab=). Every change made
 // while the firewall is on must be confirmed from a new connection within
 // a minute or it is rolled back (useFirewallConfirm); the banner at the top
 // follows it through "applied, confirm, saved".
-type Tab = 'rules' | 'addresses' | 'forwards' | 'basic'
-const TABS: readonly Tab[] = ['rules', 'addresses', 'forwards', 'basic']
+type Tab = 'rules' | 'addresses' | 'forwards' | 'docker' | 'basic'
+const TABS: readonly Tab[] = ['rules', 'addresses', 'forwards', 'docker', 'basic']
 
 /** A rollback is worth mentioning for a day. */
 const ROLLBACK_NOTICE_SECONDS = 24 * 3600
@@ -67,6 +69,8 @@ const { tab, tabLocation } = usePageTab(TABS, 'rules')
 
 const view = ref<FirewallView | null>(null)
 const loadError = ref<unknown>(null)
+/** Counts the loads: the containers' ports are read again after each. */
+const loads = ref(0)
 /** A ping change or an undo is being sent. */
 const working = ref(false)
 /** An enable or disable job runs; the server takes no other change meanwhile. */
@@ -82,6 +86,7 @@ async function load() {
     if (mine !== loadSeq) return
     view.value = next
     loadError.value = null
+    loads.value++
   } catch (err) {
     if (mine === loadSeq) loadError.value = err
   }
@@ -271,6 +276,8 @@ const tabs = computed<PageTab<Tab>[]>(() => [
   { value: 'rules', label: t('firewall.tabs.rules'), count: view.value?.rules.length },
   { value: 'addresses', label: t('firewall.tabs.addresses'), count: view.value?.addresses.length },
   { value: 'forwards', label: t('firewall.tabs.forwards'), count: view.value?.forwards.length },
+  // Only where Docker is (or the page was opened on the tab).
+  ...(view.value?.dockerGuard?.docker || tab.value === 'docker' ? [{ value: 'docker' as const, label: t('firewall.tabs.docker') }] : []),
   { value: 'basic', label: t('firewall.tabs.basic') },
 ])
 
@@ -516,6 +523,7 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
             @retry="load"
           />
         </template>
+        <DockerPortTable v-else-if="tab === 'docker'" :can-manage="canManage" :writable="ruleWritable" :refresh="loads" @changed="track" />
         <BasicPanel v-else-if="view" :view="view" :can-manage="canManage" :writable="ruleWritable" :working="working" @ping="togglePing" />
         <div v-else class="grid gap-4 lg:grid-cols-2" aria-hidden="true">
           <Skeleton class="h-64 w-full rounded-lg" />

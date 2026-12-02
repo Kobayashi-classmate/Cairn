@@ -297,7 +297,10 @@
       "rollback": "Rolled back a firewall change",
       "ssh_ports": "Let SSH through the firewall on {ports} (moved outside the panel)",
       "ssh_access": "Changed who can connect to SSH",
-      "panel_access": "Changed who can reach the panel"
+      "panel_access": "Changed who can reach the panel",
+      "docker_open": "Opened port {port}/{protocol} of container {container} in the firewall",
+      "docker_close": "Closed port {port}/{protocol} of container {container} in the firewall",
+      "docker_cleanup": "Removed the firewall rules of containers that are gone: {owners}"
     },
     "ssh": {
       "key_add": "Authorized an SSH key for {user}",

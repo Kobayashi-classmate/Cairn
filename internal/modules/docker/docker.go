@@ -89,6 +89,7 @@ func (m *Module) Routes(r *api.Router) {
 	m.containerRoutes(r)
 	m.imageRoutes(r)
 	m.terminalRoutes(r)
+	m.exposureRoutes(r)
 }
 
 // doc documents a route of this module.

@@ -60,6 +60,10 @@ type Module struct {
 	sshMu       sync.Mutex
 	sshFailed   string
 	sshFailedAt time.Time
+	// dockerMu keeps one sync of the Docker guard at a time; dockerFailedAt
+	// is when the last one that had to bring it up to date failed.
+	dockerMu       sync.Mutex
+	dockerFailedAt time.Time
 }
 
 // ID implements module.Module.
@@ -150,6 +154,13 @@ func (m *Module) Routes(r *api.Router) {
 			"the body is optional, web opens 80 and 443 when there are no rules yet"), job)
 	r.Handle("POST /api/v1/firewall/disable", m.disable, api.Require(Manage), api.StepUp(), api.NoBody(),
 		doc("Switch the firewall off (starts a job)"), job)
+	r.Handle("GET /api/v1/firewall/docker", m.dockerPorts, api.Require(Read),
+		doc("The ports running containers publish, and whether the firewall lets other hosts reach them"),
+		api.Returns(200, helperapi.FirewallDockerPorts{}))
+	r.Handle("POST /api/v1/firewall/docker/open", m.dockerOpen, api.Require(Manage), api.StepUp(), api.Body(helperapi.FirewallDockerPortRequest{}),
+		doc("Let every host reach a port a container publishes, with a rule of the container's or its project's (confirm within 60 s)"), change)
+	r.Handle("POST /api/v1/firewall/docker/close", m.dockerClose, api.Require(Manage), api.StepUp(), api.Body(helperapi.FirewallDockerPortRequest{}),
+		doc("Take the container's or its project's rule for a published port away (confirm within 60 s)"), change)
 }
 
 func callerOf(r *http.Request) helperapi.Caller {
@@ -350,6 +361,48 @@ func (m *Module) deleteForward(w http.ResponseWriter, r *http.Request) error {
 		return api.NewError(http.StatusNotFound, helperapi.CodeFirewallNotFound, map[string]any{"id": id})
 	}
 	return m.apply(w, r, helperapi.ActionFirewallForwardDelete, "firewall.forward_delete", helperapi.FirewallRef{ID: id}, map[string]any{"forward": id})
+}
+
+// DockerPorts asks the helper for the ports running containers publish,
+// with what the firewall does with each (also for the Docker page).
+func DockerPorts(ctx context.Context, h jobs.HelperClient, c helperapi.Caller) (helperapi.FirewallDockerPorts, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var out helperapi.FirewallDockerPorts
+	if err := h.Call(ctx, helperapi.ActionFirewallDockerPorts, c, nil, &out); err != nil {
+		return out, err
+	}
+	if out.Ports == nil {
+		out.Ports = []helperapi.FirewallDockerPort{}
+	}
+	return out, nil
+}
+
+func (m *Module) dockerPorts(w http.ResponseWriter, r *http.Request) error {
+	out, err := DockerPorts(r.Context(), m.Helper, callerOf(r))
+	if err != nil {
+		return helperError(err)
+	}
+	return api.WriteJSON(w, http.StatusOK, out)
+}
+
+func (m *Module) dockerPort(w http.ResponseWriter, r *http.Request, action, auditAction string) error {
+	var q helperapi.FirewallDockerPortRequest
+	if err := api.DecodeJSON(r, &q); err != nil {
+		return err
+	}
+	if err := q.Validate(); err != nil {
+		return validation(err)
+	}
+	return m.apply(w, r, action, auditAction, q, map[string]any{"container": q.Container, "port": q.Port, "protocol": q.Protocol})
+}
+
+func (m *Module) dockerOpen(w http.ResponseWriter, r *http.Request) error {
+	return m.dockerPort(w, r, helperapi.ActionFirewallDockerOpen, "firewall.docker_open")
+}
+
+func (m *Module) dockerClose(w http.ResponseWriter, r *http.Request) error {
+	return m.dockerPort(w, r, helperapi.ActionFirewallDockerClose, "firewall.docker_close")
 }
 
 func (m *Module) ping(w http.ResponseWriter, r *http.Request) error {
@@ -612,6 +665,9 @@ func (m *Module) Check(ctx context.Context) {
 	if len(st.SSHMissing) > 0 {
 		m.syncSSH(ctx, st.SSHMissing)
 	}
+	if g := st.DockerGuard; g.Stale || g.Owned > 0 {
+		m.syncDocker(ctx, g.Stale)
+	}
 	if p := st.Pending; p != nil && p.RollbackFailed != nil && p.ID != m.failedRollback {
 		m.failedRollback = p.ID
 		m.Events.Publish(events.Event{Type: events.FirewallRollbackFailed, Level: events.Critical,
@@ -676,6 +732,44 @@ func (m *Module) syncSSH(ctx context.Context, missing []int) {
 	if err := audit.Record(context.WithoutCancel(ctx), m.DB, audit.Entry{Action: "firewall.ssh_ports", Result: result,
 		Params: map[string]any{"ports": strings.Join(list, ", ")}, Source: "system"}); err != nil {
 		m.Log.Error("audit write failed", "action", "firewall.ssh_ports", "err", err)
+	}
+}
+
+// syncDocker has the helper bring the guard of the containers' published
+// ports up to date (Docker came or went, the firewall went off outside the
+// panel) and remove the rules of containers that are gone, and records in
+// the audit log what it removed. A failure to bring the guard up to date is
+// recorded once and tried again after sshRetry, not at every check.
+func (m *Module) syncDocker(ctx context.Context, stale bool) {
+	m.dockerMu.Lock()
+	defer m.dockerMu.Unlock()
+	if stale && !m.dockerFailedAt.IsZero() && time.Since(m.dockerFailedAt) < sshRetry {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	var res helperapi.FirewallDockerSync
+	err := m.Helper.Call(ctx, helperapi.ActionFirewallDockerSync, systemCaller, nil, &res)
+	switch {
+	case err != nil && stale:
+		if m.dockerFailedAt.IsZero() {
+			m.Log.Error("bringing the guard of the containers' published ports up to date failed", "err", err)
+		}
+		m.dockerFailedAt = time.Now()
+	case err != nil:
+		m.Log.Warn("removing the firewall rules of containers that are gone failed", "err", err)
+	default:
+		m.dockerFailedAt = time.Time{}
+	}
+	if res.Guard {
+		m.Log.Info("the guard of the containers' published ports was brought up to date")
+	}
+	if len(res.Removed) == 0 {
+		return
+	}
+	if err := audit.Record(context.WithoutCancel(ctx), m.DB, audit.Entry{Action: "firewall.docker_cleanup", Result: "ok",
+		Params: map[string]any{"owners": strings.Join(res.Removed, ", ")}, Source: "system"}); err != nil {
+		m.Log.Error("audit write failed", "action", "firewall.docker_cleanup", "err", err)
 	}
 }
 

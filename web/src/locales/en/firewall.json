@@ -4,7 +4,8 @@
     "rules": "Port rules",
     "addresses": "Address rules",
     "forwards": "Port forwards",
-    "basic": "Basic settings"
+    "basic": "Basic settings",
+    "docker": "Containers"
   },
   "state": {
     "enabled": "On",
@@ -42,7 +43,9 @@
     "ssh": "SSH",
     "panel": "Panel",
     "stream": "Stream proxy {name}",
-    "db": "Remote access to {engine}"
+    "db": "Remote access to {engine}",
+    "dockerContainer": "Container {name}",
+    "dockerCompose": "Compose project {name}"
   },
   "confirm": {
     "kept": "The change is saved.",
@@ -92,6 +95,10 @@
       },
       "panel": {
         "access": "A change of panel access"
+      },
+      "docker": {
+        "open": "A container's port opened",
+        "close": "A container's port closed"
       }
     },
     "unconfirmedTitle": "Change not confirmed",
@@ -112,7 +119,9 @@
     "pingBlock": "Ping blocked",
     "pingAllow": "Ping allowed",
     "enable": "Firewall turned on",
-    "undo": "Undone: {summary}"
+    "undo": "Undone: {summary}",
+    "dockerOpen": "Opened {port}",
+    "dockerClose": "Closed {port}"
   },
   "enable": {
     "title": "Turn on the firewall?",
@@ -261,5 +270,53 @@
   "sshAccessLink": "SSH access",
   "panelClosed": "The panel ({ports}) is closed to other hosts: only this server and trusted addresses can reach it. Change this in the panel settings.",
   "panelLimited": "The panel ({ports}) is open only to {sources}. Change this in the panel settings.",
-  "panelAccessLink": "Panel access"
+  "panelAccessLink": "Panel access",
+  "docker": {
+    "intro": "Ports that containers publish follow the firewall while it is on: other hosts reach a port published on every address only when a rule lets that port in (trusted addresses always, blocked ones never). A port published on 127.0.0.1 is never reachable from other hosts. Opening a port here adds a rule of the container, or of its Compose project, that goes with it.",
+    "container": "Container",
+    "address": "Published on",
+    "target": "Container port",
+    "exposureTitle": "Other hosts",
+    "project": "(project {project})",
+    "inProject": "{container} in project {project}",
+    "managed": "by its rule",
+    "describe": "{port}/{protocol} of {container}",
+    "open": "Open",
+    "close": "Close",
+    "openLabel": "Open {port}/{protocol} of {container} to every host",
+    "closeLabel": "Close {port}/{protocol} of {container}",
+    "openTitle": "Open {port}/{protocol} to every host?",
+    "openText": "Every host can then connect to this port of {container}. The rule belongs to {owner} and goes away with it.",
+    "closeTitle": "Close {port}/{protocol}?",
+    "closeText": "The rule of {container} for this port goes: other hosts reach it only through your own rules or as trusted addresses.",
+    "search": "Search ports",
+    "empty": "No published ports",
+    "emptyText": "No running container publishes a port.",
+    "emptyNoDocker": "Docker is not installed on this server.",
+    "firewallOff": "The firewall is off: as Docker does by default, every host reaches the ports containers publish on every address.",
+    "guardReason": {
+      "nft_missing": "The published ports are not guarded: the nft command (package nftables) is missing, so every host reaches them whatever the rules say. Install nftables on the server, then change any rule or turn the firewall on again.",
+      "failed": "The guard of the published ports could not be put in force, so every host reaches them whatever the rules say. The panel tries again; the helper's log says why."
+    },
+    "engine": {
+      "stopped": "Docker is not running: its containers publish no ports now.",
+      "unreachable": "Docker does not answer, so its containers' ports cannot be listed."
+    },
+    "exposure": {
+      "local": "This server only",
+      "off": "Every host",
+      "unguarded": "Every host (not guarded)",
+      "open": "Open",
+      "limited": "Some sources",
+      "closed": "Closed"
+    },
+    "exposureHint": {
+      "local": "Published on a loopback address: other hosts can never reach it.",
+      "off": "The firewall is off, so every host reaches it, as Docker does by default.",
+      "unguarded": "The firewall is on, but its guard of the published ports is not in force: every host reaches it.",
+      "open": "A rule lets every host reach it.",
+      "limited": "Rules let only some sources reach it; trusted addresses reach it too.",
+      "closed": "No rule lets other hosts reach it: only trusted addresses can."
+    }
+  }
 }

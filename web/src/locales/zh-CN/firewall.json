@@ -4,7 +4,8 @@
     "rules": "端口规则",
     "addresses": "地址规则",
     "forwards": "端口转发",
-    "basic": "基础设置"
+    "basic": "基础设置",
+    "docker": "容器"
   },
   "state": {
     "enabled": "已开启",
@@ -42,7 +43,9 @@
     "ssh": "SSH",
     "panel": "面板",
     "stream": "四层代理 {name}",
-    "db": "{engine} 远程访问"
+    "db": "{engine} 远程访问",
+    "dockerContainer": "容器 {name}",
+    "dockerCompose": "Compose 项目 {name}"
   },
   "confirm": {
     "kept": "修改已保存。",
@@ -92,6 +95,10 @@
       },
       "panel": {
         "access": "一次面板访问的修改"
+      },
+      "docker": {
+        "open": "放行的容器端口",
+        "close": "关闭的容器端口"
       }
     },
     "unconfirmedTitle": "变更未确认",
@@ -112,7 +119,9 @@
     "pingBlock": "已禁止 ping",
     "pingAllow": "已允许 ping",
     "enable": "已开启防火墙",
-    "undo": "已撤销：{summary}"
+    "undo": "已撤销：{summary}",
+    "dockerOpen": "已放行 {port}",
+    "dockerClose": "已关闭 {port}"
   },
   "enable": {
     "title": "开启防火墙？",
@@ -261,5 +270,53 @@
   "sshAccessLink": "SSH 对外访问",
   "panelClosed": "面板（{ports}）已对外关闭：只有本机和受信任的地址能访问。可以在面板设置里修改。",
   "panelLimited": "面板（{ports}）只对 {sources} 开放。可以在面板设置里修改。",
-  "panelAccessLink": "面板访问"
+  "panelAccessLink": "面板访问",
+  "docker": {
+    "intro": "防火墙开启时，容器发布的端口服从防火墙：发布到所有地址的端口，只有在规则放行该端口时其他主机才能访问（受信任的地址始终可以，被封禁的地址始终不行）。发布到 127.0.0.1 的端口，其他主机始终无法访问。在这里放行端口，会为该容器（或它所属的 Compose 项目）添加一条规则，随容器一起删除。",
+    "container": "容器",
+    "address": "发布地址",
+    "target": "容器端口",
+    "exposureTitle": "其他主机",
+    "project": "（项目 {project}）",
+    "inProject": "{container}（项目 {project}）",
+    "managed": "由它的规则放行",
+    "describe": "{container} 的 {port}/{protocol}",
+    "open": "放行",
+    "close": "关闭",
+    "openLabel": "对所有主机放行 {container} 的 {port}/{protocol}",
+    "closeLabel": "关闭 {container} 的 {port}/{protocol}",
+    "openTitle": "对所有主机放行 {port}/{protocol}？",
+    "openText": "所有主机都可以连接 {container} 的这个端口。这条规则属于 {owner}，随它一起删除。",
+    "closeTitle": "关闭 {port}/{protocol}？",
+    "closeText": "{container} 为这个端口添加的规则将被删除：其他主机只能通过你自己的规则或作为受信任的地址访问它。",
+    "search": "搜索端口",
+    "empty": "没有发布的端口",
+    "emptyText": "没有正在运行的容器发布端口。",
+    "emptyNoDocker": "此服务器没有安装 Docker。",
+    "firewallOff": "防火墙已关闭：和 Docker 的默认行为一样，容器发布到所有地址的端口，所有主机都能访问。",
+    "guardReason": {
+      "nft_missing": "发布的端口没有受到防护：缺少 nft 命令（nftables 软件包），无论规则如何，所有主机都能访问这些端口。请在服务器上安装 nftables，然后修改任意一条规则或重新开启防火墙。",
+      "failed": "发布端口的防护未能生效，无论规则如何，所有主机都能访问这些端口。面板会再次尝试，原因见 helper 的日志。"
+    },
+    "engine": {
+      "stopped": "Docker 没有运行：它的容器现在没有发布任何端口。",
+      "unreachable": "Docker 没有应答，无法列出容器的端口。"
+    },
+    "exposure": {
+      "local": "仅本机",
+      "off": "所有主机",
+      "unguarded": "所有主机（未防护）",
+      "open": "已放行",
+      "limited": "部分来源",
+      "closed": "已关闭"
+    },
+    "exposureHint": {
+      "local": "发布在回环地址上：其他主机始终无法访问。",
+      "off": "防火墙已关闭，和 Docker 的默认行为一样，所有主机都能访问。",
+      "unguarded": "防火墙已开启，但发布端口的防护没有生效：所有主机都能访问。",
+      "open": "有规则允许所有主机访问。",
+      "limited": "规则只允许部分来源访问；受信任的地址也可以访问。",
+      "closed": "没有规则允许其他主机访问：只有受信任的地址可以。"
+    }
+  }
 }

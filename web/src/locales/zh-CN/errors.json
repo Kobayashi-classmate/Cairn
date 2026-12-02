@@ -370,7 +370,14 @@
       "container_start_failed": "{name} 已创建但没能启动，已将其删除：{message}",
       "image_not_found": "没有镜像 {image}。",
       "image_in_use": "有容器在使用 {image}（{containers}），请先删除这些容器，或强制删除镜像。",
-      "pull_failed": "无法拉取 {image}：{message}"
+      "pull_failed": "无法拉取 {image}：{message}",
+      "port_panel": "端口 {port}/{protocol} 是面板的端口，容器不能发布它。",
+      "port_ssh": "端口 {port}/{protocol} 是 SSH 端口，容器不能发布它。",
+      "port_app_range": "端口 {port}/{protocol} 在 {min}–{max} 内，这个范围留给应用网站使用，容器不能发布它。",
+      "port_app": "端口 {port}/{protocol} 属于应用网站 {site}，容器不能发布它。",
+      "port_stream": "四层代理 {stream} 正在使用端口 {port}/{protocol}，容器不能发布它。",
+      "port_forward": "端口转发正在使用端口 {port}/{protocol}，容器不能发布它。",
+      "port_in_use": "{process} 已经在监听端口 {port}/{protocol}。"
     },
     "file": {
       "root_unavailable": "{root}不可用。",
@@ -423,7 +430,8 @@
       "rollback_failed": "这次修改未能回滚：{detail}。它的规则仍在生效。",
       "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则：{rules}",
       "panel_elsewhere": "有不是面板创建的规则放行了面板端口，在这里限制不会生效。请先删除这些规则：{rules}",
-      "panel_self_block": "你的地址 {address} 将无法再访问面板。请先把它加进允许的地址或受信任的地址，或者在服务器本机上（经 SSH 隧道）做这项修改。"
+      "panel_self_block": "你的地址 {address} 将无法再访问面板。请先把它加进允许的地址或受信任的地址，或者在服务器本机上（经 SSH 隧道）做这项修改。",
+      "docker_not_published": "{container} 没有把端口 {port}/{protocol} 发布到其他主机能访问的地址上。"
     },
     "panel": {
       "port_invalid": "端口 {port} 不能用作面板端口。",
@@ -632,7 +640,14 @@
     "image_not_found": "没有这个镜像。",
     "image_in_use": "有容器在使用这个镜像，请先删除这些容器，或强制删除镜像。",
     "pull_failed": "无法拉取镜像。",
-    "terminal_not_found": "这个容器终端已经关闭。"
+    "terminal_not_found": "这个容器终端已经关闭。",
+    "port_panel": "这是面板的端口，容器不能发布它。",
+    "port_ssh": "这是 SSH 的端口，容器不能发布它。",
+    "port_app_range": "20000–29999 留给应用网站使用，容器不能发布其中的端口。",
+    "port_app": "这个端口属于一个应用网站，容器不能发布它。",
+    "port_stream": "四层代理正在使用这个端口，容器不能发布它。",
+    "port_forward": "端口转发正在使用这个端口，容器不能发布它。",
+    "port_in_use": "已有其他程序在监听这个端口。"
   },
   "file": {
     "root_unavailable": "此位置不可用。",
@@ -723,7 +738,8 @@
     "rollback_failed": "这次修改未能回滚，它的规则仍在生效。",
     "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则。",
     "panel_elsewhere": "有不是面板创建的规则放行了面板端口，在这里限制不会生效。请先删除这些规则。",
-    "panel_self_block": "你自己的地址将无法再访问面板。"
+    "panel_self_block": "你自己的地址将无法再访问面板。",
+    "docker_not_published": "这个容器没有把该端口发布到其他主机能访问的地址上。"
   },
   "panel": {
     "port_invalid": "这个端口不能用作面板端口。",

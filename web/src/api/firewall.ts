@@ -26,7 +26,8 @@ export interface FirewallRule {
   note: string
   /**
    * "" for the user's own rules; "ssh" and "panel" are always allowed;
-   * "stream:<code>" and "db:<engine>" were opened by another feature.
+   * "stream:<code>", "db:<engine>", "docker:container:<name>" and
+   * "docker:compose:<project>" were opened by another feature.
    */
   owner: string
 }
@@ -152,8 +153,74 @@ export interface FirewallView {
   external: string[]
   pending: FirewallPending | null
   lastRollback: FirewallRollback | null
+  /** The guard of the ports containers publish (absent from older servers). */
+  dockerGuard?: DockerGuard
   /** The address the panel sees for this browser. */
   clientIp: string
+}
+
+/**
+ * The guard of the ports containers publish. Docker translates their
+ * connections before the firewall's own rules see them; while the firewall
+ * is on and Docker is on the server, the guard lets other hosts reach a
+ * published port only when the firewall's rules let that port in.
+ */
+export interface DockerGuard {
+  /** Docker is on this server. */
+  docker: boolean
+  /** The guard is in force. */
+  active: boolean
+  /** Why it is not in force while it should be: "nft_missing", "failed". */
+  reason?: string
+  /** It is being brought up to date (Docker came or went). */
+  stale?: boolean
+  /** Rules on record that belong to containers or Compose projects. */
+  owned?: number
+}
+
+/**
+ * What the firewall does with a published port: published on a loopback
+ * address only; the firewall is off (every host reaches it); the guard is
+ * not in force; open to every host; open to some sources; closed (trusted
+ * addresses only).
+ */
+export type DockerExposure = 'local' | 'off' | 'unguarded' | 'open' | 'limited' | 'closed'
+
+/** A port a running container publishes. */
+export interface DockerPort {
+  container: string
+  /** Its Compose project, if any. */
+  project?: string
+  /** The address it is published on ("0.0.0.0", "::", "127.0.0.1"). */
+  hostIp: string
+  hostPort: number
+  containerPort: number
+  protocol: 'tcp' | 'udp'
+  exposure: DockerExposure
+  /** Who the panel's rules for it belong to: "docker:compose:<project>" or "docker:container:<name>". */
+  owner: string
+  /** A rule of the owner lets every host in: closing takes it away. */
+  managed?: boolean
+  /** The rule that lets it in, if any. */
+  rule?: string
+}
+
+/** The engine as the firewall sees it. */
+export type DockerEngineState = 'absent' | 'stopped' | 'unreachable' | 'running'
+
+export interface DockerPorts {
+  /** The firewall is on. */
+  firewall: boolean
+  guard: DockerGuard
+  engine: DockerEngineState
+  ports: DockerPort[]
+}
+
+/** A published port to open or close. */
+export interface DockerPortRequest {
+  container: string
+  port: number
+  protocol: 'tcp' | 'udp'
 }
 
 /** A port a process listens on for other hosts. */
@@ -252,6 +319,23 @@ export function updateForward(id: string, body: ForwardRequest): Promise<ChangeR
 
 export function deleteForward(id: string): Promise<ChangeResult> {
   return api.delete(`/firewall/forwards/${encodeURIComponent(id)}`)
+}
+
+/** The ports running containers publish, with what the firewall does with each. */
+export async function fetchDockerPorts(signal?: AbortSignal): Promise<DockerPorts> {
+  const out = await api.get<DockerPorts>('/firewall/docker', { signal })
+  out.ports ??= []
+  return out
+}
+
+/** Lets every host reach a published port, with a rule of the container's (or its project's). */
+export function openDockerPort(body: DockerPortRequest): Promise<ChangeResult> {
+  return api.post('/firewall/docker/open', body)
+}
+
+/** Takes the container's (or its project's) rule for a published port away. */
+export function closeDockerPort(body: DockerPortRequest): Promise<ChangeResult> {
+  return api.post('/firewall/docker/close', body)
 }
 
 export function setPingBlocked(block: boolean): Promise<ChangeResult> {
