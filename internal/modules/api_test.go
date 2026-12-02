@@ -44,6 +44,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/core"
 	cronmod "github.com/Kobayashi-classmate/Cairn/internal/modules/cron"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/databases"
+	dockermod "github.com/Kobayashi-classmate/Cairn/internal/modules/docker"
 	filesmod "github.com/Kobayashi-classmate/Cairn/internal/modules/files"
 	firewallmod "github.com/Kobayashi-classmate/Cairn/internal/modules/firewall"
 	hostmod "github.com/Kobayashi-classmate/Cairn/internal/modules/host"
@@ -296,6 +297,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		certsMod,
 		&databases.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Log: log, DataDir: dataDir,
 			Backups: backupsMod, Modules: registry},
+		&dockermod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log},
 		filesMod,
 		termMod,
 		cronMod,

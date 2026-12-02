@@ -12,6 +12,7 @@ import {
   Bell,
   Box,
   Clock,
+  Container,
   Database,
   FileText,
   Folder,
@@ -38,6 +39,7 @@ import { useNavStore } from '@/stores/nav'
 const ICONS: Record<string, Component> = {
   apps: Package,
   archive: Archive,
+  container: Container,
   cube: Box,
   database: Database,
   'document-text': FileText,

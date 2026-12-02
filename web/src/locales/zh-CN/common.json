@@ -14,6 +14,7 @@
     "sites": "网站",
     "certs": "证书",
     "databases": "数据库",
+    "docker": "Docker",
     "files": "文件",
     "terminal": "终端",
     "cron": "计划任务",
@@ -208,7 +209,11 @@
     "allowSymlinks": "提供网站自身用户之间的链接",
     "hours": "小时数",
     "title": "侧边栏标题",
-    "tabTitle": "标签页标题"
+    "tabTitle": "标签页标题",
+    "registryMirrors": "镜像加速地址",
+    "logMaxSize": "单个文件大小",
+    "logMaxFiles": "保留文件数",
+    "server": "镜像仓库"
   },
   "boot": {
     "failed": "无法加载面板",
@@ -305,6 +310,11 @@
     "host": {
       "read": "查看系统设置",
       "manage": "修改系统设置、更新和重启"
+    },
+    "docker": {
+      "read": "查看 Docker",
+      "operate": "启停容器和项目",
+      "manage": "管理 Docker（等同 root）"
     }
   },
   "copy": {

@@ -9,6 +9,7 @@
     "runtime": "Language runtimes",
     "database": "Databases",
     "cache": "Caches",
+    "container": "Containers",
     "tool": "Tools"
   },
   "method": {
@@ -258,6 +259,7 @@
       "nginx": "nginx stops serving every site on this server until it is started again.",
       "php": "Every site that uses PHP {line} stops working until PHP-FPM is started again.",
       "database": "Sites and apps that use {name} lose their connection until it is started again.",
+      "container": "Stopping {name} stops every container on this server until it is started again.",
       "other": "{units} stop until they are started again."
     }
   },

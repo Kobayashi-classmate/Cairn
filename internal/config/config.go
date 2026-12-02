@@ -85,7 +85,7 @@ const entryAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
 var entryReserved = []string{
 	"api", "assets", "setup", "login", "welcome", "sites", "certs", "databases", "files", "terminal",
 	"cron", "backups", "logs", "firewall", "ssh", "host", "software", "jobs", "users", "messages", "audit", "settings",
-	"port-moved",
+	"docker", "port-moved",
 }
 
 // Why an entry is refused (EntryError.Rule): the rule names of the API's

@@ -1,0 +1,121 @@
+{
+  "title": "Docker",
+  "tabs": {
+    "engine": "引擎"
+  },
+  "common": {
+    "name": "Docker",
+    "versionLabel": "Docker {version}",
+    "containersRunning": "{total} 个容器中 {running} 个运行中 | {total} 个容器中 {running} 个运行中",
+    "state": {
+      "none": "未安装",
+      "stopped": "已停止",
+      "failed": "出错",
+      "old": "版本过旧",
+      "silent": "无响应",
+      "ready": "运行中"
+    },
+    "notInstalled": {
+      "title": "未安装 Docker",
+      "text": "安装 Docker 引擎后，即可在这台服务器上运行容器和 Compose 项目。Compose 和 Buildx 插件随之安装，容器日志从一开始就会轮转。",
+      "install": "安装 Docker",
+      "installing": "正在安装 Docker…",
+      "noPermission": "请管理员或有软件安装权限的用户在软件页面安装 Docker。"
+    }
+  },
+  "engine": {
+    "notice": {
+      "external": "这个 Docker 不是面板安装的。面板照样可以管理它，但在你于此处保存设置之前，不会改动它的 daemon.json。",
+      "old": "Docker {version}（API {apiVersion}）版本过旧，面板需要 Docker 25 或更高版本（API {minApiVersion}），这里只显示版本。",
+      "failed": "Docker 服务出错。请重新启动；如果再次出错，请查看日志。",
+      "stopped": "Docker 已安装但未运行，它的容器都已停止。",
+      "silent": "Docker 服务在运行，但引擎没有响应。",
+      "daemonJsonInvalid": "{path} 不是有效的 JSON：Docker 无法读取它，修好之前面板也无法修改设置。",
+      "locked": "这台服务器已锁定（关闭了 root 访问）：会让容器拿到主机 root 权限的容器和项目将被拒绝。",
+      "readOnly": "你可以在这里查看 Docker，修改需要管理员。"
+    },
+    "origin": {
+      "system": "系统软件源",
+      "docker": "Docker 官方源",
+      "external": "面板外安装",
+      "repo": "软件源 {repo}"
+    },
+    "status": {
+      "title": "引擎",
+      "state": "状态",
+      "version": "版本",
+      "api": "API {version}",
+      "origin": "安装来源",
+      "line": "版本线 {line}",
+      "packages": "软件包",
+      "containers": "容器",
+      "containersValue": "{total} 个中 {running} 个运行中",
+      "images": "镜像",
+      "storageDriver": "存储驱动",
+      "rootDir": "数据目录",
+      "cgroup": "Cgroup",
+      "cgroupValue": "v{version}，{driver}",
+      "logDriver": "日志驱动",
+      "daemonJson": "配置文件",
+      "daemonJsonMissing": "不存在（使用 Docker 默认设置）",
+      "daemonJsonManaged": "由面板管理",
+      "daemonJsonOther": "面板尚未改动",
+      "warnings": "Docker 的警告"
+    },
+    "service": {
+      "start": "启动",
+      "stop": "停止",
+      "restart": "重启",
+      "stopTitle": "停止 Docker？",
+      "stopText": "Docker 会连同它的 socket 一起停止，正在运行的 {containers} 个容器也会停止，直到再次启动 Docker。 | Docker 会连同它的 socket 一起停止，正在运行的 {containers} 个容器也会停止，直到再次启动 Docker。",
+      "restartTitle": "重启 Docker？",
+      "restartText": "未开启实时恢复时，正在运行的 {containers} 个容器会随之重启。 | 未开启实时恢复时，正在运行的 {containers} 个容器会随之重启。"
+    },
+    "settings": {
+      "title": "设置",
+      "description": "保存在 {path} 中，文件里的其他设置保持不变。",
+      "mirrorsPlaceholder": "https://mirror.example.com",
+      "mirrorsHint": "Docker Hub 镜像加速地址（https），按顺序使用。面板不内置任何地址，请填写你信任的地址，最多 10 个。",
+      "mirrorsTooMany": "最多 {max} 个加速地址。",
+      "mirrorInvalid": "每个加速地址都必须是 https:// 地址，且不能带用户名、查询参数或片段。",
+      "mirrorTwice": "有加速地址重复了。",
+      "rotate": "轮转容器日志",
+      "rotateHint": "把日志写入文件的容器，其日志按这个大小切分，只保留最新的几个文件。",
+      "unitLabel": "单位",
+      "unit": {
+        "k": "KB",
+        "m": "MB",
+        "g": "GB"
+      },
+      "sizeInvalid": "请输入 1 到 99999 之间的整数。",
+      "filesInvalid": "请输入 1 到 {max} 之间的整数。",
+      "liveRestore": "Docker 重启时保持容器运行",
+      "liveRestoreHint": "实时恢复（live-restore）：更新或重启 Docker 时，正在运行的容器不受影响。",
+      "save": "保存",
+      "saveRestart": "保存并重启",
+      "saveTitle": "保存 Docker 设置？",
+      "saveText": "Docker 会重启以读取新设置；未开启实时恢复时，正在运行的容器也会重启。如果 Docker 用新设置无法启动，会放回原来的文件。",
+      "saveTextStopped": "Docker 未运行，启动时会读取新设置。",
+      "externalHint": "保存后，面板将开始管理这个 daemon.json。"
+    },
+    "registries": {
+      "title": "镜像仓库登录",
+      "description": "用于从私有仓库拉取镜像。凭据保存在服务器上，只有 root 可读；密码保存后不再显示。",
+      "empty": "没有仓库登录",
+      "emptyText": "拉取公开镜像不需要登录。",
+      "as": "用户 {username}",
+      "add": "登录",
+      "needsEngine": "Docker 必须在运行，由它向仓库核对登录信息。",
+      "loginTitle": "登录镜像仓库",
+      "loginDescription": "Docker 先向仓库核对登录信息，通过后面板才保存。",
+      "serverHint": "Docker Hub 填 docker.io，其他仓库填地址（主机或 主机:端口）。",
+      "passwordHint": "密码或访问令牌。",
+      "submit": "登录",
+      "loggedIn": "已登录 {server}。",
+      "logout": "退出登录",
+      "logoutTitle": "退出 {server} 的登录？",
+      "logoutText": "面板将删除这个登录，之后从该仓库拉取镜像时不再带登录信息。",
+      "loggedOut": "已退出 {server} 的登录。"
+    }
+  }
+}

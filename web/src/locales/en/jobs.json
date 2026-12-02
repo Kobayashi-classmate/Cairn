@@ -65,6 +65,10 @@
     "redis": {
       "config": "Change the Redis settings"
     },
+    "docker": {
+      "settings": "Change Docker's settings",
+      "service": "Control Docker's service"
+    },
     "file": {
       "copy": "Copy {path} to {dest}",
       "move": "Move {path} to {dest}",
@@ -188,6 +192,10 @@
       "dump": "Create a dump",
       "restore": "Restore a dump"
     },
+    "docker": {
+      "settings": "Change Docker's settings",
+      "service": "Control Docker's service"
+    },
     "file": {
       "copy": "Copy files",
       "move": "Move files",
@@ -296,6 +304,13 @@
         "stop": "Stop {name} {line}",
         "restart": "Restart {name} {line}",
         "reload": "Reload {name} {line}"
+      }
+    },
+    "docker": {
+      "service": {
+        "start": "Start Docker",
+        "stop": "Stop Docker",
+        "restart": "Restart Docker"
       }
     }
   }

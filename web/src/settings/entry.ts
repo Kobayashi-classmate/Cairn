@@ -23,7 +23,7 @@ export const ENTRY_HOURS_MAX = 720
 const RESERVED = new Set([
   'api', 'assets', 'setup', 'login', 'welcome', 'sites', 'certs', 'databases', 'files', 'terminal',
   'cron', 'backups', 'logs', 'firewall', 'ssh', 'host', 'software', 'jobs', 'users', 'messages', 'audit', 'settings',
-  'port-moved',
+  'docker', 'port-moved',
 ])
 
 /** Why a path is refused (the server's validation rule), or null when it is fine. */

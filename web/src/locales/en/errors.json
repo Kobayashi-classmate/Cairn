@@ -330,6 +330,15 @@
     "redis": {
       "key_not_found": "The key {key} does not exist (it may have expired)."
     },
+    "docker": {
+      "unsupported": "Docker {version} (API {apiVersion}) is too old for the panel, which needs Docker 25 or later (API {minApiVersion}).",
+      "engine_error": "Docker refused the request ({status}): {message}",
+      "service_failed": "{unit} could not be started, stopped or restarted.",
+      "daemon_json_invalid": "{path} is not a JSON object ({detail}): fix it first. Nothing was changed.",
+      "log_driver": "Docker logs with the {driver} driver, which does not write files that could be rotated. Nothing was changed.",
+      "login_failed": "{server} refused the login, or could not be reached ({status}): {message}",
+      "registry_unknown": "No login is saved for {server}."
+    },
     "file": {
       "root_unavailable": "{root} is not available.",
       "exists": "{path} already exists.",
@@ -517,6 +526,25 @@
     "password_required": "Redis needs a password while other hosts can connect to it: set one before allowing remote access, and allow local access only before removing it.",
     "command_failed": "Redis refused the command.",
     "key_not_found": "The key does not exist (it may have expired)."
+  },
+  "docker": {
+    "not_installed": "Docker is not installed on this server.",
+    "unreachable": "Docker does not answer: start it on the engine tab of the Docker page.",
+    "unsupported": "This Docker is too old for the panel, which needs Docker 25 or later.",
+    "engine_error": "Docker refused the request.",
+    "no_systemd": "Docker's service cannot be managed here: the system does not run systemd.",
+    "no_service": "There is no docker.service on this server (Docker was installed another way, as a snap perhaps): the panel cannot start or stop it.",
+    "service_failed": "Docker's service could not be started, stopped or restarted.",
+    "no_dockerd": "dockerd was not found, so the new settings cannot be checked; nothing was changed.",
+    "daemon_json_invalid": "/etc/docker/daemon.json is not a JSON object: fix it first. Nothing was changed.",
+    "log_driver": "Docker logs with a driver that does not write files, which cannot be rotated. Nothing was changed.",
+    "settings_invalid": "Docker refused the new settings; nothing was changed.",
+    "restart_failed": "Docker did not start with the new settings; the previous daemon.json was put back and Docker runs with it.",
+    "restore_failed": "Docker did not start with the new settings, and putting the previous daemon.json back failed too. Check the file and the service now.",
+    "restore_not_running": "Docker did not start with the new settings; the previous daemon.json was put back, but Docker did not start with it either. Check the service now.",
+    "login_failed": "The registry refused the login, or could not be reached.",
+    "registry_unknown": "No login is saved for this registry.",
+    "locked": "This server is locked: what was asked for would give root on the host."
   },
   "file": {
     "root_unavailable": "This location is not available.",

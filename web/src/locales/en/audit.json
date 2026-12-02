@@ -33,6 +33,7 @@
     "stream": "Layer-4 proxies",
     "db": "Databases",
     "redis": "Redis",
+    "docker": "Docker",
     "file": "Files",
     "files": "Full-disk access",
     "terminal": "Terminal",
@@ -192,6 +193,12 @@
       "password_reveal": "Viewed the Redis password",
       "delete": "Deleted Redis keys from db{db}",
       "ttl": "Changed the expiry of Redis key {key} (db{db})"
+    },
+    "docker": {
+      "settings": "Changed Docker's settings",
+      "service": "Controlled Docker's service",
+      "registry_login": "Logged in to registry {server} as {username}",
+      "registry_logout": "Logged out of registry {server}"
     },
     "file": {
       "copy": "Copied {path} to {dest}",
@@ -417,6 +424,13 @@
     "cert": {
       "panel_self_signed": {
         "host": "Regenerated the panel's self-signed certificate, named after the host ({name})"
+      }
+    },
+    "docker": {
+      "service": {
+        "start": "Started Docker",
+        "stop": "Stopped Docker",
+        "restart": "Restarted Docker"
       }
     }
   },

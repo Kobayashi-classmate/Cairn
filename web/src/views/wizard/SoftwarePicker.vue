@@ -47,7 +47,7 @@ const { t, te } = useI18n()
 /** From this many offered software on, the catalog list gets a search field. */
 const SEARCH_FROM = 10
 /** Order of the catalog's categories; unknown ones follow. */
-const CATEGORY_ORDER = ['web', 'runtime', 'database', 'cache', 'tool']
+const CATEGORY_ORDER = ['web', 'runtime', 'database', 'cache', 'container', 'tool']
 
 /** The whole catalog by id: installed lines count even where they can no longer be installed. */
 const byId = computed(() => new Map(props.catalog.software.map((e) => [e.id, e])))

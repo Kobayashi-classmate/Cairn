@@ -33,6 +33,7 @@
     "stream": "四层代理",
     "db": "数据库",
     "redis": "Redis",
+    "docker": "Docker",
     "file": "文件",
     "files": "全盘访问",
     "terminal": "终端",
@@ -192,6 +193,12 @@
       "password_reveal": "查看了 Redis 密码",
       "delete": "从 db{db} 删除了 Redis 键",
       "ttl": "修改了 Redis 键 {key} 的过期时间（db{db}）"
+    },
+    "docker": {
+      "settings": "修改了 Docker 设置",
+      "service": "控制了 Docker 服务",
+      "registry_login": "以 {username} 登录了镜像仓库 {server}",
+      "registry_logout": "退出了镜像仓库 {server} 的登录"
     },
     "file": {
       "copy": "将 {path} 复制到了 {dest}",
@@ -417,6 +424,13 @@
     "cert": {
       "panel_self_signed": {
         "host": "重新生成了面板的自签名证书，以主机名 {name} 命名"
+      }
+    },
+    "docker": {
+      "service": {
+        "start": "启动了 Docker",
+        "stop": "停止了 Docker",
+        "restart": "重启了 Docker"
       }
     }
   },

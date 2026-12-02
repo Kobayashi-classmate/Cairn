@@ -330,6 +330,15 @@
     "redis": {
       "key_not_found": "键 {key} 不存在（可能已过期）。"
     },
+    "docker": {
+      "unsupported": "Docker {version}（API {apiVersion}）版本过旧，面板需要 Docker 25 或更高版本（API {minApiVersion}）。",
+      "engine_error": "Docker 拒绝了这个请求（{status}）：{message}",
+      "service_failed": "{unit} 无法启动、停止或重启。",
+      "daemon_json_invalid": "{path} 不是 JSON 对象（{detail}），请先修好它。未做任何更改。",
+      "log_driver": "Docker 使用 {driver} 日志驱动，它不写可轮转的文件。未做任何更改。",
+      "login_failed": "{server} 拒绝了登录，或者无法连接（{status}）：{message}",
+      "registry_unknown": "没有保存 {server} 的登录。"
+    },
     "file": {
       "root_unavailable": "{root}不可用。",
       "exists": "{path} 已存在。",
@@ -517,6 +526,25 @@
     "password_required": "其他主机可以连接 Redis 时必须设置密码：请先设置密码再允许远程访问，移除密码前请先改为仅本机访问。",
     "command_failed": "Redis 拒绝了该命令。",
     "key_not_found": "该键不存在（可能已过期）。"
+  },
+  "docker": {
+    "not_installed": "这台服务器上没有安装 Docker。",
+    "unreachable": "Docker 没有响应，请在 Docker 页面的“引擎”中启动它。",
+    "unsupported": "这个 Docker 版本过旧，面板需要 Docker 25 或更高版本。",
+    "engine_error": "Docker 拒绝了这个请求。",
+    "no_systemd": "这个系统没有运行 systemd，无法管理 Docker 服务。",
+    "no_service": "这台服务器上没有 docker.service（Docker 可能是以 snap 等其他方式安装的），面板无法启动或停止它。",
+    "service_failed": "Docker 服务无法启动、停止或重启。",
+    "no_dockerd": "找不到 dockerd，无法检查新设置，未做任何更改。",
+    "daemon_json_invalid": "/etc/docker/daemon.json 不是 JSON 对象，请先修好它。未做任何更改。",
+    "log_driver": "Docker 使用的日志驱动不写文件，无法轮转。未做任何更改。",
+    "settings_invalid": "Docker 拒绝了新设置，未做任何更改。",
+    "restart_failed": "Docker 用新设置无法启动，已放回原来的 daemon.json，Docker 正以原设置运行。",
+    "restore_failed": "Docker 用新设置无法启动，而且放回原来的 daemon.json 也失败了。请立即检查该文件和服务。",
+    "restore_not_running": "Docker 用新设置无法启动，已放回原来的 daemon.json，但 Docker 用它也没能启动。请立即检查服务。",
+    "login_failed": "镜像仓库拒绝了登录，或者无法连接。",
+    "registry_unknown": "没有保存这个镜像仓库的登录。",
+    "locked": "这台服务器已锁定：所请求的操作会让容器拿到主机的 root 权限。"
   },
   "file": {
     "root_unavailable": "此位置不可用。",

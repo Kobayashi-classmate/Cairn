@@ -1,0 +1,121 @@
+{
+  "title": "Docker",
+  "tabs": {
+    "engine": "Engine"
+  },
+  "common": {
+    "name": "Docker",
+    "versionLabel": "Docker {version}",
+    "containersRunning": "{running} of {total} container running | {running} of {total} containers running",
+    "state": {
+      "none": "Not installed",
+      "stopped": "Stopped",
+      "failed": "Failed",
+      "old": "Too old for the panel",
+      "silent": "Not answering",
+      "ready": "Running"
+    },
+    "notInstalled": {
+      "title": "Docker is not installed",
+      "text": "Install Docker Engine to run containers and Compose projects on this server. The Compose and Buildx plugins come with it, and container logs are rotated from the start.",
+      "install": "Install Docker",
+      "installing": "Installing Docker…",
+      "noPermission": "Ask an administrator, or someone who may install software, to install Docker on the software page."
+    }
+  },
+  "engine": {
+    "notice": {
+      "external": "This Docker was installed outside the panel. The panel manages it all the same, but leaves its daemon.json alone until you save the settings here.",
+      "old": "Docker {version} (API {apiVersion}) is too old for the panel, which needs Docker 25 or later (API {minApiVersion}). Only its version is shown.",
+      "failed": "Docker's service failed. Start it again, and check the logs if it fails once more.",
+      "stopped": "Docker is installed but not running: its containers are stopped.",
+      "silent": "Docker's service runs, but the engine does not answer.",
+      "daemonJsonInvalid": "{path} is not valid JSON: Docker cannot read it, and the panel cannot change its settings until it is fixed.",
+      "locked": "This server is locked (root access is off): containers and projects that would give root on the host are refused.",
+      "readOnly": "You can view Docker here; changes are for administrators."
+    },
+    "origin": {
+      "system": "System repositories",
+      "docker": "Docker's repository",
+      "external": "Outside the panel",
+      "repo": "Repository {repo}"
+    },
+    "status": {
+      "title": "Engine",
+      "state": "State",
+      "version": "Version",
+      "api": "API {version}",
+      "origin": "Installed from",
+      "line": "line {line}",
+      "packages": "Packages",
+      "containers": "Containers",
+      "containersValue": "{running} of {total} running",
+      "images": "Images",
+      "storageDriver": "Storage driver",
+      "rootDir": "Data directory",
+      "cgroup": "Cgroup",
+      "cgroupValue": "v{version}, {driver}",
+      "logDriver": "Log driver",
+      "daemonJson": "Configuration",
+      "daemonJsonMissing": "not there (Docker's defaults)",
+      "daemonJsonManaged": "managed by the panel",
+      "daemonJsonOther": "not changed by the panel so far",
+      "warnings": "Docker warns"
+    },
+    "service": {
+      "start": "Start",
+      "stop": "Stop",
+      "restart": "Restart",
+      "stopTitle": "Stop Docker?",
+      "stopText": "Docker stops with its socket. Its running container stops with it, until Docker is started again. | Docker stops with its socket. Its {containers} running containers stop with it, until Docker is started again.",
+      "restartTitle": "Restart Docker?",
+      "restartText": "Without live restore, its running container restarts with it. | Without live restore, its {containers} running containers restart with it."
+    },
+    "settings": {
+      "title": "Settings",
+      "description": "Kept in {path}, whose other settings stay as they are.",
+      "mirrorsPlaceholder": "https://mirror.example.com",
+      "mirrorsHint": "Docker Hub mirrors (https), tried in order. None is built in: add those you trust. Up to 10.",
+      "mirrorsTooMany": "At most {max} mirrors.",
+      "mirrorInvalid": "Each mirror must be an https:// address without a user, a query or a fragment.",
+      "mirrorTwice": "A mirror is listed twice.",
+      "rotate": "Rotate container logs",
+      "rotateHint": "Logs of containers that write them to files are cut into files of this size; only the newest are kept.",
+      "unitLabel": "Unit",
+      "unit": {
+        "k": "KB",
+        "m": "MB",
+        "g": "GB"
+      },
+      "sizeInvalid": "Enter a whole number from 1 to 99999.",
+      "filesInvalid": "Enter a whole number from 1 to {max}.",
+      "liveRestore": "Keep containers running while Docker restarts",
+      "liveRestoreHint": "Live restore: updates and restarts of Docker leave running containers alone.",
+      "save": "Save",
+      "saveRestart": "Save and restart",
+      "saveTitle": "Save Docker's settings?",
+      "saveText": "Docker restarts to read them; without live restore its running containers restart too. If it does not start with them, the previous file is put back.",
+      "saveTextStopped": "Docker is not running: it reads them when it starts.",
+      "externalHint": "Saving makes the panel manage this daemon.json from now on."
+    },
+    "registries": {
+      "title": "Registry logins",
+      "description": "Used to pull images from private registries. Kept on the server for root only; passwords are never shown again.",
+      "empty": "No registry logins",
+      "emptyText": "Public images need none.",
+      "as": "as {username}",
+      "add": "Log in",
+      "needsEngine": "Docker must run: it checks the login with the registry.",
+      "loginTitle": "Log in to a registry",
+      "loginDescription": "Docker checks the login with the registry before the panel keeps it.",
+      "serverHint": "docker.io for Docker Hub, or the registry's address (host or host:port).",
+      "passwordHint": "A password or an access token.",
+      "submit": "Log in",
+      "loggedIn": "Logged in to {server}.",
+      "logout": "Log out",
+      "logoutTitle": "Log out of {server}?",
+      "logoutText": "The panel forgets this login; images from this registry are then pulled without one.",
+      "loggedOut": "Logged out of {server}."
+    }
+  }
+}

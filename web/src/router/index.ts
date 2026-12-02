@@ -101,6 +101,12 @@ const routes: RouteRecordRaw[] = [
         meta: { titleKey: 'databases.title', navKey: 'databases', permission: 'databases.read' },
       },
       {
+        path: 'docker',
+        name: 'docker',
+        component: () => import('@/views/DockerView.vue'),
+        meta: { titleKey: 'docker.title', navKey: 'docker', permission: 'docker.read' },
+      },
+      {
         path: 'files',
         name: 'files',
         component: () => import('@/views/FilesView.vue'),

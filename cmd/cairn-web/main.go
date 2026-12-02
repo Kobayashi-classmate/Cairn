@@ -42,6 +42,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/core"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/cron"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/databases"
+	dockermod "github.com/Kobayashi-classmate/Cairn/internal/modules/docker"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/files"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/firewall"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/host"
@@ -201,6 +202,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		certsMod,
 		&databases.Module{Jobs: jobManager, Helper: helper, DB: db, Box: box, Log: log, DataDir: cfg.Paths.DataDir,
 			Backups: backupsMod, Modules: registry},
+		&dockermod.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log},
 		filesMod,
 		termMod,
 		cronMod,

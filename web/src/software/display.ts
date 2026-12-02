@@ -3,7 +3,7 @@
 // How software, its lines and their services are shown: page tabs, line
 // states with their tones, sources and the drawer address of a line.
 import type { Component } from 'vue'
-import { Boxes, Code, Database, Globe, Wrench, Zap } from '@lucide/vue'
+import { Boxes, Code, Container, Database, Globe, Wrench, Zap } from '@lucide/vue'
 import {
   isAvailable,
   isEndOfLifeInstalled,
@@ -36,7 +36,7 @@ export function inTab(entry: SoftwareEntry, tab: SoftwareTab): boolean {
   }
 }
 
-const CATEGORY_ICON: Record<string, Component> = { web: Globe, runtime: Code, database: Database, cache: Zap, tool: Wrench }
+const CATEGORY_ICON: Record<string, Component> = { web: Globe, runtime: Code, database: Database, cache: Zap, container: Container, tool: Wrench }
 
 export function categoryIcon(category: string): Component {
   return CATEGORY_ICON[category] ?? Boxes

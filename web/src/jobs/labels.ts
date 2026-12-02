@@ -23,6 +23,7 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
   switch (kind) {
     case 'db.service':
     case 'software.service':
+    case 'docker.service':
       return typeof params.action === 'string' && /^[a-z]+$/.test(params.action) ? params.action : null
     case 'db.remote':
     case 'settings.step_up':

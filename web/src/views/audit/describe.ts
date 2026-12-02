@@ -23,6 +23,7 @@ export const AUDIT_CATEGORIES = [
   'stream',
   'db',
   'redis',
+  'docker',
   'file',
   'files',
   'terminal',

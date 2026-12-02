@@ -40,6 +40,9 @@ export type KnownPermission =
   | 'ssh.manage'
   | 'host.read'
   | 'host.manage'
+  | 'docker.read'
+  | 'docker.operate'
+  | 'docker.manage'
 
 /**
  * A permission name. Modules define their own at startup, so any string the

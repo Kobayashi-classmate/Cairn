@@ -28,6 +28,7 @@ function stopConsequence(entry: SoftwareEntry, offer: Offer): string {
   if (entry.category === 'database' || entry.category === 'cache') {
     return t('software.service.stopText.database', { name: entry.name })
   }
+  if (entry.category === 'container') return t('software.service.stopText.container', { name: entry.name })
   const units = (offer.units ?? []).map((unit) => unit.name).join(', ')
   return t('software.service.stopText.other', { units })
 }
