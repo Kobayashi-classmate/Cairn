@@ -9,7 +9,9 @@
 // server's C library counts them (emoji take two cells). The server
 // also ends sessions itself, for example when the account's role or
 // password changes: the terminal then shows that it ended.
-// Loaded on demand, so xterm.js stays out of the main bundle.
+// Loaded on demand, so xterm.js stays out of the main bundle. The Docker
+// page's container terminals use it too, with their own addresses
+// (`socketUrl`, `sessionExists`).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Terminal } from '@xterm/xterm'
@@ -23,7 +25,20 @@ import { useThemeStore } from '@/stores/theme'
 import { schemeMinimumContrast, schemeTheme } from '@/terminal/schemes'
 import { TERMINAL_FONT } from '@/terminal/theme'
 
-const props = defineProps<{ sessionId: string; active: boolean }>()
+const props = withDefaults(
+  defineProps<{
+    sessionId: string
+    active: boolean
+    /** The WebSocket address of a session, with a new ticket (a web terminal's by default). */
+    socketUrl?: (id: string) => Promise<string>
+    /** Whether the server still lists the session (a web terminal's by default). */
+    sessionExists?: (id: string) => Promise<boolean>
+  }>(),
+  {
+    socketUrl: termSocketUrl,
+    sessionExists: async (id: string) => (await fetchTermSessions()).some((session) => session.id === id),
+  },
+)
 const emit = defineEmits<{ status: [status: TermConnection] }>()
 
 const { t } = useI18n()
@@ -103,7 +118,7 @@ async function connect() {
   let url: string
   try {
     // Every connection takes a new one-time ticket.
-    url = await termSocketUrl(props.sessionId)
+    url = await props.socketUrl(props.sessionId)
   } catch (err) {
     if (disposed || status.value === 'ended') return
     // Signed out (the sign-in page follows a 401 by itself) or not allowed.
@@ -162,8 +177,7 @@ function scheduleReconnect() {
     if (disposed) return
     try {
       // Reconnect only while the session exists; otherwise it has ended.
-      const sessions = await fetchTermSessions()
-      if (!sessions.some((session) => session.id === props.sessionId) || refused >= MAX_REFUSED) {
+      if (!(await props.sessionExists(props.sessionId)) || refused >= MAX_REFUSED) {
         ended()
         return
       }
