@@ -96,29 +96,37 @@ const dockerSysctlConf = "/etc/sysctl.d/60-cairn-docker.conf"
 // version. Debian's and Ubuntu's kernels always have the module. When it
 // cannot tell (a kernel the RPM database does not know), Docker's
 // default stays.
-func (d *Docker) iptablesCompat(ctx context.Context) bool {
+func (d *Docker) iptablesCompat(ctx context.Context) (bool, string) {
 	if _, err := os.Stat(filepath.Join(d.Root, xtAddrtypeLoaded)); err == nil { //nolint:gosec // G703: a fixed path below the test root.
-		return true
+		return true, "xt_addrtype is loaded"
 	}
 	if d.Root != "" || d.Software == nil || d.Software.Manager != "dnf" {
-		return iptablesCompatFiles(d.Root)
+		return iptablesCompatFiles(d.Root), "the kernel's module lists"
 	}
 	rel, err := os.ReadFile(osReleasePath)
 	if err != nil {
-		return true
+		return true, "the running kernel is unknown"
 	}
 	running := strings.TrimSpace(string(rel))
-	if _, err := queryCommand(ctx, "rpm", "-q", "--whatprovides", "kernel-core-uname-r = "+running); err != nil {
-		d.Log.Warn("docker: the running kernel is not in the RPM database; Docker keeps its iptables rules", "kernel", running)
-		return true
+	if out, err := queryCommand(ctx, "rpm", "-q", "--whatprovides", "kernel-core-uname-r = "+running); err != nil {
+		return true, "the RPM database does not know the running kernel " + running + ": " + strings.TrimSpace(out+" "+errText(err))
 	}
 	out, _ := queryCommand(ctx, "rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}\\n", "--whatprovides", "kmod(xt_addrtype.ko)")
 	for _, l := range strings.Split(out, "\n") {
 		if strings.TrimSpace(l) == running {
-			return true
+			return true, "the packages of the running kernel " + running + " provide xt_addrtype"
 		}
 	}
-	return false
+	return false, "no package of the running kernel " + running + " provides xt_addrtype (EL 10 has it in kernel-modules-extra)"
+}
+
+// errText is an error's text, with a command's standard error.
+func errText(err error) string {
+	var ee *execx.ExitError
+	if errors.As(err, &ee) {
+		return err.Error() + " " + strings.TrimSpace(ee.Stderr)
+	}
+	return err.Error()
 }
 
 // xtAddrtypeLoaded is there while the module is loaded, osReleasePath
@@ -544,7 +552,13 @@ func (d *Docker) setManaged() error {
 // daemon.json was there before the panel and stays as it is.
 func (d *Docker) Installed(ctx context.Context, log io.Writer) {
 	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(log, format, a...) }
-	nft := !d.iptablesCompat(ctx)
+	compat, why := d.iptablesCompat(ctx)
+	nft := !compat
+	if nft {
+		logf("Docker's firewall rules: nftables (%s).\n", why)
+	} else {
+		logf("Docker's firewall rules: iptables, Docker's default (%s).\n", why)
+	}
 	_, _, err := readConfFile(d.Root, daemonJSONPath, daemonJSONMax)
 	switch {
 	case err == nil:

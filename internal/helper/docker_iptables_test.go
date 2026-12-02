@@ -58,7 +58,7 @@ func TestDockerIptablesCompatRPM(t *testing.T) {
 		{"a kernel the RPM database does not know", false, "", true},
 	} {
 		known, providers = tc.known, tc.providers
-		if got := d.iptablesCompat(context.Background()); got != tc.want {
+		if got, why := d.iptablesCompat(context.Background()); got != tc.want || why == "" {
 			t.Errorf("%s: %v", tc.name, got)
 		}
 	}
@@ -68,7 +68,7 @@ func TestDockerIptablesCompatRPM(t *testing.T) {
 	}
 	calls = nil
 	known, providers = true, ""
-	if !d.iptablesCompat(context.Background()) || calls != nil {
+	if ok, _ := d.iptablesCompat(context.Background()); !ok || calls != nil {
 		t.Fatalf("loaded: %v", calls)
 	}
 	// Debian and Ubuntu: their kernels have it; the RPM database is not
@@ -77,7 +77,7 @@ func TestDockerIptablesCompatRPM(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Software.Manager = "apt"
-	if !d.iptablesCompat(context.Background()) || calls != nil {
+	if ok, _ := d.iptablesCompat(context.Background()); !ok || calls != nil {
 		t.Fatalf("apt: %v", calls)
 	}
 }
