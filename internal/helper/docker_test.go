@@ -236,6 +236,11 @@ func TestDockerStatus(t *testing.T) {
 	if st = e.status(t); st.Reachable || st.Service != helperapi.DockerServiceFailed {
 		t.Fatalf("failed: %+v", st)
 	}
+	// Starting, and answering already: it runs.
+	e.units("activating", "active")
+	if st = e.status(t); !st.Reachable || st.Service != helperapi.DockerServiceRunning {
+		t.Fatalf("activating: %+v", st)
+	}
 
 	// Too old: its version only.
 	e.units("active", "active")

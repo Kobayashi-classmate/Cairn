@@ -333,6 +333,11 @@ func (d *Docker) Status(ctx context.Context) (helperapi.DockerStatus, error) {
 	st.Settings = settingsOf(raw)
 	if ask {
 		d.ask(ctx, &st)
+		// Starting, it answers before systemd counts it as started: it
+		// runs, and the page offers to stop it, not to start it.
+		if service, ok := units[dockerUnit]; ok && service == "activating" && st.Reachable {
+			st.Service = helperapi.DockerServiceRunning
+		}
 	}
 	if st.Origin == "" && (st.Installed || st.Reachable) {
 		st.Origin = helperapi.DockerOriginExternal
