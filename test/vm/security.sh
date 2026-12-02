@@ -57,8 +57,16 @@ fail() {
 # immutable; a masked reboot.target): set when the section changes it,
 # cleared when the section has put it back itself.
 undo=""
+# A command that fails where nothing checks it ends the script (set -e)
+# without a FAIL line: remember which one, and say so on the way out.
+set -E
+stopped_at=""
+trap 'stopped_at="line $LINENO: $BASH_COMMAND"' ERR
 on_exit() {
-	local u=$undo
+	local st=$? u=$undo
+	if [ "$st" != 0 ] && [ -n "$stopped_at" ]; then
+		printf 'FAIL: stopped (exit %s) at %s\n' "$st" "$stopped_at" >&2
+	fi
 	undo=""
 	[ -n "$u" ] || return 0
 	printf -- '--- putting back: %s\n' "$u" >&2
@@ -1328,10 +1336,10 @@ confirm_move() {
 		rm -f /root/probe-move-jar
 		[ -z "$entry" ] || ip netns exec cairn-probe curl -sk -m 10 --interface "$4" -c /root/probe-move-jar -o /dev/null "https://10.99.0.1:$1/$entry" || true
 		r=$(ip netns exec cairn-probe curl -sk -m 10 --interface "$4" -b /root/probe-move-jar -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
-			"https://10.99.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}")
+			"https://10.99.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}") || r="curl exit $?: $r"
 	else
 		r=$(curl -sk -m 10 -b "$jar" -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
-			"https://127.0.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}")
+			"https://127.0.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}") || r="curl exit $?: $r"
 	fi
 	[ "$r" = '{}' ] || fail "confirming the move to $1: $r"
 }
