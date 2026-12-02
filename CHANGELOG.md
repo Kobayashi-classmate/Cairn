@@ -8,6 +8,8 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ## [Unreleased]
 
+## [0.1.0-rc.3] - 2026-12-02
+
 ### Added
 
 - Administrators set how many hours (1 to 720) a browser keeps access through
