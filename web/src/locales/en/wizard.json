@@ -89,11 +89,19 @@
   },
   "confirm": {
     "title": "Check and start",
+    "titleFinish": "Check and finish",
     "estimate": "Estimate",
     "start": "Start installation",
     "endOfLife": "Upstream support for {name} {line} ended on {date}: it no longer gets security fixes. It is installed because you chose it.",
     "endOfLifeUndated": "Upstream support for {name} {line} has ended: it no longer gets security fixes. It is installed because you chose it.",
     "firewall": "The firewall is turned on first, then the installation starts."
+  },
+  "address": {
+    "title": "Save the panel's address",
+    "why": "The panel answers only browsers that opened this address first. Bookmark it or save it in your password manager now: the page cannot do that for you, and the address bar will show only the server's address.",
+    "hours": "This browser keeps access for {hours} hour; after that, and in any other browser, open this address again. | This browser keeps access for {hours} hours; after that, and in any other browser, open this address again.",
+    "lost": "If you lose it, run “sudo cairn panel-url” on the server.",
+    "saved": "I have saved the panel address"
   },
   "start": {
     "title": "Installation started",

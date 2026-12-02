@@ -16,7 +16,7 @@ import {
   type SoftwareCatalog,
   type Suite,
 } from '@/api/software'
-import { setStepUp } from '@/api/settings'
+import { fetchEntry, setStepUp, type EntrySettings } from '@/api/settings'
 import { fetchSites } from '@/api/sites'
 import { saveWizardState, type WizardState } from '@/api/wizard'
 import CairnLogo from '@/components/common/CairnLogo.vue'
@@ -37,6 +37,7 @@ import { errorMessage, errorText } from '@/i18n/errors'
 import { formatIsoDate, formatPercent } from '@/i18n/format'
 import { isFinalState, jobStateLabel } from '@/jobs/labels'
 import { jobTone } from '@/views/jobs/labels'
+import EntryReminder from '@/views/wizard/EntryReminder.vue'
 import FirewallOutcome from '@/views/wizard/FirewallOutcome.vue'
 import FirewallPlanList from '@/views/wizard/FirewallPlanList.vue'
 import SoftwarePicker from '@/views/wizard/SoftwarePicker.vue'
@@ -171,14 +172,15 @@ function fromSoftware() {
   else toConfirm()
 }
 
-/** Nothing to install: the firewall step still comes, or the wizard is done. */
+/**
+ * Nothing to install: the firewall step still comes, or the confirm step
+ * with the panel's address, or the wizard is done.
+ */
 function installNothing() {
-  if (!firewallOffered) {
-    void leave('done')
-    return
-  }
   picked.value = []
-  toFirewall()
+  if (firewallOffered) toFirewall()
+  else if (remindAddress.value) toConfirm()
+  else void leave('done')
 }
 
 // ---- Step 3: firewall ----------------------------------------------------
@@ -226,17 +228,39 @@ watch(webPorts, () => {
 const firewallLeft = computed(() => firewall.willSwitchOn.value && firewallPhase.value === 'idle')
 
 /**
- * On from the firewall step: to confirming the installation, or, with
- * nothing to install, the firewall is turned on here (the outcome shows
- * in this step) or the wizard is done.
+ * On from the firewall step: to confirming the installation or the panel's
+ * address, or, with neither, the firewall is turned on here (the outcome
+ * shows in this step) or the wizard is done.
  */
 function fromFirewall() {
-  if (items.value.length > 0) toConfirm()
+  if (items.value.length > 0 || remindAddress.value) toConfirm()
   else if (firewallLeft.value) void finish()
   else void leave('done')
 }
 
 // ---- Step 4: confirm -----------------------------------------------------
+
+/**
+ * The panel's secret entry address, on the first run for whoever may read
+ * it: after the setup the address bar shows only the server's address, so
+ * the confirm step shows the whole address and goes on only once the user
+ * ticked that they saved it. With an entry set, the first run always ends
+ * in the confirm step, with or without anything to install.
+ */
+const entryAddress = ref<EntrySettings | null>(null)
+const addressSaved = ref(false)
+onMounted(async () => {
+  if (fromSoftwarePage || !session.can('settings.manage')) return
+  try {
+    const settings = await fetchEntry()
+    if (settings.entry) entryAddress.value = settings
+  } catch {
+    // Unknown: no reminder here; Settings › General shows the address.
+  }
+})
+const remindAddress = computed(() => entryAddress.value !== null)
+/** The reminder waits for its box to be ticked. */
+const addressPending = computed(() => remindAddress.value && !addressSaved.value)
 
 const probing = ref(false)
 const result = ref<ProbeResult | null>(null)
@@ -289,7 +313,7 @@ function toConfirm() {
   step.value = 'confirm'
   result.value = null
   sources.value = {}
-  void probe()
+  if (items.value.length > 0) void probe()
 }
 
 function backFromConfirm() {
@@ -336,6 +360,17 @@ async function startInstall() {
   } finally {
     starting.value = false
   }
+}
+
+/**
+ * The confirm step's button: starts the installation, or with nothing to
+ * install turns the firewall on or ends the wizard. Not before the panel's
+ * address was saved.
+ */
+function confirmFinish() {
+  if (addressPending.value) return
+  if (items.value.length === 0 && !firewallLeft.value) void leave('done')
+  else void finish()
 }
 
 /**
@@ -529,7 +564,7 @@ const jobErrorText = computed(() => {
             <span class="flex-1" />
             <Button :disabled="finishing || leaving || firewallLoading" @click="fromFirewall">
               <LoaderCircle v-if="finishing" class="animate-spin" aria-hidden="true" />
-              {{ items.length > 0 ? t('wizard.continue') : firewallLeft ? t('wizard.firewall.finish') : t('wizard.finish') }}
+              {{ items.length > 0 || remindAddress ? t('wizard.continue') : firewallLeft ? t('wizard.firewall.finish') : t('wizard.finish') }}
             </Button>
           </template>
         </div>
@@ -537,14 +572,14 @@ const jobErrorText = computed(() => {
 
       <!-- Step 4: confirm -->
       <section v-else-if="step === 'confirm'" class="rounded-lg border border-border bg-card p-5">
-        <h2 class="m-0 mb-3 text-section">{{ t('wizard.confirm.title') }}</h2>
-        <div class="mb-4 flex flex-wrap gap-1.5">
+        <h2 class="m-0 mb-3 text-section">{{ items.length > 0 ? t('wizard.confirm.title') : t('wizard.confirm.titleFinish') }}</h2>
+        <div v-if="items.length > 0" class="mb-4 flex flex-wrap gap-1.5">
           <Badge v-for="item in items" :key="item.software" variant="secondary">{{ itemLabel(item) }}</Badge>
         </div>
         <Notice v-for="item in endedItems" :key="`eol-${item.software}`" tone="warning" class="mb-3">
           {{ endOfLifeText(item) }}
         </Notice>
-        <Notice v-if="firewallLeft" tone="info" class="mb-3">{{ t('wizard.confirm.firewall') }}</Notice>
+        <Notice v-if="firewallLeft && items.length > 0" tone="info" class="mb-3">{{ t('wizard.confirm.firewall') }}</Notice>
         <FirewallOutcome
           v-if="firewallPhase !== 'idle'"
           :phase="firewallPhase"
@@ -566,17 +601,30 @@ const jobErrorText = computed(() => {
           {{ t('software.install.probeFailed') }} {{ errorMessage(probeError) }}
         </Notice>
         <Notice v-if="startError" tone="destructive" class="mb-3">{{ errorMessage(startError) }}</Notice>
+        <EntryReminder
+          v-if="entryAddress"
+          v-model:saved="addressSaved"
+          :entry="entryAddress.entry"
+          :hours="entryAddress.hours"
+          class="mt-4"
+        />
 
         <div class="mt-4 flex flex-wrap items-center gap-2">
-          <Button variant="outline" :disabled="starting || finishing" @click="backFromConfirm">{{ t('wizard.back') }}</Button>
-          <Button variant="outline" :disabled="probing || starting || finishing" @click="probe">
-            {{ t('software.install.checkAgain') }}
-          </Button>
-          <span class="flex-1" />
-          <Button :disabled="starting || probing || finishing || items.length === 0" @click="finish">
-            <LoaderCircle v-if="starting || finishing" class="animate-spin" aria-hidden="true" />
-            {{ t('wizard.confirm.start') }}
-          </Button>
+          <template v-if="finished">
+            <span class="flex-1" />
+            <Button @click="router.replace(homeLocation(router))">{{ t('wizard.start.overview') }}</Button>
+          </template>
+          <template v-else>
+            <Button variant="outline" :disabled="starting || finishing" @click="backFromConfirm">{{ t('wizard.back') }}</Button>
+            <Button v-if="items.length > 0" variant="outline" :disabled="probing || starting || finishing" @click="probe">
+              {{ t('software.install.checkAgain') }}
+            </Button>
+            <span class="flex-1" />
+            <Button :disabled="starting || probing || finishing || leaving || addressPending" @click="confirmFinish">
+              <LoaderCircle v-if="starting || finishing" class="animate-spin" aria-hidden="true" />
+              {{ items.length > 0 ? t('wizard.confirm.start') : firewallLeft ? t('wizard.firewall.finish') : t('wizard.finish') }}
+            </Button>
+          </template>
         </div>
       </section>
 
