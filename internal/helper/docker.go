@@ -90,12 +90,31 @@ const dockerSysctlConf = "/etc/sysctl.d/60-cairn-docker.conf"
 // EL 10 moved them into kernel-modules-extra, which is not installed by
 // default; installing it would bring a newer kernel along and need a
 // reboot, so there the engine makes its rules with nftables instead
-// (Docker 29, still marked experimental by Docker). Without a module
-// tree to look in (a container), Docker's default stays.
-func iptablesCompat(root string) bool {
-	if _, err := os.Stat(filepath.Join(root, "/sys/module/xt_addrtype")); err == nil { //nolint:gosec // G703: a fixed path below the test root.
+// (Docker 29, still marked experimental by Docker). The helper's own
+// sandbox hides the module tree (ProtectKernelModules), so modinfo looks
+// in a unit of its own. When that cannot tell, Docker's default stays.
+func (d *Docker) iptablesCompat(ctx context.Context) bool {
+	if _, err := os.Stat(filepath.Join(d.Root, "/sys/module/xt_addrtype")); err == nil { //nolint:gosec // G703: a fixed path below the test root.
 		return true
 	}
+	if d.Root != "" || !systemdRunning() {
+		return iptablesCompatFiles(d.Root)
+	}
+	_, err := runInUnit(ctx, unitRun{Cmd: execx.Cmd{Name: "modinfo", Args: []string{"-F", "filename", "xt_addrtype"}, Timeout: 30 * time.Second},
+		DynamicUser: true, Properties: []string{"ProtectKernelModules=no"}})
+	var ee *execx.ExitError
+	if errors.As(err, &ee) && ee.ExitCode == 1 {
+		return false
+	}
+	if err != nil {
+		d.Log.Warn("docker: cannot tell whether iptables' extensions are there", "err", err)
+	}
+	return true
+}
+
+// iptablesCompatFiles is iptablesCompat from the running kernel's module
+// lists below root (no module tree to look in, a container: true).
+func iptablesCompatFiles(root string) bool {
 	rel, err := os.ReadFile(filepath.Join(root, "/proc/sys/kernel/osrelease")) //nolint:gosec // G304: a fixed path.
 	if err != nil {
 		return true
@@ -506,7 +525,7 @@ func (d *Docker) setManaged() error {
 // daemon.json was there before the panel and stays as it is.
 func (d *Docker) Installed(ctx context.Context, log io.Writer) {
 	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(log, format, a...) }
-	nft := !iptablesCompat(d.Root)
+	nft := !d.iptablesCompat(ctx)
 	_, _, err := readConfFile(d.Root, daemonJSONPath, daemonJSONMax)
 	switch {
 	case err == nil:
