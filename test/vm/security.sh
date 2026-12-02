@@ -1329,16 +1329,18 @@ move_to() {
 }
 # confirm_move PORT ID TOKEN [SOURCE]: confirms from the new address (from
 # another host with SOURCE), as the page there does: with the entry cookie
-# a browser that passed the entry carries to any port of the host.
+# a browser that passed the entry carries to any port of the host. The
+# answer comes once the old port is closed: on firewalld under emulation
+# that took 20 s.
 confirm_move() {
 	local r
 	if [ -n "${4:-}" ]; then
 		rm -f /root/probe-move-jar
 		[ -z "$entry" ] || ip netns exec cairn-probe curl -sk -m 10 --interface "$4" -c /root/probe-move-jar -o /dev/null "https://10.99.0.1:$1/$entry" || true
-		r=$(ip netns exec cairn-probe curl -sk -m 10 --interface "$4" -b /root/probe-move-jar -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
+		r=$(ip netns exec cairn-probe curl -sk -m 60 --interface "$4" -b /root/probe-move-jar -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
 			"https://10.99.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}") || r="curl exit $?: $r"
 	else
-		r=$(curl -sk -m 10 -b "$jar" -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
+		r=$(curl -sk -m 60 -b "$jar" -X POST -H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' \
 			"https://127.0.0.1:$1/api/v1/settings/panel-port/confirm" -d "{\"id\":\"$2\",\"token\":\"$3\"}") || r="curl exit $?: $r"
 	fi
 	[ "$r" = '{}' ] || fail "confirming the move to $1: $r"
