@@ -16,6 +16,8 @@ import { ApiSession, prefer, shot, signIn, stepUpIfAsked, t, tp, watchErrors, ty
 const lang: Lang = 'en'
 const AUDITOR = { username: 'uiacc-docker-aud2', password: 'ui-acc-password-122' }
 const NAME = 'uiacc-web'
+/** The named volume the form mounts: removing the container leaves it. */
+const VOLUME = 'uiacc-data'
 let status: any = null
 let locale: string | null = null
 /** The image the tests run, and the command and mounts it needs. */
@@ -64,7 +66,10 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   const s = await ApiSession.open()
-  if (status?.reachable) await dropContainer(s)
+  if (status?.reachable) {
+    await dropContainer(s)
+    await s.call('DELETE', `/docker/volumes/${VOLUME}`)
+  }
   if (locale) await s.call('PUT', '/me/locale', { locale })
   await s.close()
   await dropAuditor()
@@ -74,12 +79,17 @@ function needsImage() {
   test.skip(!image, skipReason)
 }
 
-async function open(page: Page, tab = 'containers') {
+/** The Docker page, on a tab or (without one) on its default tab. */
+async function open(page: Page, tab = '') {
   await prefer(page, { lang })
   await signIn(page, lang)
-  await page.goto(`/docker?tab=${tab}`)
+  await page.goto(tab ? `/docker?tab=${tab}` : '/docker')
   await expect(page.getByRole('heading', { level: 1, name: t(lang, 'docker.title') })).toBeVisible()
 }
+
+/** A tab of the page's tab bar (links, the selected one aria-current). */
+const pageTab = (page: Page, key: string) =>
+  page.getByRole('navigation', { name: t(lang, 'docker.title'), exact: true }).getByRole('link', { name: t(lang, key), exact: true })
 
 /** Creates the test container through the API (for the tests that do not test the form). */
 async function createByApi(): Promise<string> {
@@ -102,8 +112,9 @@ test('containers: created through the form, listed and filtered; its drawer; sto
   needsImage()
   test.setTimeout(5 * 60_000)
   const errors = watchErrors(page)
+  // The containers are the page's default tab.
   await open(page)
-  await expect(page.getByRole('tab', { name: t(lang, 'docker.tabs.containers') })).toBeVisible()
+  await expect(pageTab(page, 'docker.tabs.containers')).toHaveAttribute('aria-current', 'page')
 
   // The form: image, name, command, a variable, a port on this host, a volume.
   await page.getByRole('button', { name: t(lang, 'docker.containers.create.title') }).first().click()
@@ -120,7 +131,7 @@ test('containers: created through the form, listed and filtered; its drawer; sto
   // "Open in the firewall" is offered for ports on all addresses only.
   await expect(sheet.getByText(t(lang, 'docker.containers.create.openFirewall'))).toHaveCount(0)
   const mounts = image!.probe ? [['bind', '/usr', '/usr'], ['bind', '/etc/ld.so.cache', '/etc/ld.so.cache']] : []
-  mounts.push(['volume', 'uiacc-data', '/data'])
+  mounts.push(['volume', VOLUME, '/data'])
   for (const [i, [kind, source, target]] of mounts.entries()) {
     await sheet.getByRole('button', { name: t(lang, 'docker.containers.create.addMount') }).click()
     if (kind === 'bind') {

@@ -35,6 +35,7 @@ const PAGES: PageDef[] = [
   { path: '/sites', title: 'sites.title', name: 'sites' },
   { path: '/certs', title: 'certs.title', name: 'certs' },
   { path: '/databases', title: 'databases.title', name: 'databases' },
+  { path: '/docker', title: 'docker.title', name: 'docker' },
   { path: '/files', title: 'files.title', name: 'files' },
   { path: '/terminal', title: 'terminal.title', name: 'terminal' },
   { path: '/cron', title: 'cron.title', name: 'cron' },

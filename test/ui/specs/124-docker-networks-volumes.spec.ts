@@ -62,13 +62,21 @@ async function open(page: Page, tab: string, who?: { username: string; password:
   await expect(page.getByRole('heading', { level: 1, name: t(lang, 'docker.title') })).toBeVisible()
 }
 
+/** The row of the engine's default network: built in, named bridge (its driver is bridge too). */
+function bridgeRow(page: Page) {
+  return page
+    .getByRole('table', { name: t(lang, 'docker.networks.label') })
+    .getByRole('row')
+    .filter({ hasText: /^\s*bridge/ })
+    .filter({ hasText: t(lang, 'docker.networks.builtin') })
+}
+
 test('networks: created with a subnet, an overlap pointed out, removed', async ({ page }) => {
   needsDocker()
   const errors = watchErrors(page)
   await open(page, 'networks')
   const table = page.getByRole('table', { name: t(lang, 'docker.networks.label') })
-  await expect(table.getByText('bridge', { exact: true })).toBeVisible()
-  await expect(table.getByText(t(lang, 'docker.networks.builtin')).first()).toBeVisible()
+  await expect(bridgeRow(page)).toBeVisible()
 
   await page.getByRole('button', { name: t(lang, 'docker.networks.create'), exact: true }).click()
   let sheet = page.getByRole('dialog', { name: t(lang, 'docker.networks.createTitle') })
@@ -179,7 +187,7 @@ test('auditor: networks, volumes and disk usage without buttons', async ({ page 
 
   const errors = watchErrors(page)
   await open(page, 'networks', AUDITOR)
-  await expect(page.getByRole('table', { name: t(lang, 'docker.networks.label') }).getByText('bridge', { exact: true })).toBeVisible()
+  await expect(bridgeRow(page)).toBeVisible()
   await expect(page.getByRole('button', { name: t(lang, 'docker.networks.create'), exact: true })).toHaveCount(0)
   await page.goto('/docker?tab=volumes')
   await expect(page.getByRole('table', { name: t(lang, 'docker.volumes.label') })).toBeVisible()

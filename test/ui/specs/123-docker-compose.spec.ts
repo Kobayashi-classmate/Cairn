@@ -9,7 +9,7 @@
 // after its name is typed; an auditor sees the projects without buttons
 // and without .env. Without Docker on the VM every test is skipped, saying
 // so.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ApiSession, prefer, shot, signIn, stepUpIfAsked, t, tp, watchErrors, type Lang } from '../lib/panel'
 
 const lang: Lang = 'en'
@@ -77,6 +77,10 @@ async function drawer(page: Page, section: string) {
   return d
 }
 
+/** The switch between the drawer's two files (compose.yaml, .env). */
+const fileButton = (d: Locator, file: string) =>
+  d.getByRole('group', { name: t(lang, 'docker.compose.files.which'), exact: true }).getByRole('button', { name: file, exact: true })
+
 async function project(s: ApiSession): Promise<any> {
   return ((await s.call('GET', '/docker/compose')).body.projects as any[]).find((p) => p.name === NAME)
 }
@@ -104,8 +108,13 @@ test('new project: the name is checked; the starter files are made and shown in 
   const d = page.getByRole('dialog', { name: NAME })
   await expect(d).toBeVisible()
   await expect(d.locator('.cm-content').first()).toContainText('busybox:stable')
-  await d.getByRole('radio', { name: '.env', exact: true }).click()
-  await expect(d.locator('.cm-content').first()).toBeVisible()
+  // The files switch is a row of toggle buttons; compose.yaml's editor
+  // stays in the page, hidden, while .env's shows.
+  const envButton = fileButton(d, '.env')
+  await envButton.click()
+  await expect(envButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(d.getByText(`/srv/docker/${NAME}/.env`, { exact: true })).toBeVisible()
+  await expect(d.locator('.cm-content:visible')).toHaveCount(1)
   await page.screenshot({ path: shot('123-compose-files'), fullPage: true })
 
   const s = await ApiSession.open()
@@ -135,8 +144,8 @@ test('files: an edit is checked and saved, the previous files kept as a version,
   await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.press('Delete')
   await page.keyboard.insertText(LOGGING)
-  await d.getByRole('radio', { name: '.env', exact: true }).click()
-  const env = d.locator('.cm-content').first()
+  await fileButton(d, '.env').click()
+  const env = d.locator('.cm-content:visible')
   await env.click()
   await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.insertText('WORD=tick\n')
@@ -222,7 +231,7 @@ test('auditor: the projects without buttons, the files read-only, .env hidden', 
   }
   const d = await drawer(page, 'files')
   await expect(d.getByText(t(lang, 'docker.compose.files.readOnly'))).toBeVisible()
-  await d.getByRole('radio', { name: '.env', exact: true }).click()
+  await fileButton(d, '.env').click()
   await expect(d.getByText(t(lang, 'docker.compose.files.envHidden'))).toBeVisible()
   await expect(d.getByText('WORD=tick')).toHaveCount(0)
   await page.screenshot({ path: shot('123-compose-auditor'), fullPage: true })

@@ -93,9 +93,18 @@ test('settings: live restore switched through the form (Docker restarts) and put
     const dialog = page.getByRole('alertdialog', { name: t(lang, 'docker.engine.settings.saveTitle') })
     await dialog.getByRole('button', { name: t(lang, 'docker.engine.settings.saveRestart') }).click()
     await stepUpIfAsked(page, lang, { withinMs: 3000 })
+    // The restarted engine answers with the new setting a moment before
+    // systemd reports its service as running (until then the page offers
+    // Start and a plain Save): wait for both before the page is read again.
     await expect
-      .poll(async () => (await s.call('GET', '/docker/status')).body.settings.liveRestore, { timeout: 3 * 60_000, intervals: [3000] })
-      .toBe(want)
+      .poll(
+        async () => {
+          const now = (await s.call('GET', '/docker/status')).body
+          return `${now.settings.liveRestore} ${now.service}`
+        },
+        { timeout: 3 * 60_000, intervals: [3000] },
+      )
+      .toBe(`${want} running`)
     await page.reload()
     await expect(page.getByRole('switch', { name: t(lang, 'docker.engine.settings.liveRestore') })).toHaveAttribute('aria-checked', String(want))
     if (want !== status.settings.liveRestore) await page.screenshot({ path: shot('121-docker-settings'), fullPage: true })

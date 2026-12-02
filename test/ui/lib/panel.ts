@@ -51,14 +51,19 @@ function messages(lang: Lang): Record<string, unknown> {
 }
 
 // t('en', 'auth.login.submit') is "Sign in"; {name} placeholders are
-// filled from params.
+// filled from params, and literals such as {'@'} (vue-i18n's way to write
+// a character it would otherwise parse) become the character, as the page
+// shows them.
 export function t(lang: Lang, key: string, params: Record<string, string | number> = {}): string {
   let v: unknown = messages(lang)
   for (const part of key.split('.')) {
     v = v && typeof v === 'object' ? (v as Record<string, unknown>)[part] : undefined
   }
   if (typeof v !== 'string') throw new Error(`no ${lang} text for ${key}`)
-  return v.replace(/\{(\w+)\}/g, (_, k: string) => (k in params ? String(params[k]) : `{${k}}`))
+  return v.replace(/\{(?:'([^']*)'|(\w+))\}/g, (_, literal: string | undefined, k: string | undefined) => {
+    if (literal !== undefined) return literal
+    return k! in params ? String(params[k!]) : `{${k}}`
+  })
 }
 
 // API error codes a page meets in normal use: the browser logs them as a

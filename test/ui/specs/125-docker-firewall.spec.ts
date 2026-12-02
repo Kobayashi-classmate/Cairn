@@ -6,18 +6,24 @@
 // on every address and closed to other hosts is opened from the page,
 // confirmed over a new connection like every other change, shown as open
 // by its container's rule, and closed again; an auditor sees the ports
-// without the buttons. Without Docker, or without a closed published
-// port to open (test/vm/docker.sh's firewall section leaves containers
-// publishing 8095 and 8097 while its parts run), the tests are skipped,
-// saying so.
+// without the buttons. When no container publishes a closed port on every
+// address (test/vm/docker.sh's firewall section leaves some only while its
+// parts run), the spec starts one of its own (an image the VM has, as 122
+// picks it, else one pull of busybox:1.37) and removes it after. Without
+// Docker, or without an image, the tests are skipped, saying so.
 import { expect, test, type Page } from '@playwright/test'
 import { ApiSession, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
 
 const lang: Lang = 'en'
 const AUDITOR = { username: 'uiacc-dockerfw-auditor', password: 'ui-acc-password-125' }
+/** The container this spec starts when there is no closed port to open. */
+const NAME = 'uiacc-fw125'
+const PORT = 18125
 let ports: any = null
 let firewall: any = null
 let locale: string | null = null
+/** Why the spec could not start its container (shown when a test skips). */
+let noContainer = ''
 /** The port this test opened, to close again should it fail half way. */
 let opened: { container: string; port: number; protocol: string } | null = null
 
@@ -35,12 +41,59 @@ async function dropAuditor() {
   await s.close()
 }
 
+async function dropContainer(s: ApiSession) {
+  const list = (await s.call('GET', '/docker/containers')).body?.containers ?? []
+  for (const c of list.filter((c: any) => c.name === NAME)) await s.call('DELETE', `/docker/containers/${c.id}?force=1`)
+}
+
+/** An image to run: one the VM has, else busybox:1.37 pulled (s elevated). */
+async function smallImage(s: ApiSession): Promise<{ ref: string; mounts: unknown[] } | null> {
+  const tags: string[] = ((await s.call('GET', '/docker/images')).body?.images ?? []).flatMap((i: any) => i.tags)
+  const small = tags.find((tag) => /^(busybox|alpine):/.test(tag))
+  if (small) return { ref: small, mounts: [] }
+  if (tags.includes('cairn-vm/probe:1')) {
+    const ro = (path: string) => ({ type: 'bind', source: path, target: path, readOnly: true })
+    return { ref: 'cairn-vm/probe:1', mounts: [ro('/usr'), ro('/etc/ld.so.cache')] }
+  }
+  const r = await s.call('POST', '/docker/images/pull', { image: 'busybox:1.37' })
+  const job = r.body?.job?.id ? await s.waitJob(r.body.job.id) : null
+  return job?.state === 'succeeded' ? { ref: 'busybox:1.37', mounts: [] } : null
+}
+
+/** Starts NAME, publishing PORT on every address without opening it. */
+async function startContainer(s: ApiSession): Promise<string> {
+  await s.elevate()
+  await dropContainer(s)
+  const image = await smallImage(s)
+  if (!image) return 'no image to run on this VM and busybox:1.37 could not be pulled'
+  const r = await s.call('POST', '/docker/containers', {
+    image: image.ref,
+    name: NAME,
+    command: ['sleep', '3600'],
+    mounts: image.mounts,
+    ports: [{ hostIp: '', hostPort: PORT, containerPort: 80, protocol: 'tcp' }],
+    start: true,
+  })
+  const job = r.body?.job?.id ? await s.waitJob(r.body.job.id) : null
+  return job?.state === 'succeeded' ? '' : `the container could not be started: ${JSON.stringify(job ?? r.body)}`
+}
+
 test.beforeAll(async () => {
+  test.setTimeout(10 * 60_000)
   const s = await ApiSession.open()
   locale = (await s.call('GET', '/auth/me')).body.user.locale
   await s.call('PUT', '/me/locale', { locale: lang })
   firewall = (await s.call('GET', '/firewall')).body
   ports = (await s.call('GET', '/firewall/docker')).body
+  if (firewall?.dockerGuard?.docker && firewall.enabled && !closedPort()) {
+    noContainer = await startContainer(s)
+    if (!noContainer) {
+      await expect.poll(async () => {
+        ports = (await s.call('GET', '/firewall/docker')).body
+        return closedPort()?.container ?? null
+      }, { timeout: 60_000, intervals: [2000] }).toBe(NAME)
+    }
+  }
   await s.close()
 })
 
@@ -61,6 +114,7 @@ test.afterAll(async () => {
       }
     }
   }
+  if (firewall?.dockerGuard?.docker) await dropContainer(s)
   if (locale) await s.call('PUT', '/me/locale', { locale })
   await s.close()
   await dropAuditor()
@@ -94,7 +148,9 @@ test('containers tab: the published ports and what the firewall does with each',
   needsDocker()
   const errors = watchErrors(page)
   await open(page)
-  await expect(page.getByRole('tab', { name: t(lang, 'firewall.tabs.docker') })).toBeVisible()
+  // The tab bar is a row of links; the containers tab is the selected one.
+  const tab = page.getByRole('navigation', { name: t(lang, 'firewall.title'), exact: true }).getByRole('link', { name: t(lang, 'firewall.tabs.docker'), exact: true })
+  await expect(tab).toHaveAttribute('aria-current', 'page')
   if (!firewall.enabled) await expect(page.getByText(t(lang, 'firewall.docker.firewallOff'))).toBeVisible()
   for (const p of (ports.ports as any[]).slice(0, 5)) {
     await expect(row(page, p)).toContainText(t(lang, `firewall.docker.exposure.${p.exposure}`))
@@ -110,7 +166,7 @@ test('a closed published port is opened from the page, confirmed, and closed aga
   needsDocker()
   test.skip(!firewall.enabled, 'the firewall is off: every published port is open anyway')
   const p = closedPort()
-  test.skip(!p, 'no container publishes a port on every address that the firewall keeps closed')
+  test.skip(!p, `no container publishes a port on every address that the firewall keeps closed (${noContainer})`)
   const errors = watchErrors(page, ['firewall.confirm_retry'])
   await open(page)
   const r = row(page, p)
