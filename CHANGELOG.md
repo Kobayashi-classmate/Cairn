@@ -8,6 +8,57 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ## [Unreleased]
 
+### Added
+
+- HTTP Basic Auth in front of the panel, set by administrators under
+  Settings › General with a re-authentication: a browser that opened the
+  entry address is asked for a user name and password of their own
+  before the sign-in page, while one without the entry address still
+  gets the plain 404. Once the credentials are right, the browser is let
+  in for the entry's hours. API tokens pass without it. Turning it on,
+  changing it and turning it off is audited and notifies administrators.
+- Failed Basic Auth attempts are throttled like sign-ins, count toward
+  lockout notices and write the same journal line as a failed sign-in,
+  with `reason=basic`.
+- `sudo cairn basic-auth off` turns Basic Auth off from the server's
+  console when its password is lost; `cairn basic-auth` tells whether it
+  is on.
+- The sidebar (and the top bar on phones) shows how many tasks are
+  running on the server, also those started in another browser or by
+  another user whose tasks you can see, and lists them with their
+  progress; each opens its output.
+- The tasks page filters by category, with the audit log's categories,
+  and then offers every kind of task in it.
+- The system journal can be filtered by group of services: the panel,
+  websites, databases and caches, Docker, SSH and the system.
+- A site's web root, and an app's working directory, can be chosen from
+  the folders in the site's `app/` folder under Directory & permissions,
+  or typed as before.
+
+### Changed
+
+- Forms for creating and changing things open as centred dialogs instead
+  of a narrow panel from the right, full screen on phones. The larger
+  ones (new site, new container, notification channel, backup storage
+  and plan, certificate, scheduled task) are split into tabs; a tab with
+  an error is marked and shown when saving. The file search opens as a
+  large dialog.
+- "View log" in the job dock, the overview, the site and certificate
+  pages and the setup wizard opens the task's output over the page you
+  are on instead of moving to the tasks page; older task links still
+  work.
+- The site pages say plainly that a site's files go in
+  `/srv/www/<code>/app/`, deployed as the site's owner user, that the web
+  root, working directory and writable directories are relative to
+  `app/`, and that `tmp/` is the site's private temporary folder, not
+  served and not backed up. An app's working directory moved from the
+  App tab to Directory & permissions.
+- A new site's web root (and an app's working directory) is created when
+  it does not exist, with the placeholder page in it. Saving a site whose
+  web root or working directory is not a folder in `app/` (missing, or a
+  link) is refused; existing sites keep working until their settings are
+  saved.
+
 ## [0.2.0-beta.1] - 2026-12-03
 
 ### Added

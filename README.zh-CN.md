@@ -88,6 +88,7 @@ curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0
 | 密码 | `sudo cairn reset-password` |
 | 两步验证的设备和恢复码 | `sudo cairn reset-2fa` |
 | 换了浏览器不接受的面板证书后打不开页面 | `sudo cairn reset-panel-cert` |
+| Basic Auth 的密码 | `sudo cairn basic-auth off` |
 | 被防火墙挡在外面的面板或 SSH | `sudo cairn-helper firewall panel-open`、`sudo cairn-helper firewall ssh-open` |
 
 `cairn -h` 列出所有命令，`cairn <命令> -h` 列出该命令的参数。
@@ -111,7 +112,7 @@ curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0
 ## 安全
 
 - **权限分离。** Web 进程以非特权用户 `cairn` 运行。需要 root 的操作都经过 `cairn-helper`：它只在本机的套接字上监听，只接受一组固定的动作，参数都经过校验。外部程序都以参数数组的方式启动，不经过 shell。
-- **隐藏面板。** 不经过安全入口，面板只返回纯文本的 404，登录页也不显示软件名称和版本。0.2.0-beta.1 及以后生成的自签证书里只有 localhost、主机名、回环地址和你指定的名称。还可以把面板和 SSH 限制为只允许部分地址访问，或者完全不对外（这时经 SSH 隧道访问）。
+- **隐藏面板。** 不经过安全入口，面板只返回纯文本的 404，登录页也不显示软件名称和版本。0.2.0-beta.1 及以后生成的自签证书里只有 localhost、主机名、回环地址和你指定的名称。在安全入口之后还可以开启 HTTP Basic Auth，在登录页之前再要一组用户名和密码。还可以把面板和 SSH 限制为只允许部分地址访问，或者完全不对外（这时经 SSH 隧道访问）。
 - **不会把自己锁在外面。** 防火墙的修改没有经新连接确认，60 秒后自动回滚；修改 SSH 端口时旧端口一直保留，直到新端口被外部连上；把面板改到别的端口时，没有从新地址确认就会自动退回。在服务器的控制台上，`cairn-helper firewall ssh-open` 和 `cairn-helper firewall panel-open` 可以重新放开 SSH 和面板。
 - **会话。** 浏览器会话要同时具备 Cookie 和一个只有面板页面才持有的密钥；终端和下载使用一次性票据；服务器上的网站收不到面板的 Cookie。敏感操作要再次输入两步验证码（或密码），API 令牌永远不能执行这些操作。
 - **应用隔离。** 应用只能监听自己的端口，网站的 PHP 和网站所有者的终端、计划任务都占不到（这需要 cgroup v2，所有支持的发行版默认都是）。

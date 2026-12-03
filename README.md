@@ -88,6 +88,7 @@ Lost access? On the server's console:
 | Your password | `sudo cairn reset-password` |
 | Your two-step device and recovery codes | `sudo cairn reset-2fa` |
 | The page, after a panel certificate browsers refuse | `sudo cairn reset-panel-cert` |
+| The Basic Auth password | `sudo cairn basic-auth off` |
 | The panel or SSH behind the firewall | `sudo cairn-helper firewall panel-open`, `sudo cairn-helper firewall ssh-open` |
 
 `cairn -h` lists every command, and `cairn <command> -h` its flags.
@@ -111,7 +112,7 @@ The update channel is set under Settings › Cloud service. **Automatic**, the d
 ## Security
 
 - **Privilege separation.** The web process runs as the unprivileged user `cairn`. Work that needs root goes through `cairn-helper`, which listens only on a local socket and accepts a fixed set of actions with checked parameters. Programs are started with argument lists, never through a shell.
-- **Hidden panel.** Without the entry address the panel answers a plain 404, and the sign-in page names neither the software nor its version. A self-signed certificate made by 0.2.0-beta.1 or later lists only localhost, the host name, the loopback addresses and the name you give it. Who may reach the panel and SSH can be limited to some addresses, or to none (then through an SSH tunnel).
+- **Hidden panel.** Without the entry address the panel answers a plain 404, and the sign-in page names neither the software nor its version. A self-signed certificate made by 0.2.0-beta.1 or later lists only localhost, the host name, the loopback addresses and the name you give it. Behind the entry address, HTTP Basic Auth can ask for a second user name and password before the sign-in page. Who may reach the panel and SSH can be limited to some addresses, or to none (then through an SSH tunnel).
 - **No lock-outs.** Firewall changes roll back after 60 seconds unless confirmed over a new connection; an SSH port change keeps the old port until the new one is reached from outside; a move of the panel to another port goes back unless confirmed from the new address. From the server's console, `cairn-helper firewall ssh-open` and `cairn-helper firewall panel-open` open SSH and the panel again.
 - **Sessions.** A browser session needs its cookie and a key only the panel's pages hold; terminals and downloads use one-time tickets; websites on the server never receive the panel's cookies. Sensitive operations ask for your two-step code (or password) again, and API tokens can never perform them.
 - **Isolation of apps.** An application listens only on its own port; neither the sites' PHP nor the terminals and scheduled tasks of site owners can take it (this needs cgroup v2, the default on every supported distribution).
