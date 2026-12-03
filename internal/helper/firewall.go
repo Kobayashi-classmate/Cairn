@@ -58,6 +58,9 @@ type Firewall struct {
 	// Root prefixes system paths (tests).
 	Root string
 	Log  *slog.Logger
+	// Guard follows the trusted addresses, the SSH ports and the panel's
+	// ports (nil: no intrusion prevention to keep up to date).
+	Guard *Guard
 
 	mu     sync.Mutex
 	timers map[string]*time.Timer // pending rollbacks without systemd
@@ -295,7 +298,13 @@ func (f *Firewall) save(cfg fwConfig) error {
 	if err != nil {
 		return err
 	}
-	return writeFileMode(f.stateDir("state.json"), data, 0o600)
+	if err := writeFileMode(f.stateDir("state.json"), data, 0o600); err != nil {
+		return err
+	}
+	// Every change of the trusted addresses and of the SSH ports on
+	// record is saved here: intrusion prevention follows them.
+	f.syncGuard(context.Background())
+	return nil
 }
 
 func (cfg fwConfig) clone() fwConfig {
@@ -1434,6 +1443,13 @@ func (f *Firewall) Status(ctx context.Context) helperapi.FirewallStatus {
 		f.Log.Warn("reading the firewall state failed", "err", err)
 	}
 	ssh := f.sshKept(ctx, cfg)
+	if f.Guard != nil {
+		// The web process asks for this status every minute: SSH moved
+		// outside the panel reaches intrusion prevention that way, also
+		// while the firewall is off. On the side, so as not to hold the
+		// status up.
+		go f.syncGuard(ctx)
+	}
 	st := helperapi.FirewallStatus{Systemd: systemdRunning(), BlockPing: cfg.BlockPing, PanelPort: f.panelPort(), StateLost: cfg.Lost,
 		SSHPorts: ssh.ports, SSHUnread: ssh.unread != "", Rules: []helperapi.FirewallRule{}, Addresses: []helperapi.FirewallAddress{},
 		External: []string{}, LastRollback: cfg.LastRollback}

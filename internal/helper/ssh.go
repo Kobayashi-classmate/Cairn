@@ -144,7 +144,14 @@ func (s *SSH) load() sshState {
 
 func (s *SSH) save(st sshState) error {
 	data, _ := json.MarshalIndent(st, "", "  ")
-	return writeFileMode(filepath.Join(s.StateDir, "ssh.json"), data, 0o600)
+	if err := writeFileMode(filepath.Join(s.StateDir, "ssh.json"), data, 0o600); err != nil {
+		return err
+	}
+	// Each step of a port change (the new port added, the old ones closed,
+	// the change cancelled) ends here, after sshd was reloaded: intrusion
+	// prevention follows the ports, with the firewall on or off.
+	s.Firewall.syncGuard(context.Background())
+	return nil
 }
 
 // Effective configuration -------------------------------------------------

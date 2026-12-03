@@ -26,6 +26,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/catalog"
 	"github.com/Kobayashi-classmate/Cairn/internal/buildinfo"
 	"github.com/Kobayashi-classmate/Cairn/internal/config"
+	"github.com/Kobayashi-classmate/Cairn/internal/guard"
 	"github.com/Kobayashi-classmate/Cairn/internal/helper"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/platform"
@@ -67,6 +68,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "ssh" {
 		if err := runSSH(os.Args[2:], log); err != nil {
 			fmt.Fprintln(os.Stderr, "cairn ssh:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "guard" {
+		if err := runGuard(os.Args[2:], log); err != nil {
+			fmt.Fprintln(os.Stderr, "cairn guard:", err)
 			os.Exit(1)
 		}
 		return
@@ -179,6 +187,7 @@ func run(cfgPath, account string, log *slog.Logger) error {
 	helper.RegisterHost(reg, ops, e.host)
 	helper.RegisterDocker(reg, ops, e.docker)
 	helper.RegisterDockerFirewall(reg, e.dockerFirewall)
+	helper.RegisterGuard(reg, e.guard)
 	updater := &helper.Updater{
 		ConfigPath: cfgPath, StateDir: stateDir, Version: buildinfo.Version,
 		Format: format, Arch: runtime.GOARCH, Executable: exe, Log: log, Ops: ops,
@@ -242,6 +251,8 @@ type engines struct {
 	host           *helper.Host
 	panel          *helper.PanelPort
 	docker         *helper.Docker
+	// guard is intrusion prevention's settings and configuration.
+	guard *helper.Guard
 }
 
 func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Logger) (*engines, error) {
@@ -280,6 +291,10 @@ func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Log
 	e.panel = &helper.PanelPort{ConfigPath: cfgPath, StateDir: stateDir, Firewall: e.firewall, Sites: e.sites,
 		Executable: e.firewall.Executable, Log: log}
 	e.firewall.PanelPorts, e.sites.PanelPorts = e.panel.Ports, e.panel.Ports
+	// Intrusion prevention follows the firewall's trusted addresses, the
+	// SSH ports and the panel's, also from the processes of the timers.
+	e.guard = &helper.Guard{StateDir: stateDir, Firewall: e.firewall, Log: log}
+	e.firewall.Guard = e.guard
 	if p, _, err := platform.Detect(); err == nil {
 		e.firewall.Default = p.Firewall
 		if unit := p.Services["ssh"]; unit != "" {
@@ -480,6 +495,66 @@ func printPlan(plan helper.FirewallPlan) {
 	fmt.Printf("ssh=%s\nssh_config=%s\nsession=%s\nclosing=%s\n", ports(plan.SSH), sshConfig, ports(plan.Session),
 		strings.Join(plan.Closing, " "))
 	fmt.Printf("unattended=%s\nreason=%s\nconfirm_minutes=%d\n", yes(plan.Unattended), plan.Reason, helper.FirewallSetupConfirmMinutes)
+}
+
+// runGuard is intrusion prevention's command line:
+//
+//	cairn-helper guard                  (the daemon: cairn-guard.service)
+//	cairn-helper guard reload           (have the daemon read its
+//	                                    configuration and load its table
+//	                                    again: the unit's ExecReload)
+//	cairn-helper guard setup [--allow A] (switch it on with its defaults on
+//	                                    a new install, A on the list of
+//	                                    addresses never banned; for
+//	                                    install.sh, which runs it on a new
+//	                                    install only. Settings made before
+//	                                    are left as they are. Prints
+//	                                    key=value lines: guard=on|kept,
+//	                                    allowed=<the address added>.)
+//
+// The daemon gets nothing but its logger: it builds none of the helper's
+// engines, and its unit gives it nothing else.
+func runGuard(args []string, log *slog.Logger) error {
+	const usage = "usage (as root): cairn-helper guard | guard reload | guard setup [--allow ADDRESS]"
+	if os.Geteuid() != 0 {
+		return errors.New(usage)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if len(args) == 0 {
+		return guard.Run(ctx, guard.Options{Log: log})
+	}
+	if args[0] == "reload" && len(args) == 1 {
+		_, err := guard.Call(ctx, guard.SocketPath, guard.Request{Op: guard.OpReload})
+		return err
+	}
+	if args[0] != "setup" {
+		return errors.New(usage)
+	}
+	set := flag.NewFlagSet("guard setup", flag.ContinueOnError)
+	allow := set.String("allow", "", "address of the SSH client the installer runs from")
+	if err := set.Parse(args[1:]); err != nil || set.NArg() != 0 {
+		return errors.New(usage)
+	}
+	cfg, err := config.Load(config.DefaultPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	_, manager := packageTools(slog.New(slog.DiscardHandler))
+	e, err := newEngines(config.DefaultPath, cfg, manager, log)
+	if err != nil {
+		return err
+	}
+	done, added, err := e.guard.Setup(ctx, *allow)
+	if err != nil {
+		return err
+	}
+	if !done {
+		fmt.Println("guard=kept")
+		return nil
+	}
+	fmt.Printf("guard=on\nallowed=%s\n", added)
+	return nil
 }
 
 // runTask is what a scheduled task's service runs:

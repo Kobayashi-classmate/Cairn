@@ -815,5 +815,18 @@
     "backup_not_found": "This backup of the sources does not exist (any more).",
     "unsupported": "Switching the system's sources is not supported on this system.",
     "https_required": "This source must be used over HTTPS."
+  },
+  "guard": {
+    "not_running": "Intrusion prevention's service is not running.",
+    "disabled": "Intrusion prevention is off; turn it on first.",
+    "address": "This address cannot be banned (loopback, multicast or no host's address).",
+    "allowed": "This address is never banned: it is one of the firewall's trusted addresses or on intrusion prevention's own list.",
+    "duration": "The time is out of the allowed range.",
+    "not_banned": "This address is not banned (any more).",
+    "self_ban": "This is your own address: banning it would lock you out.",
+    "allow_exists": "This address is on the list already.",
+    "allow_not_found": "This address is not on the list (any more).",
+    "allow_full": "The list of addresses never banned is full.",
+    "failed": "Intrusion prevention could not apply the change."
   }
 }

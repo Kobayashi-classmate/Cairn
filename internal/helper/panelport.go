@@ -442,14 +442,18 @@ func (p *PanelPort) apply(ctx context.Context, log io.Writer, cfg config.Config,
 	if p.Sites != nil {
 		p.Sites.guardApps(ctx, log)
 	}
+	// Both ports are the panel's from here on (the move is on record as
+	// pending): intrusion prevention guards both.
+	p.Firewall.syncGuard(ctx)
 	cfg.Server.Listen = net.JoinHostPort(host, strconv.Itoa(port))
 	p.logf(log, "Writing %s: listen = %q", p.ConfigPath, cfg.Server.Listen)
 	return p.saveConfig(cfg)
 }
 
-// follow brings the firewall and the port guard to the panel's ports as
-// they are now. A failure leaves them letting in and guarding one port
-// more than needed until their next change; it is logged.
+// follow brings the firewall, the port guard and intrusion prevention to
+// the panel's ports as they are now. A failure leaves them letting in and
+// guarding one port more than needed until their next change; it is
+// logged.
 func (p *PanelPort) follow(ctx context.Context, log io.Writer) {
 	if p.Firewall != nil {
 		if err := p.Firewall.RefreshPanel(ctx, log); err != nil {
@@ -462,6 +466,7 @@ func (p *PanelPort) follow(ctx context.Context, log io.Writer) {
 	if p.Sites != nil {
 		p.Sites.guardApps(ctx, log)
 	}
+	p.Firewall.syncGuard(ctx)
 }
 
 // confirm keeps a move. The web process takes it only from a request that
