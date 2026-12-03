@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -190,5 +191,72 @@ func TestJobFollowingAQueuedOperationIsQueued(t *testing.T) {
 	chunk, err := m.ReadLog(rec.ID, 0)
 	if err != nil || chunk.Log != wait+work {
 		t.Fatalf("log %q %v", chunk.Log, err)
+	}
+}
+
+// A state filter is applied by the database: the few active jobs among
+// many finished ones come newest first, page by page, with the others
+// left out, and Visible still decides who sees what.
+func TestListByState(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "cairn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{DB: db, Dir: filepath.Join(dir, "jobs"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := m.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// 500 jobs; every 100th is running, every 100th from the 50th queued.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 500 {
+		state, perm := Succeeded, "x.read"
+		switch i % 100 {
+		case 0:
+			state = Running
+		case 50:
+			state, perm = Queued, "y.read"
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO jobs (id, kind, permission, manage_permission, state, created_at) VALUES (?, 'test', ?, 'x.manage', ?, ?)`,
+			fmt.Sprintf("%024d", i), perm, state, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(list []Record) string {
+		var out []string
+		for _, r := range list {
+			out = append(out, strings.TrimLeft(r.ID, "0")+":"+r.State)
+		}
+		return strings.Join(out, " ")
+	}
+	active := []string{Queued, Running}
+	list, next, err := m.List(ctx, ListFilter{Limit: 3, States: active})
+	if err != nil || ids(list) != "450:queued 400:running 350:queued" || next == 0 {
+		t.Fatalf("first page %q, next %d, %v", ids(list), next, err)
+	}
+	list, next, err = m.List(ctx, ListFilter{Limit: 50, Before: next, States: active})
+	if err != nil || ids(list) != "300:running 250:queued 200:running 150:queued 100:running 50:queued :running" || next != 0 {
+		t.Fatalf("second page %q, next %d, %v", ids(list), next, err)
+	}
+	list, _, err = m.List(ctx, ListFilter{Limit: 50, States: active, Visible: func(r Record) bool { return r.Permission == "x.read" }})
+	if err != nil || ids(list) != "400:running 300:running 200:running 100:running :running" {
+		t.Fatalf("visible %q, %v", ids(list), err)
+	}
+	if list, _, err = m.List(ctx, ListFilter{Limit: 200, States: []string{Succeeded}}); err != nil || len(list) != 200 || list[0].ID != fmt.Sprintf("%024d", 499) {
+		t.Fatalf("succeeded: %d %v", len(list), err)
+	}
+	if list, _, err = m.List(ctx, ListFilter{Limit: 200}); err != nil || len(list) != 200 {
+		t.Fatalf("any state: %d %v", len(list), err)
 	}
 }

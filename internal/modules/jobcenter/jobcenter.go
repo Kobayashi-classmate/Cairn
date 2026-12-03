@@ -110,10 +110,10 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request) error {
 		return api.NewError(http.StatusBadRequest, "validation.invalid", map[string]any{"field": "kind", "rule": "pattern"})
 	}
 	list, next, err := m.Jobs.List(r.Context(), jobs.ListFilter{
-		Limit: limit, Before: before,
+		Limit: limit, Before: before, States: statesOf(state),
 		Visible: func(j jobs.Record) bool {
 			// A kind ending in "." is a prefix ("software."), otherwise exact.
-			return p.Can(j.Permission) && matchesState(j, state) &&
+			return p.Can(j.Permission) &&
 				(kind == "" || j.Kind == kind || (strings.HasSuffix(kind, ".") && strings.HasPrefix(j.Kind, kind)))
 		},
 	})
@@ -130,16 +130,16 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request) error {
 	return api.WriteJSON(w, http.StatusOK, resp)
 }
 
-// matchesState reports whether a job is in the state asked for: one of the
-// job states, "active" (queued or running) or "" (any).
-func matchesState(j jobs.Record, state string) bool {
+// statesOf lists the job states a state filter asks for: one of the job
+// states, "active" (queued or running) or "" (any: none listed).
+func statesOf(state string) []string {
 	switch state {
 	case "":
-		return true
+		return nil
 	case "active":
-		return !jobs.Done(j.State)
+		return []string{jobs.Queued, jobs.Running}
 	}
-	return j.State == state
+	return []string{state}
 }
 
 var (

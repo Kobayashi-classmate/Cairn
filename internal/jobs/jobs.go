@@ -429,7 +429,11 @@ func (m *Manager) Get(ctx context.Context, id string) (Record, error) {
 type ListFilter struct {
 	Limit int
 	// Before is the cursor returned by the previous page; 0 = newest.
-	Before  int64
+	Before int64
+	// States, when not empty, are the states asked for. The database
+	// filters them, so that the few active jobs are found without reading
+	// every job (the shell polls them).
+	States  []string
 	Visible func(Record) bool
 }
 
@@ -445,10 +449,18 @@ func (m *Manager) List(ctx context.Context, f ListFilter) ([]Record, int64, erro
 		cursor = 1 << 62
 	}
 	const batch = 200
+	where := ` WHERE rowid < ?`
+	if len(f.States) > 0 {
+		where += ` AND state IN (?` + strings.Repeat(`, ?`, len(f.States)-1) + `)`
+	}
 	out := []Record{}
 	for {
+		args := []any{cursor}
+		for _, s := range f.States {
+			args = append(args, s)
+		}
 		rows, err := m.DB.QueryContext(ctx, strings.Replace(selectJob, "SELECT ", "SELECT rowid, ", 1)+
-			` WHERE rowid < ? ORDER BY rowid DESC LIMIT ?`, cursor, batch)
+			where+` ORDER BY rowid DESC LIMIT ?`, append(args, batch)...)
 		if err != nil {
 			return nil, 0, err
 		}
