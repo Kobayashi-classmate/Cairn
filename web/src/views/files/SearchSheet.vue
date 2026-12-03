@@ -8,18 +8,20 @@ import { searchFiles, type FileMatch } from '@/api/files'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import Notice from '@/components/common/Notice.vue'
+import { dialogClass, useDockClearance } from '@/components/common/formDialog'
 import { keepOpenOnCompanion, keepOpenOnEscape, trackOverlay } from '@/components/common/overlayGuard'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { absolutePath } from '@/files/paths'
 import { byteLength } from '@/forms/rules'
 import { validationMessage } from '@/i18n/errors'
 
 // Finds entries below the folder shown, by name or by the text inside
 // files. Picking a folder goes there; picking a file opens it (at the line
-// for text matches).
+// for text matches). A large dialog of fixed height (formDialog.ts): the
+// results scroll below the search.
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ root: string; dir: string }>()
 const emit = defineEmits<{ pick: [match: FileMatch] }>()
@@ -29,6 +31,10 @@ const QUERY_MAX = 256
 
 const { t } = useI18n()
 trackOverlay(() => open.value)
+const clearance = useDockClearance(
+  () => 'xl',
+  () => true,
+)
 const query = ref('')
 const content = ref(false)
 const caseSensitive = ref(false)
@@ -89,30 +95,30 @@ function pick(match: FileMatch) {
 </script>
 
 <template>
-  <Sheet v-model:open="open">
-    <SheetContent
-      side="right"
+  <Dialog v-model:open="open">
+    <DialogContent
       :show-close-button="false"
-      class="h-dvh w-full max-w-none gap-0 p-0 sm:w-[520px] sm:max-w-[520px]"
+      :class="dialogClass('xl', true)"
+      :style="clearance"
       @open-auto-focus="onOpenAutoFocus"
       @interact-outside="keepOpenOnCompanion"
       @escape-key-down="keepOpenOnEscape"
     >
-      <header class="flex items-start gap-3 border-b px-5 py-4">
+      <header class="flex shrink-0 items-start gap-3 border-b px-5 py-4">
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <SheetTitle class="text-base font-semibold">{{ t('files.search.title') }}</SheetTitle>
-          <SheetDescription class="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]" dir="ltr">
+          <DialogTitle class="text-title">{{ t('files.search.title') }}</DialogTitle>
+          <DialogDescription class="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]" dir="ltr">
             {{ t('files.search.where', { dir: absolutePath(root, dir) }) }}
-          </SheetDescription>
+          </DialogDescription>
         </div>
-        <SheetClose as-child>
+        <DialogClose as-child>
           <Button variant="ghost" size="icon" class="-me-1.5 max-md:size-11" :aria-label="t('common.action.close')">
             <X aria-hidden="true" />
           </Button>
-        </SheetClose>
+        </DialogClose>
       </header>
 
-      <form class="flex flex-col gap-3 border-b px-5 py-4" novalidate role="search" @submit.prevent="search">
+      <form class="flex shrink-0 flex-col gap-3 border-b px-5 py-4" novalidate role="search" @submit.prevent="search">
         <div class="flex gap-2">
           <Input
             ref="input"
@@ -184,6 +190,6 @@ function pick(match: FileMatch) {
         </template>
         <p v-else class="m-0 px-5 py-6 text-detail text-muted-foreground">{{ t('files.search.intro') }}</p>
       </div>
-    </SheetContent>
-  </Sheet>
+    </DialogContent>
+  </Dialog>
 </template>

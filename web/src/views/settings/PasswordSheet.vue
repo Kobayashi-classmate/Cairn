@@ -67,6 +67,7 @@ async function submit() {
     :description="t('settings.account.passwordHint')"
     :submit-label="t('settings.account.passwordSubmit')"
     :submitting="submitting"
+    size="sm"
     @submit="submit"
   >
     <!-- Lets password managers associate the new password with this account. -->

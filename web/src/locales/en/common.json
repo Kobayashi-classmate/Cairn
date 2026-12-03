@@ -383,7 +383,10 @@
     "remove": "Remove {value}"
   },
   "sheet": {
-    "willDo": "Will do"
+    "willDo": "Will do",
+    "general": "General",
+    "advanced": "Advanced",
+    "tabInvalid": "has errors"
   },
   "pending": {
     "stepDone": "done",

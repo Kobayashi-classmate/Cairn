@@ -45,6 +45,12 @@ export interface PageTab<V extends string = string> {
   count?: number
 }
 
+/** One tab of a form dialog (FormSheet); its fields go in the slot `tab-<value>`. */
+export interface FormTab {
+  value: string
+  label: string
+}
+
 /** One entry of a settings drawer's sub-menu. */
 export interface DrawerItem<V extends string = string> {
   value: V

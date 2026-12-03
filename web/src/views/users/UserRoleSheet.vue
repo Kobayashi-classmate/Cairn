@@ -65,6 +65,7 @@ async function submit() {
     :submit-label="t('users.role.submit')"
     :submitting="submitting"
     :submit-disabled="role === user?.role"
+    size="sm"
     @submit="submit"
   >
     <OptionGroup v-model="role" :options="options" :label="t('common.field.role')" :disabled="submitting" />

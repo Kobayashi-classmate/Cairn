@@ -383,7 +383,10 @@
     "remove": "移除 {value}"
   },
   "sheet": {
-    "willDo": "将要执行"
+    "willDo": "将要执行",
+    "general": "常规",
+    "advanced": "高级",
+    "tabInvalid": "有错误"
   },
   "pending": {
     "stepDone": "已完成",

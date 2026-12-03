@@ -58,6 +58,7 @@ async function submit() {
     :description="t('users.password.hint', { username: user?.username ?? '' })"
     :submit-label="t('users.password.submit')"
     :submitting="submitting"
+    size="sm"
     @submit="submit"
   >
     <!-- Lets password managers file the new password under this account, not yours. -->

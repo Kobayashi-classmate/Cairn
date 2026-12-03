@@ -358,6 +358,7 @@ async function submit() {
     :submitting="submitting"
     :submit-disabled="!offer || !installable(offer) || blocked !== '' || (entry !== null && store.runningFor(entry.id) !== null)"
     :steps="steps"
+    size="lg"
     @submit="submit"
   >
     <template v-if="entry">

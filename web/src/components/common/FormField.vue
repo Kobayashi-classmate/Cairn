@@ -6,7 +6,8 @@ import { cn } from '@/lib/utils'
 
 // Label, control, help text and error, in that order (interface spec,
 // section 9). The default slot receives the attributes the control needs to
-// be tied to them: `id`, `aria-describedby` and `aria-invalid`.
+// be tied to them: `id`, `aria-describedby` and `aria-invalid`. The error is
+// marked data-field-error, so a form in tabs (FormSheet) finds it.
 const props = defineProps<{
   id: string
   label: string
@@ -34,6 +35,6 @@ const control = computed(() => {
     <Label :for="id" class="text-detail font-medium">{{ label }}</Label>
     <slot v-bind="control" />
     <p v-if="hint" :id="hintId" class="m-0 text-xs text-muted-foreground">{{ hint }}</p>
-    <p v-if="error" :id="errorId" class="m-0 text-xs font-medium text-destructive">{{ error }}</p>
+    <p v-if="error" :id="errorId" class="m-0 text-xs font-medium text-destructive" data-field-error>{{ error }}</p>
   </div>
 </template>
