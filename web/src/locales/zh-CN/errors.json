@@ -283,7 +283,8 @@
       "cert_missing": "证书 {cert} 不在这台服务器上。",
       "cert_coverage": "证书 {cert} 没有覆盖 {domains}。",
       "selinux": "无法设置 SELinux 标签：{detail}",
-      "user_conflict": "系统用户 {user} 已存在，但不在 {group} 组中：它是为其他用途创建的，网站不会接管它。请换一个网站代号。"
+      "user_conflict": "系统用户 {user} 已存在，但不在 {group} 组中：它是为其他用途创建的，网站不会接管它。请换一个网站代号。",
+      "dir_missing": "{path} 不存在或不是目录（不接受符号链接）。请先创建它，或选择已有的目录。"
     },
     "cert": {
       "invalid": "证书或私钥无效：{reason}",
@@ -486,7 +487,8 @@
     "cert_missing": "该网站使用的证书不在这台服务器上。",
     "cert_coverage": "该证书没有覆盖网站的所有域名。",
     "selinux": "无法设置 SELinux 标签。",
-    "user_conflict": "已存在与该网站同名的系统用户，且它是为其他用途创建的，网站不会接管它。"
+    "user_conflict": "已存在与该网站同名的系统用户，且它是为其他用途创建的，网站不会接管它。",
+    "dir_missing": "该目录不在网站的 app/ 目录中，或不是目录（不接受符号链接）。"
   },
   "cert": {
     "not_found": "该证书不存在。",

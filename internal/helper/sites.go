@@ -126,6 +126,9 @@ func RegisterSites(r *Registry, o *Ops, st *Sites) {
 	Register(r, helperapi.ActionSiteLog, func(_ context.Context, _ helperapi.Caller, req helperapi.SiteLogRequest) (helperapi.SiteLogResponse, error) {
 		return st.readLog(req)
 	})
+	Register(r, helperapi.ActionSiteDirs, func(_ context.Context, _ helperapi.Caller, req helperapi.SiteDirsRequest) (helperapi.SiteDirsResponse, error) {
+		return st.siteDirs(req)
+	})
 	Register(r, helperapi.ActionAppStatus, func(ctx context.Context, _ helperapi.Caller, req helperapi.AppRef) (helperapi.AppStatus, error) {
 		return st.AppStatus(ctx, req.Code)
 	})
@@ -625,10 +628,15 @@ func (st *Sites) nginxAccess(ctx context.Context, log io.Writer, code string, se
 //	/srv/www/<code>/app/    owner:<group>  2750  code, read-only to the runner
 //	/srv/www/<code>/tmp/    runner:<group> 2770  sessions and uploads in progress
 //	app/<writable>          runner:<group> 2770
+//	app/<root>, <workDir>   owner:<group>  2750  made for a new site when missing
 //
 // Existing content is not touched, and nothing follows symlinks: the owner
-// controls everything under app/.
-func (st *Sites) ensureDirs(log io.Writer, spec helperapi.SiteSpec) error {
+// controls everything under app/. A new site (create: no applied state;
+// or one whose app/ is made now) gets its web root, or an app its working
+// directory, when they are missing, and a placeholder page in a web root
+// made now. An existing site's are left as they are: the panel refuses a
+// change that names a missing one before it gets here.
+func (st *Sites) ensureDirs(log io.Writer, spec helperapi.SiteSpec, create bool) error {
 	owner, runner := ownerOf(spec.Code), runnerOf(spec.Code)
 	ouid, gid, err := lookupUser(owner)
 	if err != nil {
@@ -677,21 +685,30 @@ func (st *Sites) ensureDirs(log io.Writer, spec helperapi.SiteSpec) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	if errors.Is(appErr, fs.ErrNotExist) {
+	appNew := errors.Is(appErr, fs.ErrNotExist)
+	if appNew {
 		_, _ = fmt.Fprintf(log, "Created %s\n", base)
-		html := fmt.Sprintf("<!doctype html>\n<meta charset=\"utf-8\">\n<title>%s</title>\n<p>%s is ready. Put the site's files in %s.</p>\n",
-			spec.Domains[0], spec.Domains[0], path.Join(siteDirOf(spec.Code), "app"))
-		// The owner has had app/ for a moment: a new file only, never
-		// one (or a link) put there meanwhile.
-		page, err := root.OpenFile("index.html", os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o640)
-		switch {
-		case errors.Is(err, fs.ErrExist):
-		case err != nil:
+	}
+	if create || appNew {
+		appDir := path.Join(siteDirOf(spec.Code), "app")
+		made, err := ownerDirs(root, spec.Root, ouid, gid)
+		if err != nil {
 			return err
-		default:
-			_, werr := page.Write([]byte(html))
-			cerr := page.Chown(ouid, gid)
-			if err := errors.Join(werr, cerr, page.Close()); err != nil {
+		}
+		if made {
+			_, _ = fmt.Fprintf(log, "Created the web root %s\n", path.Join(appDir, spec.Root))
+		}
+		if spec.App != nil {
+			madeWork, err := ownerDirs(root, spec.App.WorkDir, ouid, gid)
+			if err != nil {
+				return err
+			}
+			if madeWork {
+				_, _ = fmt.Fprintf(log, "Created the working directory %s\n", path.Join(appDir, spec.App.WorkDir))
+			}
+		}
+		if made || (appNew && spec.Root == "") {
+			if err := writePlaceholder(root, spec, appDir, ouid, gid); err != nil {
 				return err
 			}
 		}
@@ -1191,7 +1208,7 @@ func (st *Sites) apply(ctx context.Context, _ helperapi.Caller, spec helperapi.S
 	if err := st.ensureUsers(ctx, log, spec.Code, servesFiles(spec.Type)); err != nil {
 		return nil, err
 	}
-	if err := st.ensureDirs(log, spec); err != nil {
+	if err := st.ensureDirs(log, spec, !hadPrev); err != nil {
 		return nil, err
 	}
 	if spec.AllowSymlinks && servesFiles(spec.Type) {

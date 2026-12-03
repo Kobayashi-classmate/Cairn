@@ -20,6 +20,10 @@ const (
 	ActionSiteRemove = "site.remove"
 	ActionSiteStatus = "site.status"
 	ActionSiteLog    = "site.log"
+	// ActionSiteDirs lists the folders in a folder of a site's app
+	// directory: the pickers of the web root and the working directory,
+	// and the check that the folder a change names exists.
+	ActionSiteDirs = "site.dirs"
 )
 
 // Site types.
@@ -49,6 +53,10 @@ const (
 	// CodeSiteUserConflict: a user of the site's names exists but does not
 	// belong to the site's group (made for something else).
 	CodeSiteUserConflict = "site.user_conflict"
+	// CodeSiteDirMissing: a folder a site names (its web root, an app's
+	// working directory) is not a real directory below the site's app
+	// directory: it does not exist, is a file, or a link is on the way.
+	CodeSiteDirMissing = "site.dir_missing"
 )
 
 // MaxSiteDomains caps the domains of one site.
@@ -484,6 +492,41 @@ type SiteLogResponse struct {
 	// smaller than the requested offset was rotated: reading restarts at 0.
 	Offset int64 `json:"offset"`
 	Size   int64 `json:"size"`
+}
+
+// MaxSiteDirs caps the folders site.dirs returns.
+const MaxSiteDirs = 500
+
+// SiteDirsRequest lists the folders in Path, relative to the site's app
+// directory ("" for the app directory itself).
+type SiteDirsRequest struct {
+	Code string `json:"code"`
+	Path string `json:"path,omitempty"`
+}
+
+// Validate implements the helper's request validation hook.
+func (r SiteDirsRequest) Validate() error {
+	if !ValidSiteCode(r.Code) {
+		return invalid("code", "site_code")
+	}
+	if !ValidRelPath(r.Path) {
+		return invalid("path", "path")
+	}
+	return nil
+}
+
+// SiteDirsResponse is the result of site.dirs: the real directories in the
+// folder (links are left out), by name, only those a site's settings can
+// name (see ValidRelPath). A Path that is not a real directory below the
+// app directory is refused with CodeSiteDirMissing.
+type SiteDirsResponse struct {
+	Dirs []string `json:"dirs"`
+	// Truncated: the folder has more than MaxSiteDirs directories, or too
+	// many entries to look through; Dirs has a part of them.
+	Truncated bool `json:"truncated,omitempty"`
+	// AppMissing: the site's app directory does not exist yet (the site
+	// was never applied); its first apply makes it, and the web root in it.
+	AppMissing bool `json:"appMissing,omitempty"`
 }
 
 // App actions: synchronous status and log reads, and a restart operation.

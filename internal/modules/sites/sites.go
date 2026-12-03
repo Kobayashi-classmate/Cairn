@@ -14,6 +14,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -102,6 +103,9 @@ func (m *Module) Routes(r *api.Router) {
 		doc("Delete a site; ?deleteFiles=true also deletes its directory and users (starts a job)"), api.Returns(202, jobResponse{}))
 	r.Handle("GET /api/v1/sites/{code}/log", m.log, api.Require(Read),
 		doc("Read a site's nginx log: kind=access|error, offset (-1 for the last part)"), api.Returns(200, helperapi.SiteLogResponse{}))
+	r.Handle("GET /api/v1/sites/{code}/dirs", m.dirs, api.Require(Manage),
+		doc("Folders in a folder of the site's app directory (?path= relative to it), to choose the web root or working directory from"),
+		api.Returns(200, helperapi.SiteDirsResponse{}))
 	r.Handle("GET /api/v1/sites/{code}/app", m.appStatus, api.Require(Read),
 		doc("An app site's process as systemd reports it"), api.Returns(200, appStatusView{}))
 	r.Handle("GET /api/v1/sites/{code}/app/log", m.appLog, api.Require(Read),
@@ -502,6 +506,9 @@ func (m *Module) update(w http.ResponseWriter, r *http.Request) error {
 	if (req.Code != "" && req.Code != rw.spec.Code) || req.Type != rw.spec.Type {
 		return api.NewError(http.StatusBadRequest, "validation.invalid", map[string]any{"field": "type", "rule": "immutable"})
 	}
+	if err := m.checkDirs(r, rw.spec.Code, req); err != nil {
+		return err
+	}
 	m.portMu.Lock()
 	defer m.portMu.Unlock()
 	if req.App != nil && req.App.Port == 0 && rw.spec.App != nil {
@@ -654,6 +661,79 @@ func (m *Module) log(w http.ResponseWriter, r *http.Request) error {
 		return helperError(err)
 	}
 	return api.WriteJSON(w, http.StatusOK, resp)
+}
+
+// appDirOf is where a site's files are: its web root and an app's working
+// directory are relative to it.
+func appDirOf(code string) string { return "/srv/www/" + code + "/app" }
+
+// siteDirs asks the helper for the folders in p, relative to the site's
+// app directory. A folder that is not a real directory there is refused
+// with its full path.
+func (m *Module) siteDirs(r *http.Request, code, p string) (helperapi.SiteDirsResponse, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	var resp helperapi.SiteDirsResponse
+	err := m.Helper.Call(ctx, helperapi.ActionSiteDirs, callerOf(r), helperapi.SiteDirsRequest{Code: code, Path: p}, &resp)
+	if he, ok := helperapi.AsError(err); ok && he.Code == helperapi.CodeSiteDirMissing {
+		return resp, api.NewError(http.StatusConflict, he.Code, map[string]any{"path": path.Join(appDirOf(code), p)})
+	}
+	if err != nil {
+		return resp, helperError(err)
+	}
+	if resp.Dirs == nil {
+		resp.Dirs = []string{}
+	}
+	return resp, nil
+}
+
+func (m *Module) dirs(w http.ResponseWriter, r *http.Request) error {
+	rw, err := m.load(r.Context(), r.PathValue("code"))
+	if err != nil {
+		return err
+	}
+	req := helperapi.SiteDirsRequest{Code: rw.spec.Code, Path: r.URL.Query().Get("path")}
+	if err := req.Validate(); err != nil {
+		var he *helperapi.Error
+		if errors.As(err, &he) {
+			return api.NewError(http.StatusBadRequest, he.Code, he.Params)
+		}
+		return err
+	}
+	resp, err := m.siteDirs(r, req.Code, req.Path)
+	if err != nil {
+		return err
+	}
+	return api.WriteJSON(w, http.StatusOK, resp)
+}
+
+// checkDirs refuses a change whose web root (static and PHP sites) or
+// working directory (apps) is not a real directory below the site's app
+// directory, before anything is stored or a job starts: a typing mistake
+// would otherwise only show as 404s, or an app that does not start. A site
+// the helper never laid out (its creation failed early) passes: its first
+// apply makes them, as for a new site. Paths that are not valid are left
+// to the spec's own checks.
+func (m *Module) checkDirs(r *http.Request, code string, req siteRequest) error {
+	field, p := "root", req.Root
+	switch req.Type {
+	case helperapi.SiteApp:
+		field, p = "app.workDir", ""
+		if req.App != nil {
+			p = req.App.WorkDir
+		}
+	case helperapi.SiteProxy:
+		return nil
+	}
+	if p == "" || !helperapi.ValidRelPath(p) {
+		return nil
+	}
+	_, err := m.siteDirs(r, code, p)
+	var ae *api.Error
+	if errors.As(err, &ae) && ae.Code == helperapi.CodeSiteDirMissing {
+		ae.Params["field"] = field
+	}
+	return err
 }
 
 // Recover marks the sites and streams left applying by a job that no

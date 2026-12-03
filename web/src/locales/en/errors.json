@@ -283,7 +283,8 @@
       "cert_missing": "Certificate {cert} is not stored on this server.",
       "cert_coverage": "Certificate {cert} does not cover {domains}.",
       "selinux": "An SELinux label could not be set: {detail}",
-      "user_conflict": "The system user {user} already exists but is not in the group {group}: it was made for something else, and the site does not take it over. Choose another site code."
+      "user_conflict": "The system user {user} already exists but is not in the group {group}: it was made for something else, and the site does not take it over. Choose another site code.",
+      "dir_missing": "{path} does not exist or is not a directory (links are not accepted). Create it first, or choose an existing one."
     },
     "cert": {
       "invalid": "The certificate or key is not valid: {reason}",
@@ -486,7 +487,8 @@
     "cert_missing": "The site's certificate is not stored on this server.",
     "cert_coverage": "The certificate does not cover every domain of the site.",
     "selinux": "An SELinux label could not be set.",
-    "user_conflict": "A system user with one of the site's names already exists and was made for something else; the site does not take it over."
+    "user_conflict": "A system user with one of the site's names already exists and was made for something else; the site does not take it over.",
+    "dir_missing": "The directory is not in the site's app/ directory, or is not a directory (links are not accepted)."
   },
   "cert": {
     "not_found": "The certificate does not exist.",

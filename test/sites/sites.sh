@@ -153,7 +153,10 @@ step "PHP site php.test: the panel's own cookies do not reach the site's code, t
 lara_spec="{\"type\":\"php\",\"domains\":[\"lara.test\"],\"php\":\"$php\",\"root\":\"public\",\"writable\":[\"storage/app/public\"],\"allowSymlinks\":true}"
 follow POST /api/v1/sites "$lara_spec"
 lara=/srv/www/lara-test/app
-runuser -u cw-lara-test -- mkdir $lara/public
+# The web root is made with the site, for the owner, with the placeholder
+# page in it (not in app/).
+[ "$(stat -c '%U:%G %a' $lara/public)" = "cw-lara-test:cw-lara-test 2750" ] || fail "web root: $(stat -c '%U:%G %a' $lara/public)"
+grep_q "lara.test is ready" $lara/public/index.html && [ ! -e $lara/index.html ] || fail "placeholder: $(ls -l $lara $lara/public)"
 runuser -u cw-lara-test -- tee $lara/config.php >/dev/null <<'PHP'
 <?php define('LARA_DB_PASSWORD', 'lara-secret-value');
 PHP
@@ -193,10 +196,21 @@ done
 mv $lara/public $lara/public.real
 runuser -u cw-lara-test -- ln -s /srv/www/php-test/app $lara/public
 case "$(code lara.test /uploads/u.txt)" in 403 | 404) ;; *) fail "a web root linked to another site serves it: $(get lara.test /uploads/u.txt)" ;; esac
+# Nor is such a web root accepted when the site is saved, or listed.
+r=$(api -X PUT "$base/api/v1/sites/lara-test" -d "$lara_spec")
+printf '%s' "$r" | grep_q '"code":"site.dir_missing"' || fail "a linked web root was saved: $r"
+r=$(api "$base/api/v1/sites/lara-test/dirs")
+[ "$(printf '%s' "$r" | json '" ".join(d["dirs"])')" = "public.real storage" ] || fail "app/ folders: $r"
 rm $lara/public && mv $lara/public.real $lara/public
 get lara.test /storage/avatar.txt | grep_q -x avatar-marker || fail "public/storage after the checks"
 grep_q 'disable_symlinks if_not_owner from=/srv/www/lara-test/app;' /etc/nginx/cairn/sites/lara-test.conf || fail "lara-test.conf"
-step "lara.test: own public/storage served after saving; links to php.test's files and a linked web root refused"
+# A web root that does not exist is refused when the site is saved.
+r=$(api -X PUT "$base/api/v1/sites/lara-test" -d "${lara_spec/\"public\"/\"pubic\"}")
+printf '%s' "$r" | grep_q '"path":"/srv/www/lara-test/app/pubic"' || fail "a missing web root was saved: $r"
+[ "$(api "$base/api/v1/sites/lara-test" | json 'd["root"]')" = public ] || fail "the refused web root was stored"
+r=$(api "$base/api/v1/sites/lara-test/dirs?path=public")
+[ "$(printf '%s' "$r" | json '" ".join(d["dirs"])')" = "" ] || fail "public/ folders: $r"
+step "lara.test: own public/storage served after saving; links to php.test's files and a linked or missing web root refused"
 
 # A second PHP line next to the first, from the vendor repository: the
 # lines share /run/php. A site moves to it and back while a site stays on

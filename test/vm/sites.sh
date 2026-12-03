@@ -447,6 +447,10 @@ step "proxy site: the upstream gets site=1 without __Host-cairn_*; $ngx_user is 
 L=/srv/www/lv-test/app
 lv="{\"type\":\"php\",\"domains\":[\"lv.test\"],\"php\":\"$php\",\"root\":\"public\",\"writable\":[\"storage/app/public\"],\"allowSymlinks\":true}"
 follow POST /api/v1/sites "$lv"
+# The web root is made with the site, for the owner, and serves the
+# placeholder page until the site's own files are there.
+[ "$(stat -c %U "$L/public")" = cw-lv-test ] && curl -s -H 'Host: lv.test' http://127.0.0.1/ | grep_q "lv.test is ready" ||
+	fail "web root made with the site: $(ls -la "$L" "$L/public" 2>&1)"
 runuser -u cw-lv-test -- mkdir -p "$L/public"
 runuser -u cw-lv-test-run -- sh -c "echo lv-ok >$L/storage/app/public/f.txt"
 runuser -u cw-lv-test -- ln -s ../storage/app/public "$L/public/storage"
