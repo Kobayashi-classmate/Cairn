@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package guard
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Exemption times an administrator's address may be given.
+const (
+	MinExempt = time.Minute
+	MaxExempt = 24 * time.Hour
+)
+
+const (
+	// maxBans bounds the bans in force at once, below what one set holds:
+	// an attack from more addresses than this (IPv6 gives an attacker as
+	// many /64s as it likes) is not banned further until bans expire.
+	maxBans = 50000
+	// maxOffences bounds the addresses whose earlier bans are remembered.
+	maxOffences = 200000
+	// saveInterval is the least time between two writes of the state; a
+	// change in between is written by the next Tick.
+	saveInterval = time.Second
+	// futureSlack is how far ahead of the clock a journal entry's time
+	// may be before it is taken for now.
+	futureSlack = time.Minute
+)
+
+// Errors of the requests an administrator makes.
+var (
+	ErrDisabled   = errors.New("guard: the guard is off")
+	ErrAddress    = errors.New("guard: not an address that can be banned")
+	ErrAllowed    = errors.New("guard: the address is on the list of those never banned")
+	ErrDuration   = errors.New("guard: time out of range")
+	ErrNotBanned  = errors.New("guard: no such ban")
+	ErrUnknownSet = errors.New("guard: unknown set")
+)
+
+// Status is the guard's state for the panel.
+type Status struct {
+	Enabled bool `json:"enabled"`
+	// Table: the nftables table is loaded.
+	Table bool `json:"table"`
+	// Seq is the number of the last ban made.
+	Seq  uint64 `json:"seq"`
+	Bans []Ban  `json:"bans"`
+	// History holds the bans that ended, newest first.
+	History []Record `json:"history"`
+	// Exempt lists the addresses currently exempt.
+	Exempt []string `json:"exempt"`
+	// Tracked counts the addresses with failures in their window.
+	Tracked int `json:"tracked"`
+}
+
+// Engine decides. Its methods may be called from several goroutines.
+type Engine struct {
+	mu     sync.Mutex
+	cfg    Config
+	allow  []netip.Prefix
+	rules  Rules
+	tr     *tracker
+	st     state
+	exempt map[netip.Prefix]time.Time
+	fw     Firewall
+	now    func() time.Time
+	log    *slog.Logger
+	// statePath is where the state is saved ("" in tests: nowhere).
+	statePath string
+	dirty     bool
+	saved     time.Time
+	saveEvery time.Duration
+	// stale: an nft command failed, so the table may not be what the
+	// records say. Tick loads it again.
+	stale bool
+	// fullWarned is when the limit of bans was last logged.
+	fullWarned time.Time
+}
+
+// NewEngine makes an engine that is off until SetConfig.
+func NewEngine(fw Firewall, rules Rules, statePath string, log *slog.Logger) *Engine {
+	e := &Engine{rules: rules, tr: newTracker(trackerMax), fw: fw, now: time.Now, log: log, statePath: statePath, saveEvery: saveInterval,
+		st: state{Offences: map[string]offence{}}, exempt: map[netip.Prefix]time.Time{}}
+	if statePath != "" {
+		st, err := loadState(statePath)
+		if err != nil {
+			log.Error("state not read, starting without the earlier bans", "path", statePath, "err", err)
+		}
+		e.st = st
+	}
+	return e
+}
+
+func setKnown(set string) bool {
+	return set == SetAll || set == SourceSSH || set == SourcePanel
+}
+
+// spec is the table for the current configuration and bans.
+func (e *Engine) spec(now time.Time) TableSpec {
+	spec := TableSpec{SSHPorts: e.cfg.SSHPorts, PanelPorts: e.cfg.PanelPorts, Allow: e.allow, Elements: map[string][]Element{}}
+	for _, b := range e.st.Bans {
+		key, err := netip.ParsePrefix(b.Key)
+		if ttl := time.Unix(b.End, 0).Sub(now); err == nil && setKnown(b.Set) && ttl > 0 {
+			spec.Elements[b.Set] = append(spec.Elements[b.Set], Element{key, ttl})
+		}
+	}
+	for key, until := range e.exempt {
+		if ttl := until.Sub(now); ttl > 0 {
+			spec.Elements[setExempt] = append(spec.Elements[setExempt], Element{key, ttl})
+		}
+	}
+	return spec
+}
+
+// apply makes the table what the records say: gone while the guard is
+// off. A failure leaves it marked stale for Tick to try again.
+func (e *Engine) apply(ctx context.Context) error {
+	var err error
+	switch {
+	case e.cfg.Enabled:
+		err = e.fw.Load(ctx, e.spec(e.now()))
+	case e.fw.Present(ctx):
+		err = e.fw.Delete(ctx)
+	}
+	e.stale = err != nil
+	return err
+}
+
+// end moves the bans keep refuses into the history.
+func (e *Engine) end(now time.Time, reason string, ended func(Ban) bool) []Ban {
+	var gone []Ban
+	e.st.Bans = slices.DeleteFunc(e.st.Bans, func(b Ban) bool {
+		if !ended(b) {
+			return false
+		}
+		gone = append(gone, b)
+		e.st.History = append(e.st.History, Record{Ban: b, Ended: now.Unix(), EndReason: reason})
+		return true
+	})
+	if len(gone) > 0 {
+		e.dirty = true
+	}
+	return gone
+}
+
+// within reports whether every address of key is in one of the networks.
+func within(key netip.Prefix, nets []netip.Prefix) bool {
+	for _, n := range nets {
+		if n.Bits() <= key.Bits() && n.Contains(key.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(nets []netip.Prefix, a netip.Addr) bool {
+	for _, n := range nets {
+		if n.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetConfig takes a new configuration and rebuilds the table: the bans
+// keep the time they have left. Bans of a source that is now off, and of
+// addresses now never banned, end; with the guard off all of them do.
+func (e *Engine) SetConfig(ctx context.Context, cfg Config) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cfg, e.allow = cfg, cfg.allowed()
+	now := e.now()
+	if !cfg.Enabled {
+		e.end(now, EndUnbanned, func(Ban) bool { return true })
+		e.tr = newTracker(trackerMax)
+		clear(e.exempt)
+	} else {
+		e.end(now, EndAllowed, func(b Ban) bool {
+			key, err := netip.ParsePrefix(b.Key)
+			if err != nil || within(key, e.allow) {
+				return true
+			}
+			_, on := cfg.source(b.Source)
+			return b.Source != SourceManual && !on
+		})
+	}
+	e.expire(now)
+	err := e.apply(ctx)
+	e.save()
+	return err
+}
+
+// Since is the time from which the journal has to be read for the
+// counts to be whole.
+func (e *Engine) Since() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.now().Add(-e.cfg.maxWindow())
+}
+
+func (e *Engine) banned(set string, key netip.Prefix) bool {
+	k := key.String()
+	return slices.ContainsFunc(e.st.Bans, func(b Ban) bool { return b.Set == set && b.Key == k })
+}
+
+// Handle reads one journal entry and bans its address when that is due.
+func (e *Engine) Handle(ctx context.Context, entry Entry) {
+	ev, ok := e.rules.Match(entry)
+	if !ok {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	src, on := e.cfg.source(ev.Source)
+	if !on || !Bannable(ev.Addr) {
+		return
+	}
+	key := KeyOf(ev.Addr)
+	tk := trackKey{ev.Source, key}
+	if !ev.Failure {
+		// A sign-in that worked neither exempts the address nor clears
+		// its count: whoever holds one low-privileged account would
+		// otherwise buy unlimited guesses at the others.
+		return
+	}
+	now := e.now()
+	// The window is counted on the entries' own times (the journal is
+	// read again after a restart), within reason: an entry from before
+	// the window means nothing any more, one from the future is from now.
+	if ev.Time.After(now.Add(futureSlack)) {
+		ev.Time = now
+	}
+	if now.Sub(ev.Time) > src.Window() {
+		return
+	}
+	if contains(e.allow, ev.Addr) || e.exempt[key].After(now) {
+		return
+	}
+	if ev.Time.Unix() <= e.st.Offences[offenceKey(ev.Source, key.String())].LastStart {
+		// Part of a ban already made (the journal read again).
+		return
+	}
+	set := ev.Source
+	if src.Scope == ScopeAll {
+		set = SetAll
+	}
+	if e.banned(set, key) {
+		return
+	}
+	if len(e.st.Bans) >= maxBans {
+		if now.Sub(e.fullWarned) > time.Hour {
+			e.fullWarned = now
+			e.log.Error("the limit of bans is reached, no further address is banned until some expire", "bans", len(e.st.Bans))
+		}
+		return
+	}
+	if e.tr.add(tk, ev.Time, src.Window(), src.MaxFailures) < src.MaxFailures {
+		return
+	}
+	if _, err := e.ban(ctx, now, set, key, ev.Source, src.Ban(), ev.Reason, ev.User); err != nil {
+		// The count stays: the next failure tries again.
+		e.log.Error("ban failed", "address", key.String(), "source", ev.Source, "err", err)
+	}
+}
+
+// ban blocks key in set. base is the source's ban time, doubled for each
+// earlier ban of the address by the source; a manual ban lasts base.
+func (e *Engine) ban(ctx context.Context, now time.Time, set string, key netip.Prefix, source string, base time.Duration, reason, user string) (Ban, error) {
+	id := offenceKey(source, key.String())
+	off := e.st.Offences[id]
+	if off.LastEnd > 0 && now.Sub(time.Unix(off.LastEnd, 0)) > forgetAfter {
+		off.Count = 0
+	}
+	off.Count++
+	dur := base
+	if source != SourceManual {
+		dur = banDuration(base, off.Count)
+	}
+	if err := e.fw.Put(ctx, set, key, dur); err != nil {
+		e.stale = true
+		return Ban{}, err
+	}
+	e.st.Seq++
+	b := Ban{Seq: e.st.Seq, Key: key.String(), Set: set, Source: source, Start: now.Unix(), End: now.Add(dur).Unix(),
+		Offence: off.Count, Reason: reason, User: user}
+	off.LastStart, off.LastEnd = b.Start, b.End
+	e.st.Offences[id] = off
+	e.st.Bans = append(e.st.Bans, b)
+	e.tr.reset(trackKey{source, key})
+	e.dirty = true
+	e.save()
+	e.log.Warn("banned", "address", b.Key, "source", source, "set", set, "seconds", int64(dur/time.Second), "offence", off.Count)
+	return b, nil
+}
+
+// expire moves the bans whose time is up into the history and forgets
+// what is too old to matter.
+func (e *Engine) expire(now time.Time) {
+	for _, b := range e.end(now, EndExpired, func(b Ban) bool { return b.End <= now.Unix() }) {
+		e.log.Info("ban expired", "address", b.Key, "source", b.Source)
+	}
+	cut := now.Add(-historyDays * 24 * time.Hour).Unix()
+	e.st.History = slices.DeleteFunc(e.st.History, func(r Record) bool { return r.Ended < cut })
+	if n := len(e.st.History) - historyMax; n > 0 {
+		e.st.History = slices.Delete(e.st.History, 0, n)
+	}
+	for id, off := range e.st.Offences {
+		if now.Sub(time.Unix(off.LastEnd, 0)) > forgetAfter {
+			delete(e.st.Offences, id)
+			e.dirty = true
+		}
+	}
+	if over := len(e.st.Offences) - maxOffences; over > 0 {
+		// Too many to remember: the ones whose ban ended longest ago go
+		// first (a ban in force ends in the future).
+		type ended struct {
+			id string
+			at int64
+		}
+		all := make([]ended, 0, len(e.st.Offences))
+		for id, off := range e.st.Offences {
+			all = append(all, ended{id, off.LastEnd})
+		}
+		slices.SortFunc(all, func(a, b ended) int { return cmp.Compare(a.at, b.at) })
+		for _, o := range all[:over+maxOffences/10] {
+			delete(e.st.Offences, o.id)
+		}
+		e.dirty = true
+	}
+	for key, until := range e.exempt {
+		if !until.After(now) {
+			delete(e.exempt, key)
+		}
+	}
+}
+
+// Tick does the periodic work: expiry, and making the table what the
+// records say when it is not: something outside removed it (a flush of
+// the whole ruleset), an nft command failed earlier, or it is still there
+// with the guard off.
+func (e *Engine) Tick(ctx context.Context) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.now()
+	e.expire(now)
+	if w := e.cfg.maxWindow(); w > 0 {
+		e.tr.sweep(now, w)
+	}
+	if present := e.fw.Present(ctx); e.stale || present != e.cfg.Enabled {
+		e.log.Warn("the table is not what it should be, setting it right", "present", present, "enabled", e.cfg.Enabled, "stale", e.stale)
+		if err := e.apply(ctx); err != nil {
+			e.log.Error("table not set right", "err", err)
+		}
+	}
+	e.write()
+}
+
+// Flush writes the state now (the daemon stopping).
+func (e *Engine) Flush() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.write()
+}
+
+// save writes the state when it changed, but not more often than
+// saveEvery: under attack every ban would otherwise rewrite the file.
+// What it leaves, the next Tick writes; a crash in between loses at most
+// that, and the lost bans' elements still expire in the table.
+func (e *Engine) save() {
+	if e.dirty && time.Since(e.saved) < e.saveEvery {
+		return
+	}
+	e.write()
+}
+
+func (e *Engine) write() {
+	if !e.dirty || e.statePath == "" {
+		e.dirty = false
+		return
+	}
+	e.saved = time.Now()
+	if err := saveState(e.statePath, e.st); err != nil {
+		e.log.Error("state not saved", "path", e.statePath, "err", err)
+		return
+	}
+	e.dirty = false
+}
+
+// Status reports the bans, and up to history ended ones.
+func (e *Engine) Status(ctx context.Context, history int) Status {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.now()
+	s := Status{Enabled: e.cfg.Enabled, Seq: e.st.Seq, Bans: slices.Clone(e.st.Bans), History: []Record{}, Exempt: []string{}, Tracked: len(e.tr.hits)}
+	if s.Bans == nil {
+		s.Bans = []Ban{}
+	}
+	s.Table = e.fw.Present(ctx)
+	for i := len(e.st.History) - 1; i >= 0 && len(s.History) < history; i-- {
+		s.History = append(s.History, e.st.History[i])
+	}
+	for key, until := range e.exempt {
+		if until.After(now) {
+			s.Exempt = append(s.Exempt, key.String())
+		}
+	}
+	slices.Sort(s.Exempt)
+	return s
+}
+
+// parseKey reads an address, or a key as a ban shows it.
+func parseKey(s string) (netip.Prefix, error) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		if a := p.Addr(); a.Zone() == "" && Bannable(a) && KeyOf(a) == p {
+			return p, nil
+		}
+		return netip.Prefix{}, ErrAddress
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil || a.Zone() != "" || !Bannable(a.Unmap()) {
+		return netip.Prefix{}, ErrAddress
+	}
+	return KeyOf(a), nil
+}
+
+// Unban lifts the ban of address in set; an empty set means every set,
+// an empty address every ban. It returns the bans lifted.
+func (e *Engine) Unban(ctx context.Context, set, address string) ([]Ban, error) {
+	if set != "" && !setKnown(set) {
+		return nil, ErrUnknownSet
+	}
+	key := ""
+	if address != "" {
+		p, err := parseKey(address)
+		if err != nil {
+			return nil, err
+		}
+		key = p.String()
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.now()
+	gone := e.end(now, EndUnbanned, func(b Ban) bool {
+		return (set == "" || b.Set == set) && (key == "" || b.Key == key)
+	})
+	if len(gone) == 0 && key != "" {
+		return nil, ErrNotBanned
+	}
+	for _, b := range gone {
+		// A ban lifted by hand was likely a mistake: it does not make the
+		// next one longer. LastStart stays, so that the failures behind
+		// it are not counted again.
+		id := offenceKey(b.Source, b.Key)
+		if off, ok := e.st.Offences[id]; ok {
+			off.Count, off.LastEnd = max(0, off.Count-1), now.Unix()
+			e.st.Offences[id] = off
+		}
+		e.log.Info("unbanned", "address", b.Key, "set", b.Set)
+	}
+	// One element is taken out; for more the table is loaded anew, in
+	// one transaction however many there are.
+	var err error
+	switch {
+	case len(gone) == 0:
+	case len(gone) == 1 && !e.stale:
+		p, perr := netip.ParsePrefix(gone[0].Key)
+		if perr != nil || !setKnown(gone[0].Set) || e.fw.Remove(ctx, gone[0].Set, p) != nil {
+			err = e.apply(ctx)
+		}
+	default:
+		err = e.apply(ctx)
+	}
+	e.save()
+	return gone, err
+}
+
+// BanManual blocks address on every port for d, replacing a manual ban
+// it already has.
+func (e *Engine) BanManual(ctx context.Context, address string, d time.Duration) (Ban, error) {
+	key, err := parseKey(address)
+	if err != nil {
+		return Ban{}, err
+	}
+	if d < MinBan || d > Permanent {
+		return Ban{}, ErrDuration
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.cfg.Enabled {
+		return Ban{}, ErrDisabled
+	}
+	if within(key, e.allow) {
+		return Ban{}, ErrAllowed
+	}
+	now := e.now()
+	b, err := e.ban(ctx, now, SetAll, key, SourceManual, d, "manual", "")
+	if err != nil {
+		return Ban{}, err
+	}
+	// The new ban took the place of an earlier one in the set.
+	e.end(now, EndUnbanned, func(old Ban) bool { return old.Set == SetAll && old.Key == b.Key && old.Seq != b.Seq })
+	e.save()
+	return b, nil
+}
+
+// Exempt keeps address out of the bans' reach for d: the address of an
+// administrator at work in the panel. With the guard off it does nothing.
+func (e *Engine) Exempt(ctx context.Context, address string, d time.Duration) error {
+	a, err := netip.ParseAddr(address)
+	if err != nil {
+		return ErrAddress
+	}
+	if d < MinExempt || d > MaxExempt {
+		return ErrDuration
+	}
+	a = a.WithZone("").Unmap()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.cfg.Enabled || !Bannable(a) {
+		// Loopback (the panel behind a proxy) is never banned anyway.
+		return nil
+	}
+	key := KeyOf(a)
+	if err := e.fw.Put(ctx, setExempt, key, d); err != nil {
+		e.stale = true
+		return fmt.Errorf("guard: exempt %s: %w", key, err)
+	}
+	e.exempt[key] = e.now().Add(d)
+	e.tr.reset(trackKey{SourceSSH, key})
+	e.tr.reset(trackKey{SourcePanel, key})
+	return nil
+}
