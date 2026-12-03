@@ -57,7 +57,6 @@
     "agreementLink": "Read the agreement",
     "addAccount": "Add a DNS account",
     "autoRenew": "Renew automatically",
-    "advanced": "Advanced",
     "description": "A free certificate from an ACME certificate authority such as Let's Encrypt.",
     "nameHint": "Shown in lists; leave it empty to name it after the first domain.",
     "noAccounts": "Add a DNS account first",

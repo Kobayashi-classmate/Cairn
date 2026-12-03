@@ -3,7 +3,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { ChevronRight } from '@lucide/vue'
 import { isStepUpRequired } from '@/api/client'
 import { SITE_TYPES, createSite, type SiteType } from '@/api/sites'
 import FormField from '@/components/common/FormField.vue'
@@ -13,7 +12,7 @@ import OptionGroup from '@/components/common/OptionGroup.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
 import TagInput from '@/components/common/TagInput.vue'
-import type { OptionItem, SelectOption } from '@/components/common/types'
+import type { FormTab, OptionItem, SelectOption } from '@/components/common/types'
 import { Input } from '@/components/ui/input'
 import { useCertChoices } from '@/certs/useCertChoices'
 import { useNavRoutes } from '@/composables/useNavRoutes'
@@ -35,7 +34,9 @@ import { useSitesStore } from '@/stores/sites'
 import { runSiteJob } from './actions'
 import AppFields from './AppFields.vue'
 
-// "New site" (interface spec, section 6: form sheet with "Will do").
+// "New site" (interface spec, section 6: form dialog with "Will do"), in
+// tabs: the site itself, HTTPS, and more options for the types that serve
+// files or run an app.
 
 /**
  * Example upstream for the empty proxy field. Kept out of the template: a
@@ -55,14 +56,6 @@ const errors = ref<FieldErrors>({})
 const submitting = ref(false)
 const error = ref<unknown>(null)
 const domainsInput = ref<InstanceType<typeof TagInput> | null>(null)
-const advancedOpen = ref(false)
-
-/** Fields inside "Advanced"; an error there opens it. */
-const ADVANCED_FIELDS = ['index', 'writable', 'app.workDir', 'app.memoryMb', 'app.cpuPercent', 'app.healthPath'] as const
-
-function onToggleAdvanced(event: Event) {
-  advancedOpen.value = (event.target as HTMLDetailsElement).open
-}
 
 const phpLines = computed(() => store.list?.php ?? [])
 const systemd = computed(() => store.list?.systemd !== false)
@@ -75,11 +68,17 @@ watch(
     Object.assign(form, emptySiteForm('static', phpLines.value[0] ?? ''))
     errors.value = {}
     error.value = null
-    advancedOpen.value = false
     void reloadCerts()
   },
   { immediate: true },
 )
+
+const tabs = computed<FormTab[]>(() => [
+  { value: 'general', label: t('common.sheet.general') },
+  { value: 'https', label: t('sites.form.https') },
+  // A proxy has no more options.
+  ...(form.type === 'proxy' ? [] : [{ value: 'advanced', label: t('common.sheet.advanced') }]),
+])
 
 const typeOptions = computed<OptionItem[]>(() =>
   SITE_TYPES.map((type) => ({
@@ -147,10 +146,7 @@ const steps = computed(() => {
 async function submit() {
   domainsInput.value?.commit()
   errors.value = validateSiteForm(form, 'create', certs.value)
-  if (Object.keys(errors.value).length > 0) {
-    if (ADVANCED_FIELDS.some((field) => errors.value[field])) advancedOpen.value = true
-    return
-  }
+  if (Object.keys(errors.value).length > 0) return
   submitting.value = true
   error.value = null
   try {
@@ -173,108 +169,111 @@ async function submit() {
     :submit-label="t('sites.create.submit')"
     :submitting="submitting"
     :steps="steps"
+    size="lg"
+    :tabs="tabs"
     @submit="submit"
   >
-    <div class="flex flex-col gap-1.5">
-      <span class="text-detail font-medium" id="site-type-label">{{ t('common.field.type') }}</span>
-      <OptionGroup v-model="siteType" :options="typeOptions" aria-labelledby="site-type-label" />
-    </div>
+    <template #tab-general>
+      <div class="flex flex-col gap-1.5">
+        <span class="text-detail font-medium" id="site-type-label">{{ t('common.field.type') }}</span>
+        <OptionGroup v-model="siteType" :options="typeOptions" grid aria-labelledby="site-type-label" />
+      </div>
 
-    <FormField id="site-domains" :label="t('common.field.domains')" :hint="t('sites.form.domainsHint')" :error="errors.domains">
-      <template #default="field">
-        <TagInput
-          ref="domainsInput"
-          v-bind="field"
-          v-model="form.domains"
-          :normalize="normalizeHost"
-          :valid="isSiteHost"
-          :max="MAX_DOMAINS"
-          placeholder="example.com"
-        />
-      </template>
-    </FormField>
-    <Notice v-if="onPanelHost.length > 0" tone="warning">
-      {{ t('sites.domains.panelHost', { domains: onPanelHost.join(', ') }, onPanelHost.length) }}
-    </Notice>
-
-    <FormField id="site-code" :label="t('common.field.siteCode')" :hint="t('sites.form.codeHint')" :error="errors.code">
-      <template #default="field">
-        <Input
-          v-bind="field"
-          v-model="form.code"
-          maxlength="20"
-          autocomplete="off"
-          spellcheck="false"
-          autocapitalize="none"
-          dir="ltr"
-          class="font-mono"
-          :placeholder="code || t('sites.form.codePlaceholder')"
-        />
-      </template>
-    </FormField>
-
-    <template v-if="form.type === 'php'">
-      <Notice v-if="phpLines.length === 0" tone="warning">
-        {{ t('sites.form.noPhp') }}
-        <template v-if="navRoutes.has('software')" #action>
-          <RouterLink :to="{ name: 'software' }" class="underline underline-offset-2">{{ t('sites.form.installPhp') }}</RouterLink>
+      <FormField id="site-domains" :label="t('common.field.domains')" :hint="t('sites.form.domainsHint')" :error="errors.domains">
+        <template #default="field">
+          <TagInput
+            ref="domainsInput"
+            v-bind="field"
+            v-model="form.domains"
+            :normalize="normalizeHost"
+            :valid="isSiteHost"
+            :max="MAX_DOMAINS"
+            placeholder="example.com"
+          />
         </template>
+      </FormField>
+      <Notice v-if="onPanelHost.length > 0" tone="warning">
+        {{ t('sites.domains.panelHost', { domains: onPanelHost.join(', ') }, onPanelHost.length) }}
       </Notice>
-      <FormField id="site-php" :label="t('common.field.php')" :error="errors.php">
-        <template #default="field">
-          <SelectField v-bind="field" v-model="form.php" :options="phpOptions" :disabled="phpLines.length === 0" />
-        </template>
-      </FormField>
-    </template>
 
-    <template v-if="form.type === 'proxy'">
-      <FormField id="site-proxy" :label="t('common.field.proxy')" :hint="t('sites.form.proxyHint')" :error="errors.proxyUrl">
+      <FormField id="site-code" :label="t('common.field.siteCode')" :hint="t('sites.form.codeHint')" :error="errors.code">
         <template #default="field">
           <Input
             v-bind="field"
-            v-model="form.proxyUrl"
-            type="url"
-            :placeholder="PROXY_EXAMPLE"
+            v-model="form.code"
+            maxlength="20"
             autocomplete="off"
             spellcheck="false"
+            autocapitalize="none"
             dir="ltr"
             class="font-mono"
+            :placeholder="code || t('sites.form.codePlaceholder')"
           />
         </template>
       </FormField>
-      <SwitchField v-model="form.webSocket" :label="t('sites.form.webSocket')" :hint="t('sites.form.webSocketHint')" />
-      <SwitchField
-        v-model="form.upstreamHost"
-        :label="t('sites.form.upstreamHost')"
-        :hint="t('sites.form.upstreamHostHint')"
-      />
+
+      <template v-if="form.type === 'php'">
+        <Notice v-if="phpLines.length === 0" tone="warning">
+          {{ t('sites.form.noPhp') }}
+          <template v-if="navRoutes.has('software')" #action>
+            <RouterLink :to="{ name: 'software' }" class="underline underline-offset-2">{{ t('sites.form.installPhp') }}</RouterLink>
+          </template>
+        </Notice>
+        <FormField id="site-php" :label="t('common.field.php')" :error="errors.php">
+          <template #default="field">
+            <SelectField v-bind="field" v-model="form.php" :options="phpOptions" :disabled="phpLines.length === 0" />
+          </template>
+        </FormField>
+      </template>
+
+      <template v-if="form.type === 'proxy'">
+        <FormField id="site-proxy" :label="t('common.field.proxy')" :hint="t('sites.form.proxyHint')" :error="errors.proxyUrl">
+          <template #default="field">
+            <Input
+              v-bind="field"
+              v-model="form.proxyUrl"
+              type="url"
+              :placeholder="PROXY_EXAMPLE"
+              autocomplete="off"
+              spellcheck="false"
+              dir="ltr"
+              class="font-mono"
+            />
+          </template>
+        </FormField>
+        <SwitchField v-model="form.webSocket" :label="t('sites.form.webSocket')" :hint="t('sites.form.webSocketHint')" />
+        <SwitchField
+          v-model="form.upstreamHost"
+          :label="t('sites.form.upstreamHost')"
+          :hint="t('sites.form.upstreamHostHint')"
+        />
+      </template>
+
+      <AppFields v-if="form.type === 'app'" :app="form.app" :errors="errors" :runtimes="runtimes" mode="create" part="main" id-prefix="site-app" />
+
+      <template v-if="servesFiles(form.type)">
+        <FormField id="site-rewrite" :label="t('common.field.rewrite')" :hint="t('sites.form.rewriteHint')">
+          <template #default="field">
+            <SelectField v-bind="field" v-model="form.rewrite" :options="rewriteOptions" />
+          </template>
+        </FormField>
+        <FormField id="site-root" :label="t('common.field.root')" :hint="t('sites.form.rootHint')" :error="errors.root">
+          <template #default="field">
+            <Input
+              v-bind="field"
+              v-model="form.root"
+              :placeholder="t('sites.form.rootPlaceholder')"
+              autocomplete="off"
+              spellcheck="false"
+              dir="ltr"
+              class="font-mono"
+            />
+          </template>
+        </FormField>
+      </template>
     </template>
 
-    <AppFields v-if="form.type === 'app'" :app="form.app" :errors="errors" :runtimes="runtimes" mode="create" part="main" id-prefix="site-app" />
-
-    <template v-if="servesFiles(form.type)">
-      <FormField id="site-rewrite" :label="t('common.field.rewrite')" :hint="t('sites.form.rewriteHint')">
-        <template #default="field">
-          <SelectField v-bind="field" v-model="form.rewrite" :options="rewriteOptions" />
-        </template>
-      </FormField>
-      <FormField id="site-root" :label="t('common.field.root')" :hint="t('sites.form.rootHint')" :error="errors.root">
-        <template #default="field">
-          <Input
-            v-bind="field"
-            v-model="form.root"
-            :placeholder="t('sites.form.rootPlaceholder')"
-            autocomplete="off"
-            spellcheck="false"
-            dir="ltr"
-            class="font-mono"
-          />
-        </template>
-      </FormField>
-    </template>
-
-    <section class="flex flex-col gap-4 border-t pt-4" :aria-label="t('sites.form.https')">
-      <h3 class="m-0 text-detail font-semibold">{{ t('sites.form.https') }}</h3>
+    <template #tab-https>
       <template v-if="covering.length > 0">
         <FormField id="site-cert" :label="t('sites.form.certificate')" :hint="t('sites.form.certHint')" :error="errors.tlsCert">
           <template #default="field">
@@ -287,52 +286,39 @@ async function submit() {
         </template>
       </template>
       <p v-else class="m-0 text-detail text-muted-foreground">{{ t('sites.create.httpsLater') }}</p>
-    </section>
+    </template>
 
-    <details
-      v-if="form.type !== 'proxy'"
-      :open="advancedOpen"
-      class="group rounded-md border px-3 py-2 open:pb-4"
-      @toggle="onToggleAdvanced"
-    >
-      <summary
-        class="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-detail font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+    <template #tab-advanced>
+      <AppFields v-if="form.type === 'app'" :app="form.app" :errors="errors" :runtimes="runtimes" mode="create" part="advanced" id-prefix="site-app" />
+      <FormField
+        v-if="servesFiles(form.type)"
+        id="site-index"
+        :label="t('common.field.index')"
+        :hint="t('sites.form.indexHint')"
+        :error="errors.index"
       >
-        <ChevronRight class="size-4 transition-transform group-open:rotate-90" aria-hidden="true" />
-        {{ t('sites.create.advanced') }}
-      </summary>
-      <div class="mt-4 flex flex-col gap-5">
-        <AppFields v-if="form.type === 'app'" :app="form.app" :errors="errors" :runtimes="runtimes" mode="create" part="advanced" id-prefix="site-app" />
-        <FormField
-          v-if="servesFiles(form.type)"
-          id="site-index"
-          :label="t('common.field.index')"
-          :hint="t('sites.form.indexHint')"
-          :error="errors.index"
-        >
-          <template #default="field">
-            <TagInput v-bind="field" v-model="form.index" :valid="isIndexName" mono placeholder="index.html" />
-          </template>
-        </FormField>
-        <FormField
-          v-if="hasWritable(form.type)"
-          id="site-writable"
-          :label="t('common.field.writable')"
-          :hint="form.type === 'app' ? t('sites.app.writableHint') : t('sites.form.writableHint')"
-          :error="errors.writable"
-        >
-          <template #default="field">
-            <TagInput
-              v-bind="field"
-              v-model="form.writable"
-              :valid="(path: string) => path !== '' && isRelativePath(path)"
-              mono
-              placeholder="uploads"
-            />
-          </template>
-        </FormField>
-      </div>
-    </details>
+        <template #default="field">
+          <TagInput v-bind="field" v-model="form.index" :valid="isIndexName" mono placeholder="index.html" />
+        </template>
+      </FormField>
+      <FormField
+        v-if="hasWritable(form.type)"
+        id="site-writable"
+        :label="t('common.field.writable')"
+        :hint="form.type === 'app' ? t('sites.app.writableHint') : t('sites.form.writableHint')"
+        :error="errors.writable"
+      >
+        <template #default="field">
+          <TagInput
+            v-bind="field"
+            v-model="form.writable"
+            :valid="(path: string) => path !== '' && isRelativePath(path)"
+            mono
+            placeholder="uploads"
+          />
+        </template>
+      </FormField>
+    </template>
 
     <Notice v-if="error" tone="destructive">{{ errorMessage(error) }}</Notice>
   </FormSheet>

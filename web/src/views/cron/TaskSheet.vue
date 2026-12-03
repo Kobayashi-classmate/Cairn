@@ -23,7 +23,7 @@ import Notice from '@/components/common/Notice.vue'
 import OptionGroup from '@/components/common/OptionGroup.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
-import type { OptionItem, SelectOption } from '@/components/common/types'
+import type { FormTab, OptionItem, SelectOption } from '@/components/common/types'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DEFAULT_PRESET, describeSchedule, isScheduleText, toExpression } from '@/cron/schedule'
@@ -36,7 +36,8 @@ import ScheduleEditor from './ScheduleEditor.vue'
 
 // "New task" / "Change task" (form sheet): a shell script run as a site
 // owner or another user, a URL to fetch, or a backup plan to run, on a
-// schedule. Each task becomes a systemd service and timer.
+// schedule. Each task becomes a systemd service and timer. The form is in
+// tabs: what the task runs, and when.
 const CodeEditor = defineAsyncComponent(() => import('@/views/files/CodeEditor.vue'))
 
 const open = defineModel<boolean>('open', { required: true })
@@ -131,6 +132,11 @@ watch(
   },
   { immediate: true },
 )
+
+const tabs = computed<FormTab[]>(() => [
+  { value: 'general', label: t('common.sheet.general') },
+  { value: 'schedule', label: t('common.field.schedule') },
+])
 
 const typeOptions = computed<OptionItem[]>(() =>
   TASK_TYPES.map((type) => ({ value: type, label: t(`cron.type.${type}`), hint: t(`cron.typeHint.${type}`) })),
@@ -260,79 +266,85 @@ async function submit() {
     :submit-label="editing ? t('common.action.save') : t('cron.task.create')"
     :submitting="submitting"
     :steps="steps"
+    size="lg"
+    :tabs="tabs"
     @submit="submit"
   >
-    <FormField id="task-name" :label="t('common.field.name')" :error="errors.name">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.name" maxlength="64" autocomplete="off" />
-      </template>
-    </FormField>
-
-    <div class="flex flex-col gap-1.5">
-      <span id="task-type-label" class="text-detail font-medium">{{ t('common.field.type') }}</span>
-      <OptionGroup v-model="form.type" :options="typeOptions" aria-labelledby="task-type-label" />
-    </div>
-
-    <div class="flex flex-col gap-1.5">
-      <label for="task-schedule" class="text-detail font-medium">{{ t('common.field.schedule') }}</label>
-      <ScheduleEditor id="task-schedule" v-model:expression="form.schedule" :invalid="!!errors.schedule" />
-      <p v-if="errors.schedule" class="m-0 text-xs font-medium text-destructive">{{ errors.schedule }}</p>
-    </div>
-
-    <template v-if="form.type === 'shell'">
-      <FormField id="task-user" :label="t('cron.task.user')" :hint="canRoot ? t('cron.task.userHint') : t('cron.task.userHintSites')" :error="errors.user">
+    <template #tab-general>
+      <FormField id="task-name" :label="t('common.field.name')" :error="errors.name">
         <template #default="field">
-          <Skeleton v-if="!users && !usersError" class="h-9 w-full" />
-          <SelectField v-else v-bind="field" v-model="form.user" :options="userOptions" :placeholder="t('cron.task.userPlaceholder')" />
+          <Input v-bind="field" v-model="form.name" maxlength="64" autocomplete="off" />
         </template>
       </FormField>
-      <Notice v-if="usersError" tone="destructive">{{ errorMessage(usersError) }}</Notice>
-      <Notice v-if="isRoot" tone="warning">
-        {{ t('cron.task.rootNote') }}
-        <template v-if="users && !users.rootTerminal"> {{ t('cron.task.rootOff') }}</template>
-      </Notice>
-      <Notice v-else-if="isOtherUser" tone="warning">{{ t('cron.task.userNote') }}</Notice>
+
       <div class="flex flex-col gap-1.5">
-        <span id="task-script-label" class="text-detail font-medium">{{ t('common.field.script') }}</span>
-        <div class="h-60" role="group" aria-labelledby="task-script-label">
-          <CodeEditor ref="editor" :key="scriptVersion" :value="form.script" path="task.sh" :label="t('common.field.script')" :autofocus="false" @changed="syncScript" @save="submit" />
-        </div>
-        <p class="m-0 text-xs text-muted-foreground">{{ t('cron.task.scriptHint', { size: formatBytes(SCRIPT_MAX) }) }}</p>
-        <p v-if="errors.script" class="m-0 text-xs font-medium text-destructive">{{ errors.script }}</p>
+        <span id="task-type-label" class="text-detail font-medium">{{ t('common.field.type') }}</span>
+        <OptionGroup v-model="form.type" :options="typeOptions" aria-labelledby="task-type-label" />
       </div>
-    </template>
 
-    <FormField v-else-if="form.type === 'url'" id="task-url" :label="t('common.field.url')" :hint="t('cron.task.urlHint')" :error="errors.url">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.url" type="url" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
+      <template v-if="form.type === 'shell'">
+        <FormField id="task-user" :label="t('cron.task.user')" :hint="canRoot ? t('cron.task.userHint') : t('cron.task.userHintSites')" :error="errors.user">
+          <template #default="field">
+            <Skeleton v-if="!users && !usersError" class="h-9 w-full" />
+            <SelectField v-else v-bind="field" v-model="form.user" :options="userOptions" :placeholder="t('cron.task.userPlaceholder')" />
+          </template>
+        </FormField>
+        <Notice v-if="usersError" tone="destructive">{{ errorMessage(usersError) }}</Notice>
+        <Notice v-if="isRoot" tone="warning">
+          {{ t('cron.task.rootNote') }}
+          <template v-if="users && !users.rootTerminal"> {{ t('cron.task.rootOff') }}</template>
+        </Notice>
+        <Notice v-else-if="isOtherUser" tone="warning">{{ t('cron.task.userNote') }}</Notice>
+        <div class="flex flex-col gap-1.5">
+          <span id="task-script-label" class="text-detail font-medium">{{ t('common.field.script') }}</span>
+          <div class="h-60" role="group" aria-labelledby="task-script-label">
+            <CodeEditor ref="editor" :key="scriptVersion" :value="form.script" path="task.sh" :label="t('common.field.script')" :autofocus="false" @changed="syncScript" @save="submit" />
+          </div>
+          <p class="m-0 text-xs text-muted-foreground">{{ t('cron.task.scriptHint', { size: formatBytes(SCRIPT_MAX) }) }}</p>
+          <p v-if="errors.script" class="m-0 text-xs font-medium text-destructive" data-field-error>{{ errors.script }}</p>
+        </div>
       </template>
-    </FormField>
 
-    <template v-else>
-      <FormField
-        id="task-plan"
-        :label="t('common.field.plan')"
-        :hint="plans && plans.length === 0 ? t('cron.task.noPlans') : undefined"
-        :error="errors.plan"
-      >
+      <FormField v-else-if="form.type === 'url'" id="task-url" :label="t('common.field.url')" :hint="t('cron.task.urlHint')" :error="errors.url">
         <template #default="field">
-          <Skeleton v-if="!plans && !plansError" class="h-9 w-full" />
-          <SelectField v-else v-bind="field" v-model="form.plan" :options="planOptions" :placeholder="t('cron.task.planPlaceholder')" />
+          <Input v-bind="field" v-model="form.url" type="url" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
         </template>
       </FormField>
-      <Notice v-if="plansError" tone="destructive">{{ errorMessage(plansError) }}</Notice>
+
+      <template v-else>
+        <FormField
+          id="task-plan"
+          :label="t('common.field.plan')"
+          :hint="plans && plans.length === 0 ? t('cron.task.noPlans') : undefined"
+          :error="errors.plan"
+        >
+          <template #default="field">
+            <Skeleton v-if="!plans && !plansError" class="h-9 w-full" />
+            <SelectField v-else v-bind="field" v-model="form.plan" :options="planOptions" :placeholder="t('cron.task.planPlaceholder')" />
+          </template>
+        </FormField>
+        <Notice v-if="plansError" tone="destructive">{{ errorMessage(plansError) }}</Notice>
+      </template>
     </template>
 
-    <FormField id="task-timeout" :label="t('cron.task.timeout')" :hint="t('cron.task.timeoutHint', { max: TIMEOUT_MAX })" :error="errors.timeoutMin">
-      <template #default="field">
-        <div class="flex items-center gap-2">
-          <Input v-bind="field" v-model="form.timeoutMin" type="number" min="1" :max="TIMEOUT_MAX" inputmode="numeric" class="w-28 tabular-nums" />
-          <span class="text-detail text-muted-foreground">{{ t('cron.schedule.minutesUnit') }}</span>
-        </div>
-      </template>
-    </FormField>
+    <template #tab-schedule>
+      <div class="flex flex-col gap-1.5">
+        <label for="task-schedule" class="text-detail font-medium">{{ t('common.field.schedule') }}</label>
+        <ScheduleEditor id="task-schedule" v-model:expression="form.schedule" :invalid="!!errors.schedule" />
+        <p v-if="errors.schedule" class="m-0 text-xs font-medium text-destructive" data-field-error>{{ errors.schedule }}</p>
+      </div>
 
-    <SwitchField v-model="form.enabled" :label="t('cron.task.enabled')" :hint="t('cron.task.enabledHint')" />
+      <FormField id="task-timeout" :label="t('cron.task.timeout')" :hint="t('cron.task.timeoutHint', { max: TIMEOUT_MAX })" :error="errors.timeoutMin">
+        <template #default="field">
+          <div class="flex items-center gap-2">
+            <Input v-bind="field" v-model="form.timeoutMin" type="number" min="1" :max="TIMEOUT_MAX" inputmode="numeric" class="w-28 tabular-nums" />
+            <span class="text-detail text-muted-foreground">{{ t('cron.schedule.minutesUnit') }}</span>
+          </div>
+        </template>
+      </FormField>
+
+      <SwitchField v-model="form.enabled" :label="t('cron.task.enabled')" :hint="t('cron.task.enabledHint')" />
+    </template>
 
     <Notice v-if="error" tone="destructive">{{ errorMessage(error) }}</Notice>
   </FormSheet>

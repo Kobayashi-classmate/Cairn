@@ -24,7 +24,7 @@ import type { SegmentedOption } from '@/components/common/segmented'
 import SelectField from '@/components/common/SelectField.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
 import TagInput from '@/components/common/TagInput.vue'
-import type { SelectOption } from '@/components/common/types'
+import type { FormTab, SelectOption } from '@/components/common/types'
 import SecretInput from '@/components/SecretInput.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -39,7 +39,8 @@ import { useSessionStore } from '@/stores/session'
 // email over SMTP or a webhook, the event categories it receives, the
 // lowest level sent and the language of its messages. Stored passwords and
 // signing secrets are never shown; they can be kept, replaced or removed.
-// An existing channel can send a test message from here.
+// An existing channel can send a test message from here. The form is in
+// tabs: the channel, where its messages go, and which events it receives.
 const open = defineModel<boolean>('open', { required: true })
 /** The channel to edit, or null to add one. */
 const props = defineProps<{
@@ -169,6 +170,12 @@ watch(
   },
 )
 
+const tabs = computed<FormTab[]>(() => [
+  { value: 'general', label: t('common.sheet.general') },
+  { value: 'delivery', label: t('notify.channel.delivery') },
+  { value: 'events', label: t('common.field.events') },
+])
+
 const typeOptions = computed<SegmentedOption<ChannelKind>[]>(() =>
   CHANNEL_TYPES.map((type) => ({ value: type, label: t(`notify.type.${type}`) })),
 )
@@ -295,6 +302,8 @@ async function submit() {
     :description="t('notify.channels.description')"
     :submit-label="editing ? t('common.action.save') : t('notify.channel.createSubmit')"
     :submitting="submitting"
+    size="lg"
+    :tabs="tabs"
     @submit="submit"
   >
     <template v-if="channel" #footer-start>
@@ -312,65 +321,126 @@ async function submit() {
       </Button>
     </template>
 
-    <div class="flex flex-col gap-1.5">
-      <span class="text-detail font-medium" aria-hidden="true">{{ t('common.field.type') }}</span>
-      <SegmentedControl
-        :model-value="form.type"
-        :options="typeOptions"
-        :label="t('common.field.type')"
-        :disabled="editing || submitting"
-        class="w-fit min-w-56"
-        @update:model-value="onTypeChange"
-      />
-      <p v-if="editing" class="m-0 text-xs text-muted-foreground">{{ t('notify.channel.typeFixed') }}</p>
-    </div>
-
-    <FormField id="channel-name" :label="t('common.field.name')" :error="errors.name">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.name" autocomplete="off" :disabled="submitting" dir="auto" />
-      </template>
-    </FormField>
-
-    <SwitchField v-model="form.enabled" :label="t('notify.channel.enabled')" :hint="t('notify.channel.enabledHint')" :disabled="submitting" />
-
-    <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0" :aria-describedby="errors.events ? 'channel-events-error' : undefined">
-      <legend class="mb-1.5 p-0 text-detail font-medium">{{ t('common.field.events') }}</legend>
-      <label v-for="prefix in EVENT_CATEGORIES" :key="prefix" class="flex cursor-pointer items-start gap-2.5 text-detail">
-        <Checkbox
-          class="mt-0.5"
-          :model-value="form.events.includes(prefix)"
-          :disabled="submitting"
-          @update:model-value="(value: boolean | 'indeterminate') => toggleEvent(prefix, value)"
+    <template #tab-general>
+      <div class="flex flex-col gap-1.5">
+        <span class="text-detail font-medium" aria-hidden="true">{{ t('common.field.type') }}</span>
+        <SegmentedControl
+          :model-value="form.type"
+          :options="typeOptions"
+          :label="t('common.field.type')"
+          :disabled="editing || submitting"
+          class="w-fit min-w-56"
+          @update:model-value="onTypeChange"
         />
-        <span class="flex min-w-0 flex-col">
-          <span class="font-medium">{{ t(`notify.category.${categoryKey(prefix)}.label`) }}</span>
-          <span class="text-xs text-muted-foreground">{{ t(`notify.category.${categoryKey(prefix)}.description`) }}</span>
-        </span>
-      </label>
-      <p v-if="errors.events" id="channel-events-error" class="m-0 text-xs font-medium text-destructive">{{ errors.events }}</p>
-    </fieldset>
+        <p v-if="editing" class="m-0 text-xs text-muted-foreground">{{ t('notify.channel.typeFixed') }}</p>
+      </div>
 
-    <div class="grid gap-4 sm:grid-cols-2">
-      <FormField id="channel-level" :label="t('common.field.minLevel')">
+      <FormField id="channel-name" :label="t('common.field.name')" :error="errors.name">
         <template #default="field">
-          <SelectField v-bind="field" v-model="form.minLevel" :options="levelOptions" :disabled="submitting" />
+          <Input v-bind="field" v-model="form.name" autocomplete="off" :disabled="submitting" dir="auto" />
         </template>
       </FormField>
-      <FormField id="channel-locale" :label="t('notify.channel.locale')">
-        <template #default="field">
-          <SelectField v-bind="field" v-model="form.locale" :options="localeOptions" :disabled="submitting" />
-        </template>
-      </FormField>
-    </div>
 
-    <template v-if="form.type === 'email'">
-      <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_7rem]">
-        <FormField id="channel-host" :label="t('common.field.host')" :error="errors.host">
+      <SwitchField v-model="form.enabled" :label="t('notify.channel.enabled')" :hint="t('notify.channel.enabledHint')" :disabled="submitting" />
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <FormField id="channel-locale" :label="t('notify.channel.locale')">
+          <template #default="field">
+            <SelectField v-bind="field" v-model="form.locale" :options="localeOptions" :disabled="submitting" />
+          </template>
+        </FormField>
+      </div>
+    </template>
+
+    <template #tab-delivery>
+      <template v-if="form.type === 'email'">
+        <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_7rem]">
+          <FormField id="channel-host" :label="t('common.field.host')" :error="errors.host">
+            <template #default="field">
+              <Input
+                v-bind="field"
+                v-model="form.email.host"
+                :placeholder="SMTP_EXAMPLE"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                dir="ltr"
+                class="font-mono"
+                :disabled="submitting"
+              />
+            </template>
+          </FormField>
+          <FormField id="channel-port" :label="t('common.field.port')" :error="errors.port">
+            <template #default="field">
+              <Input v-bind="field" v-model="form.email.port" inputmode="numeric" dir="ltr" class="font-mono" :disabled="submitting" />
+            </template>
+          </FormField>
+        </div>
+        <FormField id="channel-security" :label="t('common.field.security')">
+          <template #default="field">
+            <SelectField v-bind="field" v-model="form.email.security" :options="securityOptions" :disabled="submitting" />
+          </template>
+        </FormField>
+        <FormField id="channel-username" :label="t('common.field.username')" :hint="t('notify.email.usernameHint')">
           <template #default="field">
             <Input
               v-bind="field"
-              v-model="form.email.host"
-              :placeholder="SMTP_EXAMPLE"
+              v-model="form.email.username"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              dir="ltr"
+              :disabled="submitting"
+            />
+          </template>
+        </FormField>
+        <FormField
+          id="channel-password"
+          :label="t('common.field.password')"
+          :hint="destinationChanged && !errors.secret ? secretAgain : undefined"
+          :error="errors.secret ? secretAgain : undefined"
+        >
+          <template #default="field">
+            <SecretInput
+              v-bind="field"
+              v-model:mode="secret.mode"
+              v-model:value="secret.value"
+              :stored="secretStored"
+              :label="t('common.field.password')"
+              :disabled="submitting"
+              :aria-required="destinationChanged || undefined"
+            />
+          </template>
+        </FormField>
+        <FormField id="channel-from" :label="t('common.field.from')" :error="errors.from">
+          <template #default="field">
+            <Input
+              v-bind="field"
+              v-model="form.email.from"
+              type="email"
+              :placeholder="FROM_EXAMPLE"
+              autocomplete="off"
+              spellcheck="false"
+              dir="ltr"
+              :disabled="submitting"
+            />
+          </template>
+        </FormField>
+        <FormField id="channel-to" :label="t('common.field.to')" :hint="t('notify.email.toHint')" :error="errors.to">
+          <template #default="field">
+            <TagInput ref="toInput" v-bind="field" v-model="form.email.to" :valid="isEmail" :disabled="submitting" />
+          </template>
+        </FormField>
+      </template>
+
+      <template v-else>
+        <FormField id="channel-url" :label="t('common.field.url')" :error="errors.url">
+          <template #default="field">
+            <Input
+              v-bind="field"
+              v-model="form.webhook.url"
+              type="url"
+              :placeholder="WEBHOOK_EXAMPLE"
               autocomplete="off"
               autocapitalize="none"
               spellcheck="false"
@@ -380,114 +450,62 @@ async function submit() {
             />
           </template>
         </FormField>
-        <FormField id="channel-port" :label="t('common.field.port')" :error="errors.port">
+        <FormField
+          id="channel-secret"
+          :label="t('common.field.secret')"
+          :hint="destinationChanged && !errors.secret ? secretAgain : undefined"
+          :error="errors.secret ? secretAgain : undefined"
+        >
           <template #default="field">
-            <Input v-bind="field" v-model="form.email.port" inputmode="numeric" dir="ltr" class="font-mono" :disabled="submitting" />
+            <SecretInput
+              v-bind="field"
+              v-model:mode="secret.mode"
+              v-model:value="secret.value"
+              :stored="secretStored"
+              :label="t('common.field.secret')"
+              :disabled="submitting"
+              :aria-required="destinationChanged || undefined"
+            />
           </template>
         </FormField>
-      </div>
-      <FormField id="channel-security" :label="t('common.field.security')">
-        <template #default="field">
-          <SelectField v-bind="field" v-model="form.email.security" :options="securityOptions" :disabled="submitting" />
-        </template>
-      </FormField>
-      <FormField id="channel-username" :label="t('common.field.username')" :hint="t('notify.email.usernameHint')">
-        <template #default="field">
-          <Input
-            v-bind="field"
-            v-model="form.email.username"
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck="false"
-            dir="ltr"
-            :disabled="submitting"
-          />
-        </template>
-      </FormField>
-      <FormField
-        id="channel-password"
-        :label="t('common.field.password')"
-        :hint="destinationChanged && !errors.secret ? secretAgain : undefined"
-        :error="errors.secret ? secretAgain : undefined"
-      >
-        <template #default="field">
-          <SecretInput
-            v-bind="field"
-            v-model:mode="secret.mode"
-            v-model:value="secret.value"
-            :stored="secretStored"
-            :label="t('common.field.password')"
-            :disabled="submitting"
-            :aria-required="destinationChanged || undefined"
-          />
-        </template>
-      </FormField>
-      <FormField id="channel-from" :label="t('common.field.from')" :error="errors.from">
-        <template #default="field">
-          <Input
-            v-bind="field"
-            v-model="form.email.from"
-            type="email"
-            :placeholder="FROM_EXAMPLE"
-            autocomplete="off"
-            spellcheck="false"
-            dir="ltr"
-            :disabled="submitting"
-          />
-        </template>
-      </FormField>
-      <FormField id="channel-to" :label="t('common.field.to')" :hint="t('notify.email.toHint')" :error="errors.to">
-        <template #default="field">
-          <TagInput ref="toInput" v-bind="field" v-model="form.email.to" :valid="isEmail" :disabled="submitting" />
-        </template>
-      </FormField>
+        <div class="flex flex-col gap-1.5 rounded-md bg-muted px-4 py-3 text-detail text-muted-foreground">
+          <p class="m-0">{{ t('notify.webhook.payload') }}</p>
+          <I18nT keypath="notify.webhook.signature" tag="p" class="m-0">
+            <template #signatureHeader>
+              <code class="font-mono text-[12px] text-foreground [overflow-wrap:anywhere]" dir="ltr">X-Cairn-Signature: sha256=&lt;hex&gt;</code>
+            </template>
+            <template #signedContent>
+              <code class="font-mono text-[12px] text-foreground [overflow-wrap:anywhere]" dir="ltr">&lt;X-Cairn-Timestamp&gt;.&lt;body&gt;</code>
+            </template>
+          </I18nT>
+        </div>
+      </template>
     </template>
 
-    <template v-else>
-      <FormField id="channel-url" :label="t('common.field.url')" :error="errors.url">
-        <template #default="field">
-          <Input
-            v-bind="field"
-            v-model="form.webhook.url"
-            type="url"
-            :placeholder="WEBHOOK_EXAMPLE"
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck="false"
-            dir="ltr"
-            class="font-mono"
+    <template #tab-events>
+      <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0" :aria-describedby="errors.events ? 'channel-events-error' : undefined">
+        <legend class="mb-1.5 p-0 text-detail font-medium">{{ t('common.field.events') }}</legend>
+        <label v-for="prefix in EVENT_CATEGORIES" :key="prefix" class="flex cursor-pointer items-start gap-2.5 text-detail">
+          <Checkbox
+            class="mt-0.5"
+            :model-value="form.events.includes(prefix)"
             :disabled="submitting"
+            @update:model-value="(value: boolean | 'indeterminate') => toggleEvent(prefix, value)"
           />
-        </template>
-      </FormField>
-      <FormField
-        id="channel-secret"
-        :label="t('common.field.secret')"
-        :hint="destinationChanged && !errors.secret ? secretAgain : undefined"
-        :error="errors.secret ? secretAgain : undefined"
-      >
-        <template #default="field">
-          <SecretInput
-            v-bind="field"
-            v-model:mode="secret.mode"
-            v-model:value="secret.value"
-            :stored="secretStored"
-            :label="t('common.field.secret')"
-            :disabled="submitting"
-            :aria-required="destinationChanged || undefined"
-          />
-        </template>
-      </FormField>
-      <div class="flex flex-col gap-1.5 rounded-md bg-muted px-4 py-3 text-detail text-muted-foreground">
-        <p class="m-0">{{ t('notify.webhook.payload') }}</p>
-        <I18nT keypath="notify.webhook.signature" tag="p" class="m-0">
-          <template #signatureHeader>
-            <code class="font-mono text-[12px] text-foreground [overflow-wrap:anywhere]" dir="ltr">X-Cairn-Signature: sha256=&lt;hex&gt;</code>
+          <span class="flex min-w-0 flex-col">
+            <span class="font-medium">{{ t(`notify.category.${categoryKey(prefix)}.label`) }}</span>
+            <span class="text-xs text-muted-foreground">{{ t(`notify.category.${categoryKey(prefix)}.description`) }}</span>
+          </span>
+        </label>
+        <p v-if="errors.events" id="channel-events-error" class="m-0 text-xs font-medium text-destructive" data-field-error>{{ errors.events }}</p>
+      </fieldset>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <FormField id="channel-level" :label="t('common.field.minLevel')">
+          <template #default="field">
+            <SelectField v-bind="field" v-model="form.minLevel" :options="levelOptions" :disabled="submitting" />
           </template>
-          <template #signedContent>
-            <code class="font-mono text-[12px] text-foreground [overflow-wrap:anywhere]" dir="ltr">&lt;X-Cairn-Timestamp&gt;.&lt;body&gt;</code>
-          </template>
-        </I18nT>
+        </FormField>
       </div>
     </template>
 

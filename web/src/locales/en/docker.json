@@ -677,6 +677,7 @@
       "openFirewall": "Open it in the firewall",
       "addPort": "Add port",
       "mounts": "Volumes and host directories",
+      "mountsTab": "Mounts",
       "mountsHint": "A named volume (made when missing) or a host directory, mounted at a path in the container.",
       "mountsLocked": "A named volume, or a host directory under /srv/docker: others are refused on this locked server.",
       "mountType": "Kind of mount {n}",

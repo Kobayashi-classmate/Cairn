@@ -49,6 +49,7 @@
     "alsoLocal": "以及本服务器",
     "noStorage": "如需把备份复制到其他地方，请先在“存储”标签页添加存储桶。",
     "retention": "保留数量",
+    "storageTab": "存储和保留",
     "encryption": "加密",
     "notEncrypted": "未加密",
     "recipientsPlaceholder": "age1…（每行一个）",
@@ -135,6 +136,7 @@
     "editTitle": "修改 {name}",
     "empty": "还没有存储。",
     "provider": "服务商",
+    "access": "访问",
     "otherProvider": "其他 S3 兼容服务",
     "hint": {
       "aws": "端点为 s3.REGION.amazonaws.com，区域填存储桶所在区域。",

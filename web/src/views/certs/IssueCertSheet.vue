@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight, ExternalLink } from '@lucide/vue'
+import { ExternalLink } from '@lucide/vue'
 import { isStepUpRequired } from '@/api/client'
 import { KEY_TYPES, fetchAcmeSettings, issueCert, type AcmeSettings, type Challenge, type IssueRequest, type KeyType } from '@/api/certs'
 import FormField from '@/components/common/FormField.vue'
@@ -12,7 +12,7 @@ import OptionGroup from '@/components/common/OptionGroup.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
 import TagInput from '@/components/common/TagInput.vue'
-import type { OptionItem, SelectOption } from '@/components/common/types'
+import type { FormTab, OptionItem, SelectOption } from '@/components/common/types'
 import { Input } from '@/components/ui/input'
 import { caAgreementUrl, caLabel } from '@/certs/labels'
 import { errorMessage, validationMessage } from '@/i18n/errors'
@@ -21,6 +21,8 @@ import { useCertsStore } from '@/stores/certs'
 import { runCertJob } from './actions'
 
 // Issue a certificate through ACME (HTTP-01 or DNS-01 with a DNS account).
+// The form is in tabs: the names and the authority, the validation, and
+// renewal and the key.
 const MAX_DOMAINS = 100
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
 
@@ -73,6 +75,12 @@ watch(open, async (value) => {
     settingsError.value = err
   }
 }, { immediate: true })
+
+const tabs = computed<FormTab[]>(() => [
+  { value: 'general', label: t('common.sheet.general') },
+  { value: 'validation', label: t('common.field.challenge') },
+  { value: 'advanced', label: t('common.sheet.advanced') },
+])
 
 const hasWildcard = computed(() => form.domains.some((d) => d.startsWith('*.')))
 
@@ -173,88 +181,86 @@ function addAccount() {
     :submit-label="t('certs.issue.submit')"
     :submitting="submitting"
     :steps="steps"
+    size="lg"
+    :tabs="tabs"
     @submit="submit"
   >
-    <Notice v-if="settingsError" tone="destructive">{{ errorMessage(settingsError) }}</Notice>
+    <template #tab-general>
+      <Notice v-if="settingsError" tone="destructive">{{ errorMessage(settingsError) }}</Notice>
 
-    <FormField id="issue-domains" :label="t('common.field.domains')" :hint="t('certs.issue.domainsHint')" :error="errors.domains">
-      <template #default="field">
-        <TagInput
-          ref="domainsInput"
-          v-bind="field"
-          v-model="form.domains"
-          :normalize="normalizeHost"
-          :valid="hostValid"
-          :max="MAX_DOMAINS"
-          placeholder="example.com"
-        />
-      </template>
-    </FormField>
-
-    <FormField id="issue-name" :label="t('common.field.name')" :hint="t('certs.issue.nameHint')">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.name" maxlength="100" autocomplete="off" :placeholder="form.domains[0] ?? ''" />
-      </template>
-    </FormField>
-
-    <FormField id="issue-ca" :label="t('common.field.ca.self')" :error="errors.ca">
-      <template #default="field">
-        <SelectField v-bind="field" v-model="form.ca" :options="caOptions" :disabled="!settings" />
-      </template>
-    </FormField>
-    <p class="-mt-3 text-xs text-muted-foreground">
-      {{ t('certs.issue.agreement') }}
-      <a
-        v-if="agreement"
-        :href="agreement"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="inline-flex items-center gap-0.5 text-link underline-offset-2 hover:underline tap-y"
-      >
-        {{ t('certs.issue.agreementLink') }}
-        <ExternalLink class="size-3" aria-hidden="true" />
-      </a>
-    </p>
-
-    <div class="flex flex-col gap-1.5">
-      <span id="issue-challenge-label" class="text-detail font-medium">{{ t('common.field.challenge') }}</span>
-      <OptionGroup v-model="challenge" :options="challengeOptions" aria-labelledby="issue-challenge-label" />
-    </div>
-
-    <template v-if="form.challenge === 'dns-01'">
-      <FormField id="issue-account" :label="t('common.field.dnsAccount')" :error="errors.dnsAccount">
+      <FormField id="issue-domains" :label="t('common.field.domains')" :hint="t('certs.issue.domainsHint')" :error="errors.domains">
         <template #default="field">
-          <SelectField
+          <TagInput
+            ref="domainsInput"
             v-bind="field"
-            v-model="form.dnsAccount"
-            :options="accountOptions"
-            :placeholder="accountOptions.length === 0 ? t('certs.issue.noAccounts') : t('certs.issue.pickAccount')"
-            :disabled="accountOptions.length === 0"
+            v-model="form.domains"
+            :normalize="normalizeHost"
+            :valid="hostValid"
+            :max="MAX_DOMAINS"
+            placeholder="example.com"
           />
         </template>
       </FormField>
-      <button type="button" class="-mt-3 self-start text-detail text-link underline-offset-2 hover:underline tap-area" @click="addAccount">
-        {{ t('certs.issue.addAccount') }}
-      </button>
+
+      <FormField id="issue-name" :label="t('common.field.name')" :hint="t('certs.issue.nameHint')">
+        <template #default="field">
+          <Input v-bind="field" v-model="form.name" maxlength="100" autocomplete="off" :placeholder="form.domains[0] ?? ''" />
+        </template>
+      </FormField>
+
+      <FormField id="issue-ca" :label="t('common.field.ca.self')" :error="errors.ca">
+        <template #default="field">
+          <SelectField v-bind="field" v-model="form.ca" :options="caOptions" :disabled="!settings" />
+        </template>
+      </FormField>
+      <p class="-mt-3 text-xs text-muted-foreground">
+        {{ t('certs.issue.agreement') }}
+        <a
+          v-if="agreement"
+          :href="agreement"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-0.5 text-link underline-offset-2 hover:underline tap-y"
+        >
+          {{ t('certs.issue.agreementLink') }}
+          <ExternalLink class="size-3" aria-hidden="true" />
+        </a>
+      </p>
     </template>
 
-    <SwitchField v-model="form.autoRenew" :label="t('certs.issue.autoRenew')" :hint="t('certs.drawer.autoRenewHint')" />
+    <template #tab-validation>
+      <div class="flex flex-col gap-1.5">
+        <span id="issue-challenge-label" class="text-detail font-medium">{{ t('common.field.challenge') }}</span>
+        <OptionGroup v-model="challenge" :options="challengeOptions" aria-labelledby="issue-challenge-label" />
+      </div>
 
-    <details class="group rounded-md border px-3 py-2 open:pb-4">
-      <summary
-        class="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-detail font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
-      >
-        <ChevronRight class="size-4 transition-transform group-open:rotate-90" aria-hidden="true" />
-        {{ t('certs.issue.advanced') }}
-      </summary>
-      <div class="mt-4">
-        <FormField id="issue-key" :label="t('common.field.keyType')">
+      <template v-if="form.challenge === 'dns-01'">
+        <FormField id="issue-account" :label="t('common.field.dnsAccount')" :error="errors.dnsAccount">
           <template #default="field">
-            <SelectField v-bind="field" v-model="keyType" :options="keyOptions" />
+            <SelectField
+              v-bind="field"
+              v-model="form.dnsAccount"
+              :options="accountOptions"
+              :placeholder="accountOptions.length === 0 ? t('certs.issue.noAccounts') : t('certs.issue.pickAccount')"
+              :disabled="accountOptions.length === 0"
+            />
           </template>
         </FormField>
-      </div>
-    </details>
+        <button type="button" class="-mt-3 self-start text-detail text-link underline-offset-2 hover:underline tap-area" @click="addAccount">
+          {{ t('certs.issue.addAccount') }}
+        </button>
+      </template>
+    </template>
+
+    <template #tab-advanced>
+      <SwitchField v-model="form.autoRenew" :label="t('certs.issue.autoRenew')" :hint="t('certs.drawer.autoRenewHint')" />
+
+      <FormField id="issue-key" :label="t('common.field.keyType')">
+        <template #default="field">
+          <SelectField v-bind="field" v-model="keyType" :options="keyOptions" />
+        </template>
+      </FormField>
+    </template>
 
     <Notice v-if="error" tone="destructive">{{ errorMessage(error) }}</Notice>
   </FormSheet>

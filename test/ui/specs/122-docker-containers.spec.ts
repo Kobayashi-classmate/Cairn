@@ -116,15 +116,26 @@ test('containers: created through the form, listed and filtered; its drawer; sto
   await open(page)
   await expect(pageTab(page, 'docker.tabs.containers')).toHaveAttribute('aria-current', 'page')
 
-  // The form: image, name, command, a variable, a port on this host, a volume.
+  // The form, in tabs: image, name, command; a variable; a port on this
+  // host; a volume.
   await page.getByRole('button', { name: t(lang, 'docker.containers.create.title') }).first().click()
   const sheet = page.getByRole('dialog', { name: t(lang, 'docker.containers.create.title') })
+  const tab = (key: string) => sheet.getByRole('tab', { name: t(lang, key) })
+  // Submitted from another tab without an image: the first tab comes back, marked, with the error.
+  await tab('common.field.network').click()
+  await sheet.getByRole('button', { name: t(lang, 'docker.containers.create.submit') }).click()
+  await expect(tab('common.sheet.general')).toHaveAttribute('aria-selected', 'true')
+  await expect(tab('common.sheet.general')).toContainText(t(lang, 'common.sheet.tabInvalid'))
+  await expect(sheet.getByText(t(lang, 'docker.containers.create.error.imageRequired'))).toBeVisible()
   await sheet.getByLabel(t(lang, 'docker.containers.create.image'), { exact: true }).fill(image!.ref)
+  await expect(tab('common.sheet.general')).not.toContainText(t(lang, 'common.sheet.tabInvalid'))
   await sheet.getByLabel(t(lang, 'common.field.name'), { exact: true }).fill(NAME)
   await sheet.getByLabel(t(lang, 'common.field.command'), { exact: true }).fill(image!.command)
+  await tab('docker.containers.create.env').click()
   await sheet.getByRole('button', { name: t(lang, 'docker.containers.create.addEnv') }).click()
   await sheet.getByLabel(t(lang, 'docker.containers.create.envName', { n: 1 })).fill('UI_SECRET')
   await sheet.getByLabel(t(lang, 'docker.containers.create.envValue', { n: 1 })).fill('ui-secret-122')
+  await tab('common.field.network').click()
   await sheet.getByRole('button', { name: t(lang, 'docker.containers.create.addPort') }).click()
   await sheet.getByLabel(t(lang, 'docker.containers.create.hostPort', { n: 1 })).fill('18122')
   await sheet.getByLabel(t(lang, 'docker.containers.create.containerPort', { n: 1 })).fill('80')
@@ -132,6 +143,7 @@ test('containers: created through the form, listed and filtered; its drawer; sto
   await expect(sheet.getByText(t(lang, 'docker.containers.create.openFirewall'))).toHaveCount(0)
   const mounts = image!.probe ? [['bind', '/usr', '/usr'], ['bind', '/etc/ld.so.cache', '/etc/ld.so.cache']] : []
   mounts.push(['volume', VOLUME, '/data'])
+  await tab('docker.containers.create.mountsTab').click()
   for (const [i, [kind, source, target]] of mounts.entries()) {
     await sheet.getByRole('button', { name: t(lang, 'docker.containers.create.addMount') }).click()
     if (kind === 'bind') {

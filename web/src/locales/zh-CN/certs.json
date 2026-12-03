@@ -57,7 +57,6 @@
     "agreementLink": "查看协议",
     "addAccount": "添加 DNS 账号",
     "autoRenew": "自动续期",
-    "advanced": "高级选项",
     "description": "从 Let's Encrypt 等 ACME 证书颁发机构申请免费证书。",
     "nameHint": "在列表中显示，留空则使用第一个域名。",
     "noAccounts": "请先添加 DNS 账号",

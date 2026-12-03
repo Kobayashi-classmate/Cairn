@@ -677,6 +677,7 @@
       "openFirewall": "在防火墙中放行",
       "addPort": "添加端口",
       "mounts": "数据卷和主机目录",
+      "mountsTab": "挂载",
       "mountsHint": "命名数据卷（不存在时自动创建）或主机目录，挂载到容器中的某个路径。",
       "mountsLocked": "命名数据卷，或 /srv/docker 下的主机目录：这台服务器已锁定，其他目录会被拒绝。",
       "mountType": "第 {n} 个挂载的类型",

@@ -23,7 +23,7 @@ import FormSheet from '@/components/common/FormSheet.vue'
 import Notice from '@/components/common/Notice.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
-import type { SelectOption } from '@/components/common/types'
+import type { FormTab, SelectOption } from '@/components/common/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -37,7 +37,8 @@ import { useSessionStore } from '@/stores/session'
 // "New plan" / "Change plan" (form sheet): what to back up (sites,
 // databases, folders), where to keep the backups, whom to encrypt them for
 // and how many to keep. Folders outside the sites root are offered to
-// holders of `files.admin` only, as in the file manager.
+// holders of `files.admin` only, as in the file manager. The form is in
+// tabs: what to back up, where to and how many, and encryption.
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ plan: BackupPlan | null }>()
 const emit = defineEmits<{ saved: [plan: BackupPlan] }>()
@@ -72,6 +73,11 @@ const dirRoot = ref<string>('sites')
 const dirPath = ref('')
 
 const editing = computed(() => props.plan !== null)
+const tabs = computed<FormTab[]>(() => [
+  { value: 'general', label: t('common.sheet.general') },
+  { value: 'storage', label: t('backups.plan.storageTab') },
+  { value: 'encryption', label: t('backups.plan.encryption') },
+])
 const canSites = computed(() => session.can('sites.read'))
 const canDatabases = computed(() => session.can('databases.read'))
 const roots = computed(() => backupRoots(session.can('files.admin')))
@@ -250,130 +256,138 @@ async function submit() {
     :submit-label="editing ? t('common.action.save') : t('backups.plan.create')"
     :submitting="submitting"
     :submit-disabled="beyondRoots"
+    size="lg"
+    :tabs="tabs"
     @submit="submit"
   >
-    <FormField id="plan-name" :label="t('common.field.name')" :error="errors.name">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.name" maxlength="64" autocomplete="off" />
-      </template>
-    </FormField>
-
-    <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-      <legend class="mb-1.5 p-0 text-detail font-medium">{{ t('backups.plan.targets') }}</legend>
-      <ul v-if="form.targets.length > 0" class="m-0 flex list-none flex-col divide-y rounded-md border p-0">
-        <li v-for="(target, index) in form.targets" :key="targetKey(target)" class="flex items-center gap-2 py-1 ps-3 pe-1">
-          <component :is="TARGET_ICON[target.kind]" class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span class="min-w-0 flex-1 text-detail [overflow-wrap:anywhere]" dir="auto">{{ targetLabel(target) }}</span>
-          <Button type="button" variant="ghost" size="icon-sm" class="max-md:size-11" :aria-label="t('backups.plan.removeTarget', { target: targetLabel(target) })" @click="removeTarget(index)">
-            <X aria-hidden="true" />
-          </Button>
-        </li>
-      </ul>
-      <p v-else class="m-0 text-xs text-muted-foreground">{{ t('backups.plan.noTargets') }}</p>
-
-      <div v-if="adding" class="flex flex-col gap-3 rounded-md border border-dashed p-3">
-        <SelectField
-          v-if="adding === 'site'"
-          v-model="pickedSite"
-          :options="siteOptions"
-          :placeholder="siteOptions.length ? t('backups.plan.pickSite') : t('backups.plan.noSites')"
-          :aria-label="t('backups.plan.pickSite')"
-        />
-        <SelectField
-          v-else-if="adding === 'database'"
-          v-model="pickedDatabase"
-          :options="databaseOptions"
-          :placeholder="databaseOptions.length ? t('backups.plan.pickDatabase') : t('backups.plan.noDatabases')"
-          :aria-label="t('backups.plan.pickDatabase')"
-        />
-        <template v-else>
-          <SelectField
-            v-if="rootOptions.length > 1"
-            :model-value="dirRoot"
-            :options="rootOptions"
-            :aria-label="t('backups.plan.pickRoot')"
-            @update:model-value="onRoot"
-          />
-          <DirBrowser v-model:path="dirPath" :root="dirRoot" :label="t('backups.plan.pickFolder')" />
+    <template #tab-general>
+      <FormField id="plan-name" :label="t('common.field.name')" :error="errors.name">
+        <template #default="field">
+          <Input v-bind="field" v-model="form.name" maxlength="64" autocomplete="off" />
         </template>
-        <div class="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" @click="adding = null">{{ t('common.action.cancel') }}</Button>
-          <Button
-            type="button"
-            size="sm"
-            :disabled="(adding === 'site' && !pickedSite) || (adding === 'database' && !pickedDatabase)"
-            @click="confirmAdding"
-          >
-            {{ t('backups.plan.addTarget') }}
+      </FormField>
+
+      <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+        <legend class="mb-1.5 p-0 text-detail font-medium">{{ t('backups.plan.targets') }}</legend>
+        <ul v-if="form.targets.length > 0" class="m-0 flex list-none flex-col divide-y rounded-md border p-0">
+          <li v-for="(target, index) in form.targets" :key="targetKey(target)" class="flex items-center gap-2 py-1 ps-3 pe-1">
+            <component :is="TARGET_ICON[target.kind]" class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span class="min-w-0 flex-1 text-detail [overflow-wrap:anywhere]" dir="auto">{{ targetLabel(target) }}</span>
+            <Button type="button" variant="ghost" size="icon-sm" class="max-md:size-11" :aria-label="t('backups.plan.removeTarget', { target: targetLabel(target) })" @click="removeTarget(index)">
+              <X aria-hidden="true" />
+            </Button>
+          </li>
+        </ul>
+        <p v-else class="m-0 text-xs text-muted-foreground">{{ t('backups.plan.noTargets') }}</p>
+
+        <div v-if="adding" class="flex flex-col gap-3 rounded-md border border-dashed p-3">
+          <SelectField
+            v-if="adding === 'site'"
+            v-model="pickedSite"
+            :options="siteOptions"
+            :placeholder="siteOptions.length ? t('backups.plan.pickSite') : t('backups.plan.noSites')"
+            :aria-label="t('backups.plan.pickSite')"
+          />
+          <SelectField
+            v-else-if="adding === 'database'"
+            v-model="pickedDatabase"
+            :options="databaseOptions"
+            :placeholder="databaseOptions.length ? t('backups.plan.pickDatabase') : t('backups.plan.noDatabases')"
+            :aria-label="t('backups.plan.pickDatabase')"
+          />
+          <template v-else>
+            <SelectField
+              v-if="rootOptions.length > 1"
+              :model-value="dirRoot"
+              :options="rootOptions"
+              :aria-label="t('backups.plan.pickRoot')"
+              @update:model-value="onRoot"
+            />
+            <DirBrowser v-model:path="dirPath" :root="dirRoot" :label="t('backups.plan.pickFolder')" />
+          </template>
+          <div class="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" @click="adding = null">{{ t('common.action.cancel') }}</Button>
+            <Button
+              type="button"
+              size="sm"
+              :disabled="(adding === 'site' && !pickedSite) || (adding === 'database' && !pickedDatabase)"
+              @click="confirmAdding"
+            >
+              {{ t('backups.plan.addTarget') }}
+            </Button>
+          </div>
+        </div>
+        <div v-else class="flex flex-wrap gap-2">
+          <Button v-if="canSites" type="button" variant="outline" size="sm" @click="startAdding('site')">
+            <Plus aria-hidden="true" />
+            {{ t('backups.plan.addSite') }}
+          </Button>
+          <Button v-if="canDatabases" type="button" variant="outline" size="sm" @click="startAdding('database')">
+            <Plus aria-hidden="true" />
+            {{ t('backups.plan.addDatabase') }}
+          </Button>
+          <Button type="button" variant="outline" size="sm" @click="startAdding('directory')">
+            <Plus aria-hidden="true" />
+            {{ t('backups.plan.addDirectory') }}
           </Button>
         </div>
-      </div>
-      <div v-else class="flex flex-wrap gap-2">
-        <Button v-if="canSites" type="button" variant="outline" size="sm" @click="startAdding('site')">
-          <Plus aria-hidden="true" />
-          {{ t('backups.plan.addSite') }}
-        </Button>
-        <Button v-if="canDatabases" type="button" variant="outline" size="sm" @click="startAdding('database')">
-          <Plus aria-hidden="true" />
-          {{ t('backups.plan.addDatabase') }}
-        </Button>
-        <Button type="button" variant="outline" size="sm" @click="startAdding('directory')">
-          <Plus aria-hidden="true" />
-          {{ t('backups.plan.addDirectory') }}
-        </Button>
-      </div>
-      <p v-if="errors.targets" class="m-0 text-xs font-medium text-destructive">{{ errors.targets }}</p>
-      <Notice v-if="beyondRoots" tone="warning">{{ t('backups.plan.adminOnly') }}</Notice>
-    </fieldset>
+        <p v-if="errors.targets" class="m-0 text-xs font-medium text-destructive" data-field-error>{{ errors.targets }}</p>
+        <Notice v-if="beyondRoots" tone="warning">{{ t('backups.plan.adminOnly') }}</Notice>
+      </fieldset>
+    </template>
 
-    <FormField
-      id="plan-storage"
-      :label="t('backups.plan.storage')"
-      :hint="(store.storages ?? []).length === 0 ? t('backups.plan.noStorage') : undefined"
-      :error="errors.storage"
-    >
-      <template #default="field">
-        <SelectField v-bind="field" v-model="form.storageId" :options="storageOptions" />
-      </template>
-    </FormField>
-    <SwitchField v-model="keepLocal" :label="t('backups.plan.keepLocal')" :disabled="form.storageId === ''" />
+    <template #tab-storage>
+      <FormField
+        id="plan-storage"
+        :label="t('backups.plan.storage')"
+        :hint="(store.storages ?? []).length === 0 ? t('backups.plan.noStorage') : undefined"
+        :error="errors.storage"
+      >
+        <template #default="field">
+          <SelectField v-bind="field" v-model="form.storageId" :options="storageOptions" />
+        </template>
+      </FormField>
+      <SwitchField v-model="keepLocal" :label="t('backups.plan.keepLocal')" :disabled="form.storageId === ''" />
 
-    <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-      <legend class="mb-1.5 p-0 text-detail font-medium">{{ t('backups.plan.retention') }}</legend>
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <label v-for="key in RETENTION_KEYS" :key="key" class="flex flex-col gap-1 text-xs text-muted-foreground">
-          {{ t(`backups.retention.${key}`) }}
-          <Input
-            :model-value="retentionValue(key)"
-            type="number"
-            min="0"
-            max="1000"
-            step="1"
-            inputmode="numeric"
-            class="tabular-nums"
-            @update:model-value="(value: string | number) => setRetention(key, value)"
+      <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+        <legend class="mb-1.5 p-0 text-detail font-medium">{{ t('backups.plan.retention') }}</legend>
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <label v-for="key in RETENTION_KEYS" :key="key" class="flex flex-col gap-1 text-xs text-muted-foreground">
+            {{ t(`backups.retention.${key}`) }}
+            <Input
+              :model-value="retentionValue(key)"
+              type="number"
+              min="0"
+              max="1000"
+              step="1"
+              inputmode="numeric"
+              class="tabular-nums"
+              @update:model-value="(value: string | number) => setRetention(key, value)"
+            />
+          </label>
+        </div>
+        <p class="m-0 text-xs text-muted-foreground">{{ t('backups.retention.explain', { ...form.retention }) }}</p>
+        <p v-if="errors.retention" class="m-0 text-xs font-medium text-destructive" data-field-error>{{ errors.retention }}</p>
+      </fieldset>
+    </template>
+
+    <template #tab-encryption>
+      <FormField id="plan-recipients" :label="t('backups.plan.encryption')" :hint="t('backups.plan.recipientsHint')" :error="errors.recipients">
+        <template #default="field">
+          <Textarea
+            v-bind="field"
+            v-model="form.recipients"
+            rows="3"
+            class="font-mono text-xs"
+            spellcheck="false"
+            autocomplete="off"
+            :placeholder="t('backups.plan.recipientsPlaceholder')"
           />
-        </label>
-      </div>
-      <p class="m-0 text-xs text-muted-foreground">{{ t('backups.retention.explain', { ...form.retention }) }}</p>
-      <p v-if="errors.retention" class="m-0 text-xs font-medium text-destructive">{{ errors.retention }}</p>
-    </fieldset>
-
-    <FormField id="plan-recipients" :label="t('backups.plan.encryption')" :hint="t('backups.plan.recipientsHint')" :error="errors.recipients">
-      <template #default="field">
-        <Textarea
-          v-bind="field"
-          v-model="form.recipients"
-          rows="3"
-          class="font-mono text-xs"
-          spellcheck="false"
-          autocomplete="off"
-          :placeholder="t('backups.plan.recipientsPlaceholder')"
-        />
-      </template>
-    </FormField>
-    <Notice v-if="recipientList.length > 0" tone="warning">{{ t('backups.plan.keyWarning') }}</Notice>
-    <Notice v-else-if="form.storageId" tone="warning">{{ t('backups.plan.encryptSuggest') }}</Notice>
+        </template>
+      </FormField>
+      <Notice v-if="recipientList.length > 0" tone="warning">{{ t('backups.plan.keyWarning') }}</Notice>
+      <Notice v-else-if="form.storageId" tone="warning">{{ t('backups.plan.encryptSuggest') }}</Notice>
+    </template>
 
     <Notice v-if="error" tone="destructive">{{ errorMessage(error) }}</Notice>
   </FormSheet>

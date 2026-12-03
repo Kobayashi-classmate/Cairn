@@ -115,6 +115,7 @@
     "editTitle": "编辑渠道",
     "enabled": "启用",
     "locale": "消息语言",
+    "delivery": "发送设置",
     "saved": "已保存渠道 {name}。",
     "deleted": "已删除渠道 {name}。",
     "confirmDelete": {

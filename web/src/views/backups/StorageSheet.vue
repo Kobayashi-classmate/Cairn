@@ -13,7 +13,7 @@ import Notice from '@/components/common/Notice.vue'
 import PasswordInput from '@/components/common/PasswordInput.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
-import type { SelectOption } from '@/components/common/types'
+import type { FormTab, SelectOption } from '@/components/common/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { errorMessage, validationMessage } from '@/i18n/errors'
@@ -26,7 +26,8 @@ import { useSessionStore } from '@/stores/session'
 // key is never shown again; leaving it empty keeps the saved one (testing
 // it against the address in the form then asks for the password too).
 // A bucket that plans beyond the site directories use is changed by holders
-// of `files.admin` only.
+// of `files.admin` only. The form is in tabs: where the bucket is, and how
+// to reach it.
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ storage: StorageView | null }>()
 
@@ -68,6 +69,10 @@ const lockedByPlans = computed(() => {
   if (!id || session.can('files.admin')) return false
   return (store.plans ?? []).some((plan) => plan.storageId === id && reachesBeyondSites(plan))
 })
+const tabs = computed<FormTab[]>(() => [
+  { value: 'general', label: t('common.sheet.general') },
+  { value: 'access', label: t('backups.storage.access') },
+])
 const current = computed(() => STORAGE_PROVIDERS.find((p) => p.id === provider.value) ?? STORAGE_PROVIDERS[0]!)
 const providerOptions = computed<SelectOption[]>(() =>
   STORAGE_PROVIDERS.map((p) => ({ value: p.id, label: p.name || t('backups.storage.otherProvider') })),
@@ -196,59 +201,67 @@ async function submit() {
     :submit-label="editing ? t('common.action.save') : t('backups.storage.add')"
     :submitting="submitting"
     :submit-disabled="lockedByPlans"
+    size="lg"
+    :tabs="tabs"
     @submit="submit"
   >
+    <template #tab-general>
+      <FormField id="storage-provider" :label="t('backups.storage.provider')" :hint="t(`backups.storage.hint.${current.id}`)">
+        <template #default="field">
+          <SelectField v-bind="field" :model-value="provider" :options="providerOptions" @update:model-value="pickProvider" />
+        </template>
+      </FormField>
+      <FormField id="storage-name" :label="t('common.field.name')" :error="errors.name">
+        <template #default="field">
+          <Input v-bind="field" v-model="form.name" maxlength="64" autocomplete="off" />
+        </template>
+      </FormField>
+      <FormField id="storage-endpoint" :label="t('common.field.endpoint')" :error="errors.endpoint">
+        <template #default="field">
+          <Input v-bind="field" v-model="form.endpoint" :placeholder="current.endpoint" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
+        </template>
+      </FormField>
+      <div class="grid gap-5 sm:grid-cols-2">
+        <FormField id="storage-region" :label="t('common.field.region')" :error="errors.region">
+          <template #default="field">
+            <Input v-bind="field" v-model="form.region" :placeholder="current.region" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
+          </template>
+        </FormField>
+        <FormField id="storage-bucket" :label="t('common.field.bucket')" :error="errors.bucket">
+          <template #default="field">
+            <Input v-bind="field" v-model="form.bucket" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
+          </template>
+        </FormField>
+      </div>
+      <FormField id="storage-prefix" :label="t('common.field.prefix')" :error="errors.prefix">
+        <template #default="field">
+          <Input v-bind="field" v-model="form.prefix" :placeholder="t('backups.storage.prefixPlaceholder')" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
+        </template>
+      </FormField>
+    </template>
+
+    <template #tab-access>
+      <FormField id="storage-access" :label="t('common.field.accessKey')" :error="errors.accessKey">
+        <template #default="field">
+          <Input v-bind="field" v-model="form.accessKey" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
+        </template>
+      </FormField>
+      <FormField id="storage-secret" :label="t('common.field.secretKey')" :error="errors.secretKey">
+        <template #default="field">
+          <PasswordInput
+            v-bind="field"
+            v-model="form.secretKey"
+            autocomplete="new-password"
+            :placeholder="editing && storage?.secretSet ? t('backups.storage.secretKeep') : ''"
+          />
+        </template>
+      </FormField>
+      <SwitchField v-model="form.pathStyle" :label="t('backups.storage.pathStyle')" />
+      <SwitchField v-model="form.insecure" :label="t('backups.storage.insecure')" />
+      <Notice v-if="form.insecure" tone="warning">{{ t('backups.storage.insecureWarning') }}</Notice>
+    </template>
+
     <Notice v-if="lockedByPlans" tone="warning">{{ t('backups.storage.adminOnly') }}</Notice>
-    <FormField id="storage-provider" :label="t('backups.storage.provider')" :hint="t(`backups.storage.hint.${current.id}`)">
-      <template #default="field">
-        <SelectField v-bind="field" :model-value="provider" :options="providerOptions" @update:model-value="pickProvider" />
-      </template>
-    </FormField>
-    <FormField id="storage-name" :label="t('common.field.name')" :error="errors.name">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.name" maxlength="64" autocomplete="off" />
-      </template>
-    </FormField>
-    <FormField id="storage-endpoint" :label="t('common.field.endpoint')" :error="errors.endpoint">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.endpoint" :placeholder="current.endpoint" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
-      </template>
-    </FormField>
-    <div class="grid gap-5 sm:grid-cols-2">
-      <FormField id="storage-region" :label="t('common.field.region')" :error="errors.region">
-        <template #default="field">
-          <Input v-bind="field" v-model="form.region" :placeholder="current.region" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
-        </template>
-      </FormField>
-      <FormField id="storage-bucket" :label="t('common.field.bucket')" :error="errors.bucket">
-        <template #default="field">
-          <Input v-bind="field" v-model="form.bucket" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
-        </template>
-      </FormField>
-    </div>
-    <FormField id="storage-prefix" :label="t('common.field.prefix')" :error="errors.prefix">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.prefix" :placeholder="t('backups.storage.prefixPlaceholder')" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
-      </template>
-    </FormField>
-    <FormField id="storage-access" :label="t('common.field.accessKey')" :error="errors.accessKey">
-      <template #default="field">
-        <Input v-bind="field" v-model="form.accessKey" autocomplete="off" spellcheck="false" autocapitalize="none" class="font-mono" />
-      </template>
-    </FormField>
-    <FormField id="storage-secret" :label="t('common.field.secretKey')" :error="errors.secretKey">
-      <template #default="field">
-        <PasswordInput
-          v-bind="field"
-          v-model="form.secretKey"
-          autocomplete="new-password"
-          :placeholder="editing && storage?.secretSet ? t('backups.storage.secretKeep') : ''"
-        />
-      </template>
-    </FormField>
-    <SwitchField v-model="form.pathStyle" :label="t('backups.storage.pathStyle')" />
-    <SwitchField v-model="form.insecure" :label="t('backups.storage.insecure')" />
-    <Notice v-if="form.insecure" tone="warning">{{ t('backups.storage.insecureWarning') }}</Notice>
     <Notice v-if="testedOk && !error" tone="success">{{ t('backups.storage.testOk') }}</Notice>
     <Notice v-if="error" tone="destructive">{{ errorMessage(error) }}</Notice>
 

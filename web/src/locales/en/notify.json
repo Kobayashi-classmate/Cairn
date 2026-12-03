@@ -115,6 +115,7 @@
     "editTitle": "Edit channel",
     "enabled": "Enabled",
     "locale": "Message language",
+    "delivery": "Delivery",
     "saved": "Channel {name} was saved.",
     "deleted": "Channel {name} was deleted.",
     "confirmDelete": {

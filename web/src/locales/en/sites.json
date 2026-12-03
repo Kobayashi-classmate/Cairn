@@ -52,8 +52,7 @@
     "submit": "Create site",
     "close": "Close",
     "description": "Each site gets its own directory under /srv/www and two system users; the site's files go in the app/ directory inside it.",
-    "httpsLater": "No valid certificate covers these domains yet. Once the site exists, issue one from its HTTPS settings.",
-    "advanced": "More options"
+    "httpsLater": "No valid certificate covers these domains yet. Once the site exists, issue one from its HTTPS settings."
   },
   "delete": {
     "title": "Delete site {site}?",

@@ -52,8 +52,7 @@
     "submit": "创建网站",
     "close": "关闭",
     "description": "每个网站在 /srv/www 下有独立的目录和两个系统用户，网站文件放在其中的 app/ 目录里。",
-    "httpsLater": "还没有覆盖这些域名的有效证书。网站建好后，可以在它的 HTTPS 设置里签发。",
-    "advanced": "更多选项"
+    "httpsLater": "还没有覆盖这些域名的有效证书。网站建好后，可以在它的 HTTPS 设置里签发。"
   },
   "delete": {
     "title": "删除网站 {site}？",

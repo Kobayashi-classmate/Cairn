@@ -49,6 +49,7 @@
     "alsoLocal": "and this server",
     "noStorage": "To copy backups off this server, add a bucket on the Storage tab.",
     "retention": "How many to keep",
+    "storageTab": "Storage and retention",
     "encryption": "Encryption",
     "notEncrypted": "Not encrypted",
     "recipientsPlaceholder": "age1… (one per line)",
@@ -135,6 +136,7 @@
     "editTitle": "Change {name}",
     "empty": "No storage yet.",
     "provider": "Service",
+    "access": "Access",
     "otherProvider": "Other S3-compatible service",
     "hint": {
       "aws": "Endpoint s3.REGION.amazonaws.com with the bucket's region.",
