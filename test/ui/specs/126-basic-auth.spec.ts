@@ -14,7 +14,7 @@
 // Basic Auth is off before and after, also after a failure: the other
 // specs pass the gate without it.
 import { expect, request, test, type Browser, type BrowserContextOptions } from '@playwright/test'
-import { ADMIN, ENTRY, enterApi, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
+import { ADMIN, ApiSession, ENTRY, enterApi, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
 
 const lang: Lang = 'en'
 const BASIC = { username: 'ui-gate', password: 'ui-basic-password-1' }
@@ -59,8 +59,26 @@ async function fresh(browser: Browser, opts: BrowserContextOptions = {}) {
   return { ctx, page }
 }
 
-test.beforeAll(basicOff)
-test.afterAll(basicOff)
+// The account's language decides the page's once signed in: the spec's
+// for its run, the earlier one put back after it.
+let locale: string | null = null
+
+test.beforeAll(async () => {
+  await basicOff()
+  const s = await ApiSession.open()
+  locale = (await s.call('GET', '/auth/me')).body.user.locale
+  await s.call('PUT', '/me/locale', { locale: lang })
+  await s.close()
+})
+
+test.afterAll(async () => {
+  await basicOff()
+  if (locale) {
+    const s = await ApiSession.open()
+    await s.call('PUT', '/me/locale', { locale })
+    await s.close()
+  }
+})
 
 test('Basic Auth: turned on in its sheet, fresh browsers are asked, the credentials pass, turned off', async ({ page, browser }) => {
   // Answers of Basic Auth met on purpose: the reload once this browser's
