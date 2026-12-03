@@ -14,8 +14,8 @@ import type { InstalledRuntime } from '@/sites/useRuntimes'
 import EnvEditor from './EnvEditor.vue'
 
 // The fields of an app site: runtime, command, port, WebSocket and
-// environment; with `advanced`, working directory, limits and the health
-// check too.
+// environment; with `advanced`, working directory (unless `noWorkDir`),
+// limits and the health check too.
 const props = defineProps<{
   app: AppForm
   errors: FieldErrors
@@ -26,6 +26,8 @@ const props = defineProps<{
   disabled?: boolean
   /** The values of the environment were not sent (read-only accounts): they show as hidden. */
   envHidden?: boolean
+  /** The working directory is changed elsewhere (the site's folders, with a picker). */
+  noWorkDir?: boolean
   idPrefix: string
 }>()
 
@@ -141,6 +143,7 @@ const showAdvanced = computed(() => props.part !== 'main')
 
   <template v-if="showAdvanced">
     <FormField
+      v-if="!noWorkDir"
       :id="`${idPrefix}-workdir`"
       :label="t('common.field.app.workDir')"
       :hint="t('sites.app.workDirHint')"

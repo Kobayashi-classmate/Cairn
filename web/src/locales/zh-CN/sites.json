@@ -51,7 +51,7 @@
     "title": "新建网站",
     "submit": "创建网站",
     "close": "关闭",
-    "description": "每个网站在 /srv/www 下有独立的目录和两个系统用户。",
+    "description": "每个网站在 /srv/www 下有独立的目录和两个系统用户，网站文件放在其中的 app/ 目录里。",
     "httpsLater": "还没有覆盖这些域名的有效证书。网站建好后，可以在它的 HTTPS 设置里签发。",
     "advanced": "更多选项"
   },
@@ -85,7 +85,7 @@
   "form": {
     "domainsHint": "每输入一个域名按回车。支持通配符（*.example.com）和 IPv4 地址；国际化域名会自动转换。不能带端口。",
     "codePlaceholder": "根据第一个域名生成",
-    "codeHint": "用于网站目录和用户的简短名称，创建后不可修改。留空则根据第一个域名生成；不能以“-run”结尾。",
+    "codeHint": "用于网站目录（/srv/www/<代号>）和用户的简短名称，创建后不可修改。留空则根据第一个域名生成；不能以“-run”结尾。",
     "webSocket": "WebSocket",
     "webSocketHint": "把 WebSocket 连接转发给上游。",
     "upstreamHost": "发送上游的主机名",
@@ -94,9 +94,9 @@
     "installPhp": "前往软件页面安装 PHP",
     "noRewrite": "无",
     "rootPlaceholder": "public",
-    "rootHint": "相对于网站目录，例如 Laravel 使用 public。留空则直接使用网站目录。",
+    "rootHint": "nginx 对外提供的目录，相对于 app/，例如 Laravel 使用 public；不存在时会自动创建并放入占位页面。留空则直接使用 app/。",
     "indexHint": "请求目录时依次尝试的文件名。留空使用默认值。",
-    "writableHint": "网站可以写入的目录，相对于网站目录（上传、缓存等）。其他内容对网站都是只读的。",
+    "writableHint": "网站可以写入的目录，相对于 app/（上传、缓存等），不存在时会自动创建。其他内容对网站都是只读的。",
     "https": "HTTPS",
     "certificate": "证书",
     "noTls": "无（仅 HTTP）",
@@ -115,17 +115,18 @@
     "discard": "放弃修改"
   },
   "overview": {
-    "dir": "目录",
+    "dir": "网站目录",
     "owner": "属主用户",
     "runner": "运行用户",
-    "users": "{owner} 拥有这些文件，部署代码时请使用该用户。网站以 {runner} 身份运行，它可以读取文件，但只能写入可写目录，因此即使网站被攻破也无法篡改自身代码。",
+    "users": "请把网站文件放在 {appDir}，并以属主用户 {owner} 的身份部署。网站以 {runner} 身份运行，它可以读取文件，但只能写入可写目录和 tmp/，因此即使网站被攻破也无法篡改自身代码。",
     "created": "创建时间",
     "updated": "最近修改",
-    "rootDefault": "（网站目录）",
+    "rootDefault": "（app/ 本身）",
     "basics": "基本信息",
     "status": "状态",
     "manage": "管理",
-    "viewChange": "查看变更"
+    "viewChange": "查看变更",
+    "appDir": "网站文件"
   },
   "tabs": {
     "overview": "概览",
@@ -180,14 +181,14 @@
     "envValue": "值",
     "addEnv": "添加变量",
     "envHint": "HOST、PORT、HOME 和 PATH 由面板设置。变量值保存在只有 root 能读取的文件中。",
-    "writableHint": "应用只能写入这些目录和 tmp/，其他内容对它都是只读的。",
+    "writableHint": "应用可以写入的目录，相对于 app/，不存在时会自动创建。除此之外它只能写入 tmp/。",
     "noLimit": "不限制",
     "limitsHint": "内存以 MB 为单位（至少 16）；CPU 以单个 CPU 的百分比计算（200 表示两个 CPU，至少 5）。留空表示不限制。",
     "healthHint": "面板每 30 秒请求一次该路径。连续三次失败（无响应或状态码不低于 500）后会重启应用。",
     "noSystemd": "需要 systemd，而此系统没有。",
     "portHintCreate": "1024–65535。留空时由面板在 20000–29999 中选一个空闲端口。",
     "portHintEdit": "1024–65535。留空则保持当前端口。",
-    "workDirHint": "命令的运行目录，相对于网站目录。",
+    "workDirHint": "命令的运行目录，相对于 app/，不存在时会自动创建。留空则使用 app/ 本身。",
     "envNameLabel": "第 {index} 个变量的名称",
     "envValueLabel": "第 {index} 个变量的值",
     "removeEnv": "删除变量 {name}",
@@ -302,11 +303,20 @@
     "upstream": "上游"
   },
   "dirs": {
-    "location": "位置",
+    "location": "文件位置",
     "settings": "网站根目录与可写目录",
     "allowSymlinks": "提供网站自身用户之间的链接",
     "allowSymlinksHint": "只有当符号链接与其指向的文件属于同一所有者时，nginx 才会提供它。开启后，每次保存网站时，面板会把网站目录中指向网站所有者或运行用户文件的链接改为该文件的所有者，使 Laravel 的 public/storage 这类链接可以访问。指向其他网站或系统文件的链接始终被拒绝。",
-    "allowSymlinksRisk": "保存网站之后新建的链接，要再保存一次网站才能访问。"
+    "allowSymlinksRisk": "保存网站之后新建的链接，要再保存一次网站才能访问。",
+    "settingsApp": "工作目录与可写目录",
+    "tmpDir": "临时目录",
+    "layout": "网站目录 {dir} 本身不可写入，网站文件都放在 app/ 中。tmp/ 是网站私有的临时目录（PHP 会话、上传中的文件、应用的主目录），不对外访问，也不包含在网站备份中。",
+    "rootHint": "从 app/ 中选择目录或输入其路径，例如 Laravel 使用 public；该目录必须已存在。留空则直接使用 app/。",
+    "workDirHint": "命令的运行目录：从 app/ 中选择目录或输入其路径；该目录必须已存在。留空则使用 app/ 本身。",
+    "choose": "选择",
+    "pickerLabel": "{field}：app/ 中的目录",
+    "pickerNoApp": "网站目录尚未创建，保存网站后会创建。",
+    "pickerTruncated": "未列出全部目录，找不到时请直接输入路径。"
   },
   "drawer": {
     "runner": "运行用户 {runner}"

@@ -24,10 +24,12 @@ import {
   siteStateText,
   siteTypeText,
 } from '@/sites/display'
+import { appDirOf, siteFolder } from '@/sites/form'
 import { saveSite } from '../actions'
 
-// The site at a glance: state, domains, type, directory and users, when it
-// changed, HTTPS and backups, with Start / Stop.
+// The site at a glance: state, domains, type, where its files go (app/ and
+// the web root or working directory in it) and its users, when it changed,
+// HTTPS and backups, with Start / Stop.
 const props = defineProps<{
   site: SiteView
   canManage: boolean
@@ -98,7 +100,16 @@ async function reapply() {
         <span v-for="domain in site.domains" :key="domain" dir="ltr">{{ domain }}</span>
       </KeyValueRow>
       <KeyValueRow :label="t('common.field.type')">{{ siteTypeText(site) }}</KeyValueRow>
-      <KeyValueRow :label="t('sites.overview.dir')" mono><span dir="ltr">{{ site.dir }}</span></KeyValueRow>
+      <KeyValueRow v-if="site.type === 'proxy'" :label="t('sites.overview.dir')" mono><span dir="ltr">{{ site.dir }}</span></KeyValueRow>
+      <template v-else>
+        <KeyValueRow :label="t('sites.overview.appDir')" mono><span dir="ltr">{{ appDirOf(site) }}</span></KeyValueRow>
+        <KeyValueRow :label="site.type === 'app' ? t('common.field.app.workDir') : t('common.field.root')" mono>
+          <span dir="ltr">{{ siteFolder(site, site.type === 'app' ? site.app?.workDir : site.root) }}</span>
+          <button type="button" class="font-sans text-detail text-link underline-offset-2 hover:underline tap-y" @click="emit('go', 'dirs')">
+            {{ t('sites.overview.manage') }}
+          </button>
+        </KeyValueRow>
+      </template>
       <KeyValueRow :label="t('sites.overview.owner')" mono><span dir="ltr">{{ site.owner }}</span></KeyValueRow>
       <KeyValueRow :label="t('sites.overview.runner')" mono><span dir="ltr">{{ site.runner }}</span></KeyValueRow>
       <KeyValueRow :label="t('sites.overview.created')">{{ formatDateTime(site.createdAt) }}</KeyValueRow>
@@ -147,8 +158,8 @@ async function reapply() {
     </KeyValueList>
   </Card>
 
-  <p class="m-0 text-detail text-muted-foreground">
-    {{ t('sites.overview.users', { owner: site.owner, runner: site.runner }) }}
+  <p v-if="site.type !== 'proxy'" class="m-0 text-detail text-muted-foreground">
+    {{ t('sites.overview.users', { appDir: appDirOf(site), owner: site.owner, runner: site.runner }) }}
   </p>
 
 </template>

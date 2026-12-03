@@ -57,3 +57,19 @@ export interface DrawerStatus {
   tone: Tone
   label: string
 }
+
+/** Folders a DirBrowser lists in one folder. */
+export interface DirListing {
+  /** Names of the folders in it. */
+  dirs: string[]
+  /** Shown instead of "No folders here." when there are none, or below them. */
+  note?: string
+}
+
+/** The folder a DirBrowser cannot leave. */
+export interface DirBase {
+  /** Name at the start of the breadcrumb ("app"). */
+  label: string
+  /** Full path on the server ("/srv/www/example/app"). */
+  path: string
+}

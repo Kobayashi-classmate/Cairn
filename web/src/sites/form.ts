@@ -6,6 +6,7 @@
 // from formFromSite and changes only its own fields. The checks mirror the
 // server's rules for faster feedback; the server checks everything again.
 import type { CertView } from '@/api/certs'
+import { isApiError } from '@/api/client'
 import type { AppRuntime, AppSpec, EnvVar, SiteRequest, SiteType, SiteView } from '@/api/sites'
 import { certCovers } from '@/certs/labels'
 import { i18n } from '@/i18n'
@@ -172,6 +173,33 @@ export function servesFiles(type: SiteType): boolean {
 /** Sites whose runtime user may write some directories. */
 export function hasWritable(type: SiteType): boolean {
   return type === 'php' || type === 'app'
+}
+
+/** Where the folder picker opens for a typed folder: the folder, or app/ itself when it is not a path. */
+export function browseStart(typed: string): string {
+  const path = typed.trim()
+  return isRelativePath(path) ? path : ''
+}
+
+/** A site's app/ folder on the server, where its files go ("/srv/www/<code>/app"). */
+export function appDirOf(site: Pick<SiteView, 'dir'>): string {
+  return `${site.dir.replace(/\/$/, '')}/app`
+}
+
+/** A folder relative to a site's app/ folder as a full path ("" is app/ itself). */
+export function siteFolder(site: Pick<SiteView, 'dir'>, relative: string | undefined): string {
+  return relative ? `${appDirOf(site)}/${relative}` : appDirOf(site)
+}
+
+/**
+ * The field a refusal of the server names when a folder the form chose is
+ * not there (site.dir_missing: the web root or an app's working directory
+ * is not a folder in app/); null for any other error.
+ */
+export function refusedField(err: unknown): SiteField | null {
+  if (!isApiError(err) || err.code !== 'site.dir_missing') return null
+  const field = err.params.field
+  return field === 'root' || field === 'app.workDir' ? field : null
 }
 
 /** Checks a list of domains; null when it is fine. */

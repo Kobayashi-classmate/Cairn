@@ -3,8 +3,10 @@ import { computed, onScopeDispose, reactive, ref, watch, type Ref } from 'vue'
 import type { CertView } from '@/api/certs'
 import { isStepUpRequired } from '@/api/client'
 import type { SiteView } from '@/api/sites'
+import { errorMessage } from '@/i18n/errors'
 import {
   formFromSite,
+  refusedField,
   siteRequest,
   validateSiteForm,
   type FieldErrors,
@@ -78,7 +80,10 @@ export function useSitePane(
       }
       return true
     } catch (err) {
-      if (!isStepUpRequired(err)) error.value = err
+      // A folder of this sub-item that is not there is shown at its field.
+      const field = refusedField(err)
+      if (field && fields.includes(field)) errors.value = { ...errors.value, [field]: errorMessage(err) }
+      else if (!isStepUpRequired(err)) error.value = err
       return false
     } finally {
       saving.value = false

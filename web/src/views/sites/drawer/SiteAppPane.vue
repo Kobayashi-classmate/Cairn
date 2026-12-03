@@ -39,9 +39,9 @@ const props = defineProps<{
 const { t, te } = useI18n()
 const now = useNow(1000)
 const site = toRef(props, 'site')
+// The working directory is in the site's folders (SiteDirsPane), with a picker.
 const { form, errors, saving, error, dirty, busy, save, reset } = useSitePane(site, [
   'app.command',
-  'app.workDir',
   'app.port',
   'app.env',
   'app.memoryMb',
@@ -253,6 +253,7 @@ const portGuardNotice = computed<'off' | 'restart' | 'nft_missing' | null>(() =>
         id-prefix="site-drawer-app"
         :disabled="!canManage || busy"
         :env-hidden="!canManage"
+        no-work-dir
       />
     </div>
   </Card>

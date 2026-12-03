@@ -51,7 +51,7 @@
     "title": "New site",
     "submit": "Create site",
     "close": "Close",
-    "description": "Each site gets its own directory under /srv/www and two system users.",
+    "description": "Each site gets its own directory under /srv/www and two system users; the site's files go in the app/ directory inside it.",
     "httpsLater": "No valid certificate covers these domains yet. Once the site exists, issue one from its HTTPS settings.",
     "advanced": "More options"
   },
@@ -85,7 +85,7 @@
   "form": {
     "domainsHint": "Press Enter after each domain. Wildcards (*.example.com) and IPv4 addresses work; international names are converted automatically. No ports.",
     "codePlaceholder": "derived from the first domain",
-    "codeHint": "A short name for the site directory and users, fixed once the site exists. Leave it empty to derive it from the first domain; it cannot end in “-run”.",
+    "codeHint": "A short name for the site directory (/srv/www/<code>) and users, fixed once the site exists. Leave it empty to derive it from the first domain; it cannot end in “-run”.",
     "webSocket": "WebSocket",
     "webSocketHint": "Pass WebSocket connections through to the upstream.",
     "upstreamHost": "Send the upstream’s host name",
@@ -94,9 +94,9 @@
     "installPhp": "Install PHP on the software page",
     "noRewrite": "None",
     "rootPlaceholder": "public",
-    "rootHint": "Relative to the site directory, for example public for Laravel. Leave it empty to serve the directory itself.",
+    "rootHint": "The directory nginx serves, relative to app/, for example public for Laravel; it is created with a placeholder page if missing. Leave it empty to serve app/ itself.",
     "indexHint": "File names tried when a directory is requested. Leave empty for the defaults.",
-    "writableHint": "Directories the site may write to, relative to the site directory (uploads, caches). Everything else stays read-only to it.",
+    "writableHint": "Directories the site may write to, relative to app/ (uploads, caches); missing ones are created. Everything else stays read-only to it.",
     "https": "HTTPS",
     "certificate": "Certificate",
     "noTls": "None (HTTP only)",
@@ -115,17 +115,18 @@
     "discard": "Discard changes"
   },
   "overview": {
-    "dir": "Directory",
+    "dir": "Site directory",
     "owner": "Owner user",
     "runner": "Runtime user",
-    "users": "{owner} owns the files; deploy code as this user. The site runs as {runner}, which can read the files but write only the writable directories, so a compromised site cannot change its own code.",
+    "users": "Put the site's files in {appDir}, deploying them as the owner user {owner}. The site runs as {runner}, which can read the files but write only the writable directories and tmp/, so a compromised site cannot change its own code.",
     "created": "Created",
     "updated": "Last changed",
-    "rootDefault": "(the site directory)",
+    "rootDefault": "(app/ itself)",
     "basics": "Basics",
     "status": "Status",
     "manage": "Manage",
-    "viewChange": "View the change"
+    "viewChange": "View the change",
+    "appDir": "Site files"
   },
   "tabs": {
     "overview": "Overview",
@@ -180,14 +181,14 @@
     "envValue": "Value",
     "addEnv": "Add variable",
     "envHint": "HOST, PORT, HOME and PATH are set by the panel. Values are stored in a file only root can read.",
-    "writableHint": "The app can write only these directories and tmp/; everything else is read-only to it.",
+    "writableHint": "Directories the app may write to, relative to app/; missing ones are created. Besides these it can write only tmp/.",
     "noLimit": "No limit",
     "limitsHint": "Memory in MB (at least 16); CPU in percent of one CPU (200 = two CPUs, at least 5). Empty means no limit.",
     "healthHint": "The panel requests this path every 30 seconds. After three failures (no answer, or status 500 or higher) it restarts the app.",
     "noSystemd": "Needs systemd, which this system does not have.",
     "portHintCreate": "1024–65535. Leave it empty to let the panel pick a free port in 20000–29999.",
     "portHintEdit": "1024–65535. Leave it empty to keep the current port.",
-    "workDirHint": "Where the command runs, relative to the site directory.",
+    "workDirHint": "Where the command runs, relative to app/; it is created if missing. Leave it empty for app/ itself.",
     "envNameLabel": "Name of variable {index}",
     "envValueLabel": "Value of variable {index}",
     "removeEnv": "Remove variable {name}",
@@ -302,11 +303,20 @@
     "upstream": "Upstream"
   },
   "dirs": {
-    "location": "Location",
+    "location": "Where the files go",
     "settings": "Web root and writable directories",
     "allowSymlinks": "Serve links between the site's own users",
     "allowSymlinksHint": "nginx serves a symbolic link only when the link and the file it points to have the same owner. With this on, each time the site is saved the panel gives a link in the site's directory that points to a file of the site's owner or runtime user the owner of that file, so that links such as Laravel's public/storage are served. Links to other sites' or system files are always refused.",
-    "allowSymlinksRisk": "A link made after the site was saved is served once the site is saved again."
+    "allowSymlinksRisk": "A link made after the site was saved is served once the site is saved again.",
+    "settingsApp": "Working directory and writable directories",
+    "tmpDir": "Temporary directory",
+    "layout": "The site directory {dir} itself cannot be written to: the site's files go in app/. tmp/ is the site's private temporary directory (PHP sessions, uploads in progress, the app's home directory); it is not served and is left out of the site's backups.",
+    "rootHint": "Choose a directory in app/ or type its path, for example public for Laravel; it must exist. Leave it empty to serve app/ itself.",
+    "workDirHint": "Where the command runs: choose a directory in app/ or type its path; it must exist. Leave it empty for app/ itself.",
+    "choose": "Choose",
+    "pickerLabel": "{field}: directories in app/",
+    "pickerNoApp": "The site's directories have not been made yet; saving the site makes them.",
+    "pickerTruncated": "Not every directory is listed: type the path if yours is missing."
   },
   "drawer": {
     "runner": "runs as {runner}"

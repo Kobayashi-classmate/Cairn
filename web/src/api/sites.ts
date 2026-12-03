@@ -28,7 +28,7 @@ export interface AppSpec {
   line?: string
   /** One shell line, run by /bin/sh. */
   command: string
-  /** Relative to the site directory. */
+  /** Relative to the site's app/ folder ("" or absent: app/ itself). */
   workDir?: string
   /** 0 on create: the panel picks a free port in 20000-29999; on update: keep the current one. */
   port: number
@@ -75,7 +75,7 @@ export interface SiteRequest {
   rewrite?: string
   /** PHP line of a PHP site. */
   php?: string
-  /** Directories (relative) the runtime user may write. */
+  /** Directories, relative to app/, the runtime user may write. */
   writable?: string[]
   proxy?: ProxySpec
   tls?: SiteTls
@@ -220,6 +220,26 @@ export function fetchSiteLog(
   return api.get<SiteLogChunk>(`/sites/${encodeURIComponent(code)}/log?kind=${kind}&offset=${offset}`, {
     signal,
   })
+}
+
+/** Folders in a folder of a site's app/ folder, for choosing the web root or working directory. */
+export interface SiteDirs {
+  /** Names of the real folders (links are left out), sorted. */
+  dirs: string[]
+  /** There are more than the server lists. */
+  truncated?: boolean
+  /** app/ does not exist yet: the site has not been set up on the server. */
+  appMissing?: boolean
+}
+
+/**
+ * Lists the folders in `path`, relative to the site's app/ folder ("" for
+ * app/ itself). Needs `sites.manage`; a path that is not a real folder there
+ * is refused with site.dir_missing.
+ */
+export function fetchSiteDirs(code: string, path: string, signal?: AbortSignal): Promise<SiteDirs> {
+  const query = path ? `?path=${encodeURIComponent(path)}` : ''
+  return api.get<SiteDirs>(`/sites/${encodeURIComponent(code)}/dirs${query}`, { signal })
 }
 
 /** The request that re-applies a site exactly as it is specified. */
