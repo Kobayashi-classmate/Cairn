@@ -82,7 +82,8 @@ case "$1" in
 		rm -f /etc/systemd/system/timers.target.wants/cairn-cron-*.timer
 		# Cairn's own nftables tables go (its firewall, the port forwards on
 		# ufw systems, the guard of the containers' published ports, and the
-		# apps' port guard should it still be loaded);
+		# apps' port guard and intrusion prevention's should they still be
+		# loaded);
 		# rules in firewalld or ufw stay (removing them could
 		# close the SSH port), except the block that let port forwards
 		# through ufw, which now has nothing to forward.
@@ -91,6 +92,7 @@ case "$1" in
 			nft delete table inet cairn_forward >/dev/null 2>&1 || true
 			nft delete table inet cairn_appguard >/dev/null 2>&1 || true
 			nft delete table inet cairn_docker >/dev/null 2>&1 || true
+			nft delete table inet cairn_guard >/dev/null 2>&1 || true
 		fi
 		# The drop-in that pulled the apps' slices into the port guard's
 		# unit; the apps' units keep their slices.
@@ -99,6 +101,9 @@ case "$1" in
 			[ -f "$f" ] && sed -i '/^# BEGIN Cairn port forwards/,/^# END Cairn port forwards/d' "$f"
 		done
 		rm -rf /etc/cairn-firewall
+		# Intrusion prevention's configuration (written by the helper) and
+		# its record of bans.
+		rm -rf /etc/cairn-guard /var/lib/cairn-guard
 		# IP forwarding stays as it is until the next boot.
 		rm -f /etc/sysctl.d/60-cairn-forward.conf
 		;;

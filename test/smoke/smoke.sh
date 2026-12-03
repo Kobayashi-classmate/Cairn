@@ -231,7 +231,7 @@ if [ "${SMOKE_SYSTEMD_VERIFY:-0}" = 1 ]; then
 	units="$units /usr/lib/systemd/system/cairn-firewall.service /usr/lib/systemd/system/cairn-forward.service"
 	units="$units /usr/lib/systemd/system/cairn-appguard.service"
 	units="$units /usr/lib/systemd/system/cairn-dockerguard.service /usr/lib/systemd/system/cairn-docker-forward.service"
-	units="$units /usr/lib/systemd/system/cairn-firewall-recover.service"
+	units="$units /usr/lib/systemd/system/cairn-firewall-recover.service /usr/lib/systemd/system/cairn-guard.service"
 	# The package itself links the unit that takes over a pending firewall
 	# change at boot into multi-user.target.
 	[ "$(readlink /usr/lib/systemd/system/multi-user.target.wants/cairn-firewall-recover.service)" = /usr/lib/systemd/system/cairn-firewall-recover.service ] ||
@@ -254,16 +254,24 @@ fi
 b=/var/lib/cairn/backups
 runuser -u cairn -- mkdir -p $b/db/mysql $b/db/redis $b/plans/p1 $b/plans/p2
 runuser -u cairn -- sh -c "echo dump >$b/db/mysql/shop.sql.gz && echo plan >$b/plans/p1/dir_x.tar.zst"
+# What intrusion prevention leaves (the helper writes the configuration,
+# the daemon its record of bans): kept by a remove, deleted by a purge.
+install -d -m 0755 /etc/cairn-guard
+install -d -m 0700 /var/lib/cairn-guard
+echo '{}' >/etc/cairn-guard/config.json
+echo '{}' >/var/lib/cairn-guard/state.json
 
 # What remove and purge leave is listed in README.md ("Uninstall").
 if [ "$family" = deb ]; then
 	apt-get remove -y cairn >/tmp/remove.log 2>&1 || fail "apt remove"
-	[ ! -e /usr/bin/cairn-web ] && [ -f /etc/cairn/config.toml ] && [ -f /var/lib/cairn/cairn.db ] && [ -d /var/lib/cairn-helper ] || fail "remove did not keep the data"
+	[ ! -e /usr/bin/cairn-web ] && [ -f /etc/cairn/config.toml ] && [ -f /var/lib/cairn/cairn.db ] && [ -d /var/lib/cairn-helper ] &&
+		[ -f /etc/cairn-guard/config.json ] && [ -f /var/lib/cairn-guard/state.json ] || fail "remove did not keep the data"
 	grep_q 'configuration and data were kept' /tmp/remove.log || fail "remove did not say what it kept"
 	step "removed: binaries gone, configuration and data kept and reported"
 
 	apt-get purge -y cairn >/tmp/purge.log 2>&1 || fail "apt purge"
 	[ ! -e /etc/cairn ] && [ ! -e /var/lib/cairn-helper ] && [ ! -e /var/lib/cairn-unpack ] || fail "purge left files behind"
+	[ ! -e /etc/cairn-guard ] && [ ! -e /var/lib/cairn-guard ] || fail "purge left intrusion prevention's files behind"
 	[ "$(ls -A /var/lib/cairn)" = backups ] || fail "purge kept more than the backups: $(ls -A /var/lib/cairn)"
 	[ "$(cd $b && find . -mindepth 1 | sort | tr '\n' ' ')" = "./db ./db/mysql ./db/mysql/shop.sql.gz ./note.txt ./plans ./plans/p1 ./plans/p1/dir_x.tar.zst " ] ||
 		fail "purge did not keep exactly the backups: $(cd $b && find . -mindepth 1 | sort | tr '\n' ' ')"

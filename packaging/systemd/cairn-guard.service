@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Cairn's intrusion prevention: reads failed sign-ins to SSH and the panel
+# from the journal and blocks an address that fails too often for a while,
+# in an nftables table of its own (inet cairn_guard). It works with every
+# firewall backend, and with the firewall switched off. The helper writes
+# its configuration (/etc/cairn-guard/config.json) and enables this unit
+# while intrusion prevention is on; the package never enables it.
+#
+# It reads text an attacker writes (user names) all day, so it gets
+# nothing but what it needs: CAP_NET_ADMIN for its table, the journal
+# (read as root, the files' owner, and as the systemd-journal group,
+# which journalctl's readers are in), its state directory and its control
+# socket. Its children, journalctl and nft, run in the same sandbox.
+#
+# nftables.service flushes every table when it starts or reloads: a reload
+# is passed on to this unit, which loads its table again at once, and the
+# daemon puts a missing table back by itself within 30 seconds besides (a
+# start or restart of nftables.service, a flush by hand). It is no part of
+# nftables.service: stopping that one (firewalld does when it takes over)
+# must not stop intrusion prevention. Stopped or failed, the daemon takes
+# its table along: nothing stays banned by a table nobody manages.
+[Unit]
+Description=Cairn intrusion prevention
+Documentation=https://github.com/Kobayashi-classmate/Cairn
+After=nftables.service
+ReloadPropagatedFrom=nftables.service
+ConditionPathExists=/etc/cairn-guard/config.json
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/cairn/cairn-helper guard
+ExecReload=/usr/lib/cairn/cairn-helper guard reload
+ExecStopPost=-/usr/sbin/nft delete table inet cairn_guard
+Restart=on-failure
+RestartSec=5
+
+SupplementaryGroups=systemd-journal
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+StateDirectory=cairn-guard
+StateDirectoryMode=0700
+RuntimeDirectory=cairn-guard
+RuntimeDirectoryMode=0700
+
+# It counts the failures of up to 100000 addresses at once.
+TasksMax=128
+MemoryHigh=384M
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target

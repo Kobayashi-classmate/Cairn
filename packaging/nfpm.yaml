@@ -68,6 +68,12 @@ contents:
     dst: /usr/lib/systemd/system/cairn-firewall-recover.service
     file_info:
       mode: 0644
+  # Intrusion prevention: enabled by the helper while it is on, never by
+  # the package.
+  - src: packaging/systemd/cairn-guard.service
+    dst: /usr/lib/systemd/system/cairn-guard.service
+    file_info:
+      mode: 0644
   # Wanted by multi-user.target from the package itself: it runs at every
   # boot without "systemctl enable", also after an upgrade from a version
   # that did not have it.

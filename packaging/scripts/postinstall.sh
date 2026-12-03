@@ -163,7 +163,9 @@ if [ -d /run/systemd/system ]; then
 			systemctl enable --now "$u" >/dev/null 2>&1 || true
 		done <"$reenable"
 	elif [ "$first_install" != 1 ]; then
-		systemctl try-restart cairn-helper.service cairn-web.service
+		# Intrusion prevention restarts only where it runs (the helper
+		# enables it while it is on).
+		systemctl try-restart cairn-helper.service cairn-web.service cairn-guard.service
 	fi
 fi
 rm -f "$reenable"

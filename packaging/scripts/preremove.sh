@@ -19,7 +19,7 @@ case "$1" in
 				: >/var/lib/cairn-helper/enabled-before-remove
 				for u in cairn-helper.socket cairn-web.service cairn-firewall.service cairn-forward.service \
 					cairn-appguard.service cairn-dockerguard.service cairn-docker-forward.service \
-					/etc/systemd/system/cairn-cron-*.timer; do
+					cairn-guard.service /etc/systemd/system/cairn-cron-*.timer; do
 					u=${u##*/}
 					case "$u" in *'*'*) continue ;; esac
 					systemctl is-enabled --quiet "$u" 2>/dev/null && echo "$u" >>/var/lib/cairn-helper/enabled-before-remove
@@ -45,6 +45,9 @@ case "$1" in
 			# bring it up to date it could refuse an app the port another one
 			# had, or whatever takes the panel's port later.
 			systemctl disable --now cairn-appguard.service >/dev/null 2>&1 || true
+			# Intrusion prevention runs the helper binary, which is going
+			# away; stopping it deletes its table and lifts every ban.
+			systemctl disable --now cairn-guard.service >/dev/null 2>&1 || true
 		fi
 		;;
 esac

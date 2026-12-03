@@ -67,7 +67,7 @@ var journalGroups = []JournalGroup{
 	// The panel's own services (packaging/systemd) and its package manager unit.
 	{ID: "panel", LabelKey: "logs.group.panel", Units: []string{"cairn-web.service", "cairn-helper.service", "cairn-helper.socket",
 		"cairn-pkg.service", "cairn-firewall.service", "cairn-firewall-recover.service", "cairn-forward.service",
-		"cairn-appguard.service", "cairn-dockerguard.service", "cairn-docker-forward.service"}},
+		"cairn-appguard.service", "cairn-dockerguard.service", "cairn-docker-forward.service", "cairn-guard.service"}},
 	{ID: "sites", LabelKey: "logs.group.sites", Units: []string{"nginx.service", "php*-fpm.service", "cairn-app-*.service"}},
 	{ID: "databases", LabelKey: "logs.group.databases", Units: []string{"mysql.service", "mysqld.service", "mariadb.service",
 		"postgresql.service", "postgresql@*.service", "postgresql-*.service",
