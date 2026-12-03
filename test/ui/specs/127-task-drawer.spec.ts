@@ -16,8 +16,6 @@ import { ApiSession, prefer, shot, signIn, t, watchErrors, type Lang } from '../
 const lang: Lang = 'en'
 const TASK = 'ui-acc-sleeper'
 const MARK = 'uiacc-sleeper'
-/** Long enough to be seen running under QEMU, short enough to wait for. */
-const SLEEP_S = 45
 
 let taskId = ''
 let original: string | null = null
@@ -32,6 +30,22 @@ async function dropTask(s: ApiSession) {
 }
 
 /** Runs the task from the API session; returns the run's job id. */
+// A job that runs for a while: the system's update check (apt-get update or
+// dnf check-update on a VM, seconds at least under QEMU). A scheduled
+// task's run is no use here: its job only starts the task's unit and ends
+// at once, the output goes to the task's history.
+async function startCheck(): Promise<string> {
+  const s = await ApiSession.open()
+  try {
+    await s.elevate()
+    const r = await s.call('POST', '/host/updates/check')
+    expect(r.status, JSON.stringify(r.body)).toBeLessThan(300)
+    return r.body.job.id as string
+  } finally {
+    await s.close()
+  }
+}
+
 async function startRun(): Promise<string> {
   const s = await ApiSession.open()
   try {
@@ -65,7 +79,7 @@ test.beforeAll(async () => {
     type: 'shell',
     schedule: 'yearly',
     user: 'tester',
-    script: `echo ${MARK}-start\nsleep ${SLEEP_S}\necho ${MARK}-end`,
+    script: `echo ${MARK}`,
     enabled: false,
   })
   expect(made.status, JSON.stringify(made.body)).toBeLessThan(300)
@@ -90,16 +104,18 @@ test('the running-tasks entry lists a task started elsewhere; its log opens over
   const errors = watchErrors(page)
   await prefer(page, { lang })
   await signIn(page, lang)
+  const jobId = await startCheck()
+  // A page loaded now asks for the running tasks at once.
   await page.goto('/')
-  const jobId = await startRun()
 
   // Counted and listed, though started in another session.
-  await expect(entry(page)).toBeVisible({ timeout: 60_000 })
+  await expect(entry(page)).toBeVisible({ timeout: 30_000 })
   await entry(page).click()
-  const item = page.locator(`a[href*="job=${jobId}"]`)
+  // In the list (the overview's recent tasks link to it as well).
+  const item = page.locator('[data-slot="popover-content"]').locator(`a[href*="job=${jobId}"]`)
   await expect(item).toBeVisible()
-  await expect(item).toContainText(t(lang, 'jobs.kind.cron.run', { name: TASK }))
-  await page.screenshot({ path: shot('126-running-tasks'), fullPage: true })
+  await expect(item).toContainText(t(lang, 'jobs.kind.host.updates_check'))
+  await page.screenshot({ path: shot('127-running-tasks'), fullPage: true })
 
   // Its log opens over the overview, which stays where it is; the list closes.
   await item.click()
@@ -108,7 +124,6 @@ test('the running-tasks entry lists a task started elsewhere; its log opens over
   await expect(page).toHaveURL(/[?&]jobSection=log(&|$)/)
   await expect(drawer(page)).toBeVisible()
   await expect(drawer(page).getByRole('heading', { level: 2, name: t(lang, 'jobs.drawer.log') })).toBeVisible()
-  await expect(drawer(page).getByText(`${MARK}-start`)).toBeVisible({ timeout: 60_000 })
   await page.screenshot({ path: shot('127-task-drawer-over-overview'), fullPage: true })
   await page.goBack()
   await expect(drawer(page)).toHaveCount(0)
@@ -133,7 +148,8 @@ test("over a page's drawer the task drawer is on top; Escape closes only it; old
   await page.goto(`/cron?open=task:${taskId}&job=${jobId}&jobSection=log`)
   await expect(drawer(page)).toHaveCount(1)
   await expect(drawer(page).getByRole('heading', { level: 2, name: t(lang, 'jobs.drawer.log') })).toBeVisible()
-  await expect(drawer(page).getByText(`${MARK}-end`)).toBeVisible({ timeout: 60_000 })
+  // The run's job log: the unit started, the output in the task's history.
+  await expect(drawer(page).getByText(/systemctl start --no-block cairn-cron-/)).toBeVisible({ timeout: 30_000 })
   await page.screenshot({ path: shot('127-task-drawer-over-cron-drawer'), fullPage: true })
   await page.keyboard.press('Escape')
   await expect(page).not.toHaveURL(/[?&]job=/)
@@ -176,7 +192,7 @@ test('the tasks page filters by category and offers the kinds of the category', 
   await page.getByRole('option', { name: t(lang, 'jobs.kindName.cron.run'), exact: true }).click()
   await expect(page).toHaveURL(/[?&]kind=cron\.run(&|$)/)
   await expect(page.getByText(t(lang, 'jobs.kind.cron.create', { name: TASK }))).toHaveCount(0)
-  await page.screenshot({ path: shot('126-tasks-category'), fullPage: true })
+  await page.screenshot({ path: shot('127-tasks-category'), fullPage: true })
 
   // An older address with a kind alone shows its category.
   await page.goto('/jobs?kind=cron.run')
@@ -213,6 +229,6 @@ test('the system journal filters by category, which the server defines', async (
   await page.getByRole('option', { name: t(lang, 'logs.group.panel'), exact: true }).click()
   await expect(page).toHaveURL(/[?&]group=panel(&|$)/)
   await expect(page.getByText(t(lang, 'common.state.loadFailed'))).toBeHidden()
-  await page.screenshot({ path: shot('126-journal-category'), fullPage: true })
+  await page.screenshot({ path: shot('127-journal-category'), fullPage: true })
   expect(errors).toEqual([])
 })
