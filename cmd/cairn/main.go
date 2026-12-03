@@ -44,6 +44,8 @@ Commands:
   panel-url         print the panel's address, with its secret entry path
   reset-entry       give the panel a new random entry path (--off: remove it)
   entry-hours       set how many hours a browser keeps access through the entry path
+  basic-auth        show whether browsers are asked for a Basic Auth user name and password
+                    behind the entry path (status, the default), or stop asking them (off)
 
 Run "cairn <command> -h" for the flags of a command.
 `
@@ -115,6 +117,24 @@ func main() {
 		})
 		if err == nil {
 			err = app.setEntryHours(hours)
+		}
+	case "basic-auth":
+		// The action comes first: cairn basic-auth off [flags].
+		action := "status"
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			action, args = args[0], args[1:]
+		}
+		if action != "status" && action != "off" {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		app, err = newCLI("basic-auth "+action, args, nil)
+		if err == nil {
+			if action == "off" {
+				err = app.basicAuthOff()
+			} else {
+				app.basicAuthStatus()
+			}
 		}
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -311,6 +331,38 @@ func (c *cli) panelURL() error {
 	} else {
 		fmt.Println(c.t("cli.panel_url.hours", map[string]any{"Hours": c.cfg.Security.EntryHours}))
 	}
+	if c.cfg.Security.BasicAuthOn() {
+		fmt.Println(c.t("cli.panel_url.basic_auth", map[string]any{"User": c.cfg.Security.BasicAuthUser}))
+	}
+	return nil
+}
+
+// basicAuthStatus tells whether browsers are asked for Basic Auth's
+// credentials, and for which user name: root on the server may know it.
+func (c *cli) basicAuthStatus() {
+	if c.cfg.Security.BasicAuthOn() {
+		fmt.Println(c.t("cli.basic_auth.on", map[string]any{"User": c.cfg.Security.BasicAuthUser}))
+		return
+	}
+	fmt.Println(c.t("cli.basic_auth.off_status", nil))
+}
+
+// basicAuthOff turns Basic Auth off through the helper, as the panel's
+// settings do: the way back in for whoever lost its password, as root on
+// the server. cairn-web follows the config file within seconds. The audit
+// log records that it changed, never the user name.
+func (c *cli) basicAuthOff() error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	h := helperapi.NewClient(c.cfg.Paths.HelperSocket)
+	if err := h.Call(ctx, helperapi.ActionSetBasicAuth, helperapi.Caller{Source: "cli"}, helperapi.SetBasicAuthRequest{}, nil); err != nil {
+		return err
+	}
+	c.cfg.Security.BasicAuthUser, c.cfg.Security.BasicAuthHash = "", ""
+	if err := audit.Record(ctx, c.db, audit.Entry{Action: "settings.basic_auth", Params: map[string]any{"enabled": false}, Result: "ok", Source: "cli"}); err != nil {
+		return err
+	}
+	fmt.Println(c.t("cli.basic_auth.off", nil))
 	return nil
 }
 
