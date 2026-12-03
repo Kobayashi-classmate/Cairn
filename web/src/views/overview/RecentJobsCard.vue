@@ -11,11 +11,13 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import RelativeTime from '@/components/common/RelativeTime.vue'
 import SkeletonRows from '@/components/common/SkeletonRows.vue'
+import JobLogLink from '@/components/jobs/JobLogLink.vue'
 import { usePolling } from '@/composables/usePolling'
 import { jobKindLabel, jobStateLabel } from '@/jobs/labels'
 import { cn } from '@/lib/utils'
 
-// The latest tasks with their outcome and when they ran.
+// The latest tasks with their outcome and when they ran; each opens its
+// drawer over the overview.
 const POLL_MS = 15_000
 
 const { t } = useI18n()
@@ -73,8 +75,8 @@ function when(job: Job): number {
     <EmptyState v-else-if="!jobs || jobs.length === 0" :icon="ListChecks" compact :title="t('overview.jobs.empty')" />
     <ul v-else class="m-0 list-none divide-y p-0">
       <li v-for="job in jobs" :key="job.id">
-        <RouterLink
-          :to="{ name: 'job', params: { id: job.id } }"
+        <JobLogLink
+          :job="job.id"
           class="flex min-h-11 items-center gap-3 px-4 py-[11px] text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset md:px-[18px]"
         >
           <component
@@ -89,7 +91,7 @@ function when(job: Job): number {
           <span class="min-w-[72px] shrink-0 text-end text-xs text-muted-foreground">
             <RelativeTime v-if="when(job)" :value="when(job)" />
           </span>
-        </RouterLink>
+        </JobLogLink>
       </li>
     </ul>
   </Card>

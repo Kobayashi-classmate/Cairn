@@ -17,6 +17,8 @@ import { useThemeStore } from '@/stores/theme'
 
 // Only signed-in users can be asked to re-authenticate; keep it out of the entry chunk.
 const StepUpDialog = defineAsyncComponent(() => import('@/components/StepUpDialog.vue'))
+// A task's details and output open over any signed-in page (?job=<id>), the wizard included.
+const JobDrawer = defineAsyncComponent(() => import('@/views/jobs/JobDrawer.vue'))
 
 const { t } = useI18n()
 const route = useRoute()
@@ -75,6 +77,7 @@ function reload() {
       <span class="sr-only">{{ t('common.boot.loading') }}</span>
     </div>
     <RouterView v-else />
+    <JobDrawer v-if="session.isAuthenticated && !entryExpired && route.meta.requiresAuth" />
     <StepUpDialog v-if="session.isAuthenticated && !entryExpired" />
     <Toaster
       position="bottom-right"

@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
+import { until } from '@vueuse/core'
 import { CircleX, LayoutDashboard, ListChecks, ScrollText } from '@lucide/vue'
 import { isApiError } from '@/api/client'
-import { cancelJob, type Job } from '@/api/jobs'
+import { cancelJob } from '@/api/jobs'
 import Card from '@/components/common/Card.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import KeyValueList from '@/components/common/KeyValueList.vue'
@@ -13,46 +15,73 @@ import LogView from '@/components/common/LogView.vue'
 import Notice from '@/components/common/Notice.vue'
 import RelativeTime from '@/components/common/RelativeTime.vue'
 import SettingsDrawer from '@/components/common/SettingsDrawer.vue'
+import { openOverlays } from '@/components/common/overlayGuard'
 import type { DrawerItem } from '@/components/common/types'
 import LogText from '@/components/logs/LogText'
 import { Button } from '@/components/ui/button'
-import { useDrawerRoute } from '@/composables/useDrawerRoute'
 import { useJobFollow } from '@/composables/useJobFollow'
+import { shownJob, useJobLog } from '@/composables/useJobLog'
+import { OPEN_QUERY } from '@/composables/usePageTab'
 import { useNow } from '@/composables/useNow'
 import { errorText } from '@/i18n/errors'
 import { formatPercent } from '@/i18n/format'
 import { formatJobParam, isFinalState, jobActorLabel, jobKindLabel, jobStateLabel, sourceLabel } from '@/jobs/labels'
+import type { JobSection } from '@/jobs/logRoute'
 import { stripAnsi } from '@/logs/ansi'
 import { notifyError, notifySuccess } from '@/lib/notify'
 import { jobDuration, jobErrorDetails, jobTone } from './labels'
 
-// A job's drawer: ?open=job:<id>&section=overview|log. The overview has who
-// started it, when, how long it ran, its parameters and its error; the log
-// follows the job's output while it runs. Cancel sits in the header while
-// the job can be cancelled.
-type Section = 'overview' | 'log'
+// A job's drawer, mounted once for every signed-in page (App.vue) and
+// opened over the page where the user is: ?job=<id>&jobSection=overview|log
+// (useJobLog), also over a page's own drawer. The overview has who started
+// it, when, how long it ran, its parameters and its error; the log follows
+// the job's output while it runs. Cancel sits in the header while the job
+// can be cancelled.
+type Section = JobSection
 
-const emit = defineEmits<{ update: [job: Job] }>()
+/** How long an address that opens a page's drawer too waits for it, so that this one opens on top. */
+const PAGE_DRAWER_WAIT_MS = 3000
 
 const { t } = useI18n()
-const drawer = useDrawerRoute('job')
+const route = useRoute()
+const router = useRouter()
+const drawer = useJobLog()
 const now = useNow(1000)
 const { job, log, trimmed, loadError, reconnecting, start, stop } = useJobFollow()
 const canceling = ref(false)
 const wrap = ref(true)
 
+// The drawer opened last is the one on top. An address that opens a
+// page's drawer as well (a reload, a bookmark) opens this one once the
+// page's is open; pages that load first (Docker) open theirs late.
+const ready = ref(false)
+onMounted(async () => {
+  await router.isReady()
+  if (drawer.id.value !== null && typeof route.query[OPEN_QUERY] === 'string' && openOverlays.value === 0) {
+    await until(openOverlays).toMatch((count) => count > 0, { timeout: PAGE_DRAWER_WAIT_MS })
+    await nextTick()
+  }
+  ready.value = true
+})
+
+const openId = computed(() => (ready.value ? drawer.id.value : null))
+
 watch(
-  () => drawer.id.value,
+  openId,
   (id) => {
-    if (id) start(id)
-    else stop()
+    if (id) {
+      start(id)
+    } else {
+      stop()
+      shownJob.value = null
+    }
   },
   { immediate: true },
 )
 
-// The list shows the same job: keep it current.
+// The tasks page shows the same job: keep its row current.
 watch(job, (value) => {
-  if (value) emit('update', value)
+  if (value) shownJob.value = value
 })
 
 const items = computed<DrawerItem<Section>[]>(() => [
@@ -61,7 +90,7 @@ const items = computed<DrawerItem<Section>[]>(() => [
 ])
 const section = computed<Section>(() => items.value.find((item) => item.value === drawer.section.value)?.value ?? 'overview')
 
-const current = computed(() => (job.value && job.value.id === drawer.id.value ? job.value : null))
+const current = computed(() => (job.value && job.value.id === openId.value ? job.value : null))
 const final = computed(() => (current.value ? isFinalState(current.value.state) : false))
 const missing = computed(() => isApiError(loadError.value) && (loadError.value.status === 404 || loadError.value.status === 403))
 
@@ -107,7 +136,7 @@ async function cancel() {
 
 <template>
   <SettingsDrawer
-    :open="drawer.id.value !== null"
+    :open="openId !== null"
     :title="current ? jobKindLabel(current.kind, current.params) : t('jobs.detail.title')"
     :icon="ListChecks"
     :status="status"
@@ -118,7 +147,7 @@ async function cancel() {
     :error="missing ? null : loadError && !current ? loadError : null"
     @close="drawer.close()"
     @update:section="drawer.setSection"
-    @retry="drawer.id.value && start(drawer.id.value)"
+    @retry="openId && start(openId)"
   >
     <template v-if="current && current.cancelable && current.canCancel && !final" #actions>
       <Button variant="outline" size="sm" class="text-destructive hover:text-destructive max-md:h-11" :disabled="canceling" @click="cancel">

@@ -2,7 +2,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
 import { CircleCheck, CircleSlash, CircleX, LoaderCircle, X } from '@lucide/vue'
 import { isApiError } from '@/api/client'
 import { cancelJob } from '@/api/jobs'
@@ -14,10 +13,11 @@ import { isFinalState, jobKindLabel, jobStateLabel } from '@/jobs/labels'
 import { notifyError } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 import { useJobDockStore, type DockEntry } from '@/stores/jobDock'
+import JobLogLink from './JobLogLink.vue'
 
 // One job in the dock: what it is, its current step (the last line of its
-// log) or outcome, progress when the job reports it, "View log" and
-// "Cancel" while it can be cancelled.
+// log) or outcome, progress when the job reports it, "View log" (the task
+// drawer, over the page) and "Cancel" while it can be cancelled.
 const props = defineProps<{ entry: DockEntry }>()
 
 const { t } = useI18n()
@@ -141,7 +141,7 @@ async function cancel() {
 
     <div class="flex flex-wrap items-center gap-2">
       <Button as-child variant="outline" size="sm" class="max-md:h-11">
-        <RouterLink :to="{ name: 'jobs', query: { open: `job:${entry.id}`, section: 'log' } }">{{ t('common.dock.viewLog') }}</RouterLink>
+        <JobLogLink :job="entry.id" section="log">{{ t('common.dock.viewLog') }}</JobLogLink>
       </Button>
       <Button
         v-if="!final && current?.cancelable && current.canCancel"

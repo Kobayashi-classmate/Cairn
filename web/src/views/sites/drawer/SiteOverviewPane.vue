@@ -2,7 +2,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
 import { requestOf, type RewriteRule, type SiteView } from '@/api/sites'
 import Card from '@/components/common/Card.vue'
 import KeyValueList from '@/components/common/KeyValueList.vue'
@@ -11,6 +10,7 @@ import Notice from '@/components/common/Notice.vue'
 import RelativeTime from '@/components/common/RelativeTime.vue'
 import StatusDot from '@/components/common/StatusDot.vue'
 import StatusPill from '@/components/common/StatusPill.vue'
+import JobLogLink from '@/components/jobs/JobLogLink.vue'
 import { useClock } from '@/composables/useClock'
 import { errorText } from '@/i18n/errors'
 import { formatDateTime } from '@/i18n/format'
@@ -81,13 +81,13 @@ async function reapply() {
       >
         {{ t('sites.drift.reapply') }}
       </button>
-      <RouterLink
+      <JobLogLink
         v-if="site.lastJob"
-        :to="{ name: 'job', params: { id: site.lastJob } }"
+        :job="site.lastJob"
         class="text-current underline underline-offset-2 hover:no-underline"
       >
         {{ t('sites.lastChange') }}
-      </RouterLink>
+      </JobLogLink>
     </template>
   </Notice>
 
@@ -115,13 +115,13 @@ async function reapply() {
       <KeyValueRow :label="t('sites.overview.created')">{{ formatDateTime(site.createdAt) }}</KeyValueRow>
       <KeyValueRow :label="t('sites.overview.updated')">
         <RelativeTime :value="site.updatedAt" />
-        <RouterLink
+        <JobLogLink
           v-if="site.lastJob"
-          :to="{ name: 'job', params: { id: site.lastJob } }"
+          :job="site.lastJob"
           class="text-detail text-link underline-offset-2 hover:underline tap-y"
         >
           {{ t('sites.overview.viewChange') }}
-        </RouterLink>
+        </JobLogLink>
       </KeyValueRow>
     </KeyValueList>
   </Card>

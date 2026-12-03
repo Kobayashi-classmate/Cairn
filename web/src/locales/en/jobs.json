@@ -134,10 +134,17 @@
     "queued": "{count} waiting",
     "idle": "Nothing running right now"
   },
+  "running": {
+    "title": "Running tasks",
+    "label": "{count} task in progress | {count} tasks in progress",
+    "all": "All tasks"
+  },
   "filter": {
     "state": "Filter by status",
     "kind": "Filter by task",
+    "category": "Filter by category",
     "allStates": "All statuses",
+    "allCategories": "All categories",
     "allKinds": "All tasks",
     "active": "Queued or running",
     "none": "No task matches these filters"

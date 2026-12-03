@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Check, LoaderCircle } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { isAbortError, isStepUpRequired } from '@/api/client'
@@ -27,6 +27,7 @@ import StatusPill from '@/components/common/StatusPill.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
 import ThemeSwitcher from '@/components/common/ThemeSwitcher.vue'
 import DownloadEstimate from '@/components/DownloadEstimate.vue'
+import JobLogLink from '@/components/jobs/JobLogLink.vue'
 import SourceSlots from '@/components/SourceSlots.vue'
 import TotpEnrollment from '@/components/TotpEnrollment.vue'
 import { Badge } from '@/components/ui/badge'
@@ -49,7 +50,7 @@ import { useNavStore } from '@/stores/nav'
 import { useSessionStore } from '@/stores/session'
 import { useSoftwareStore } from '@/stores/software'
 
-/** Log lines shown while the installation runs; the job page has the rest. */
+/** Log lines shown while the installation runs; the task drawer ("View output") has the rest. */
 const LOG_TAIL_LINES = 14
 
 type Step = 'security' | 'software' | 'firewall' | 'confirm' | 'start'
@@ -642,9 +643,9 @@ const jobErrorText = computed(() => {
         <template v-if="job">
           <div class="mb-3 flex items-center gap-3">
             <StatusPill :tone="jobTone(job.state)" dot>{{ jobStateLabel(job.state) }}</StatusPill>
-            <RouterLink :to="{ name: 'jobs', query: { open: `job:${job.id}`, section: 'log' } }" class="text-link underline-offset-2 hover:underline">
+            <JobLogLink :job="job.id" section="log" class="text-link underline-offset-2 hover:underline">
               {{ t('software.viewOutput') }}
-            </RouterLink>
+            </JobLogLink>
           </div>
           <div
             v-if="progressPercent !== null && !jobFinal"

@@ -6,6 +6,7 @@ import { RouterLink, useRoute, type RouteLocationRaw } from 'vue-router'
 import { LogOut, Search } from '@lucide/vue'
 import BrandLogo from '@/components/common/BrandLogo.vue'
 import ThemeSwitcher from '@/components/common/ThemeSwitcher.vue'
+import RunningJobs from '@/components/jobs/RunningJobs.vue'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -18,9 +19,9 @@ import ServerCard from './ServerCard.vue'
 import UserMenu from './UserMenu.vue'
 
 // Sidebar contents (interface spec, section 6): logo and title (the panel's
-// branding), server card, search, the grouped menu, then the theme switch
-// and the account row. "rail" is the 64px icon-only form used on tablets;
-// labels move into tooltips.
+// branding), server card, search, the grouped menu, then the running tasks
+// (while any run), the theme switch and the account row. "rail" is the
+// 64px icon-only form used on tablets; labels move into tooltips.
 const props = defineProps<{
   items: readonly NavItem[]
   home: RouteLocationRaw
@@ -161,6 +162,7 @@ const activeClass = 'bg-sidebar-accent font-semibold text-sidebar-accent-foregro
         )
       "
     >
+      <RunningJobs :compact="props.rail" side="right" />
       <ThemeSwitcher
         :icon-only="props.rail"
         :vertical="props.rail"

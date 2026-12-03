@@ -187,27 +187,35 @@ test('first-login wizard: TOTP with recovery codes, free software choice, task s
   await start.click()
   await stepUpIfAsked(page, lang, { totpSecret: secret, withinMs: 4000 })
 
-  // ---- Step 5: started: the firewall's outcome, task state, "View output" opens the task drawer ----
+  // ---- Step 5: started: the firewall's outcome, task state, "View output" opens the task drawer over the wizard ----
   await expect(page.getByRole('heading', { name: t(lang, 'wizard.start.title') })).toBeVisible({ timeout: 180_000 })
   if (!firewall.enabled) await expect(page.getByText(t(lang, 'wizard.firewall.done'))).toBeVisible()
   const viewOutput = page.getByRole('link', { name: t(lang, 'software.viewOutput') })
   await expect(viewOutput).toBeVisible()
   await page.screenshot({ path: shot('117-wizard-7-started'), fullPage: true })
   const href = (await viewOutput.getAttribute('href')) ?? ''
-  const jobId = /job(?::|%3A)(\w+)/.exec(href)?.[1] ?? ''
+  const jobId = /[?&]job=(\w+)/.exec(href)?.[1] ?? ''
   expect(jobId, href).not.toBe('')
 
   const s = await ApiSession.open(ADMIN, secret)
   try {
     expect((await s.call('GET', '/setup/wizard')).body.state).toBe('done')
     await viewOutput.click()
-    await expect(page).toHaveURL(new RegExp(`/jobs\\?.*open=job(:|%3A)${jobId}`))
+    // The wizard stays where it is; the task's output opens over it.
+    await expect(page).toHaveURL(new RegExp(`/welcome\\?(.*&)?job=${jobId}(&|$)`))
+    await expect(page).toHaveURL(/[?&]jobSection=log(&|$)/)
     const drawer = page.getByRole('dialog')
     await expect(drawer).toBeVisible()
     await expect(drawer.getByRole('navigation', { name: /./ })).toBeVisible()
+    await expect(drawer.getByRole('heading', { level: 2, name: t(lang, 'jobs.drawer.log') })).toBeVisible()
     await page.screenshot({ path: shot('117-wizard-8-task-drawer'), fullPage: true })
     const job = await s.waitJob(jobId)
     await page.screenshot({ path: shot('117-wizard-9-task-final'), fullPage: true })
+    // Closing it goes back to the wizard's last step.
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await expect(page).toHaveURL(/\/welcome(\?(?!.*job=).*)?$/)
+    await expect(page.getByRole('heading', { name: t(lang, 'wizard.start.title') })).toBeVisible()
     expect(job.state, JSON.stringify(job.error ?? null)).toBe('succeeded')
     // The firewall is on, and no change of it waits.
     const after = (await s.call('GET', '/firewall')).body

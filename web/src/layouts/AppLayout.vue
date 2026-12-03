@@ -12,6 +12,7 @@ import ConfirmHost from '@/components/common/ConfirmHost.vue'
 import Notice from '@/components/common/Notice.vue'
 import ThemeSwitcher from '@/components/common/ThemeSwitcher.vue'
 import JobDock from '@/components/jobs/JobDock.vue'
+import RunningJobs from '@/components/jobs/RunningJobs.vue'
 import AppSidebar from '@/components/shell/AppSidebar.vue'
 import CommandPalette from '@/components/shell/CommandPalette.vue'
 import ElevationIndicator from '@/components/shell/ElevationIndicator.vue'
@@ -21,13 +22,16 @@ import { useAnnouncementPolling } from '@/composables/useAnnouncementPolling'
 import { pickLocalized } from '@/i18n'
 import { errorMessage } from '@/i18n/errors'
 import { useAnnouncementsStore } from '@/stores/announcements'
+import { useActiveJobsPolling } from '@/stores/activeJobs'
 import { useNavStore } from '@/stores/nav'
 import { useSessionStore } from '@/stores/session'
 import { homeLocation, resolveNav } from './navigation'
 
 // The signed-in shell (interface spec, section 6). At 1024px and wider the
 // sidebar is fixed; from 768px it folds into a 64px icon rail; below that a
-// top bar opens the menu in a sheet from the left.
+// top bar opens the menu in a sheet from the left. Tasks running on the
+// server show in the sidebar and the top bar; a task's drawer opens over
+// any page (App.vue).
 const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
@@ -36,6 +40,8 @@ const session = useSessionStore()
 const announcements = useAnnouncementsStore()
 
 useAnnouncementPolling()
+// The running-tasks entry (sidebar, phone top bar) follows the server's tasks.
+useActiveJobsPolling()
 
 const items = computed(() => resolveNav(nav.entries, router))
 const home = computed(() => homeLocation(router))
@@ -142,6 +148,7 @@ async function markBannerRead(item: Announcement) {
         </a>
       </RouterLink>
       <span class="min-w-0 flex-1 truncate font-semibold">{{ pageTitle }}</span>
+      <RunningJobs compact side="bottom" />
       <ElevationIndicator compact />
       <ThemeSwitcher icon-only />
     </header>

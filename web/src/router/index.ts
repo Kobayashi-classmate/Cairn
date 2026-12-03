@@ -4,6 +4,7 @@ import { setUnauthorizedHandler } from '@/api/client'
 import { fetchMeta } from '@/api/session'
 import type { Permission } from '@/auth/permissions'
 import { legacyFilesQuery } from '@/files/route'
+import { legacyJobQuery, withJobLog } from '@/jobs/logRoute'
 import { homeLocation } from '@/layouts/navigation'
 import { useSessionStore } from '@/stores/session'
 
@@ -170,13 +171,18 @@ const routes: RouteRecordRaw[] = [
         name: 'jobs',
         component: () => import('@/views/JobsView.vue'),
         meta: { titleKey: 'jobs.title', navKey: 'jobs' },
+        // Old links (?open=job:<id>&section=) open the task drawer as it opens now.
+        beforeEnter: (to) => {
+          const query = legacyJobQuery(to.query)
+          return query ? { name: 'jobs', query } : true
+        },
       },
       {
-        // Jobs have no page of their own: they open in a drawer of the jobs
-        // page. Old links keep working.
+        // Jobs have no page of their own: they open in a drawer over any
+        // page (?job=<id>). Old links keep working.
         path: 'jobs/:id',
         name: 'job',
-        redirect: (to) => ({ name: 'jobs', query: { open: `job:${String(to.params.id)}` } }),
+        redirect: (to) => ({ name: 'jobs', query: withJobLog({}, String(to.params.id)) }),
       },
       {
         path: 'users',

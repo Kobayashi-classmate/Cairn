@@ -134,10 +134,17 @@
     "queued": "{count} 个排队中",
     "idle": "当前没有运行中的任务"
   },
+  "running": {
+    "title": "运行中的任务",
+    "label": "{count} 个任务进行中",
+    "all": "全部任务"
+  },
   "filter": {
     "state": "按状态筛选",
     "kind": "按任务筛选",
+    "category": "按类别筛选",
     "allStates": "全部状态",
+    "allCategories": "全部类别",
     "allKinds": "全部任务",
     "active": "排队或运行中",
     "none": "没有符合筛选条件的任务"

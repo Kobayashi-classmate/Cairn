@@ -18,6 +18,7 @@ import StatusDot from '@/components/common/StatusDot.vue'
 import StatusPill from '@/components/common/StatusPill.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
 import type { DrawerItem } from '@/components/common/types'
+import JobLogLink from '@/components/jobs/JobLogLink.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { caLabel, certDisplayState } from '@/certs/labels'
@@ -241,9 +242,9 @@ const inUse = computed(() => (cert.value ? cert.value.sites.length > 0 || cert.v
         <Notice v-if="cert.errorCode" :tone="cert.state === 'failed' ? 'destructive' : 'warning'">
           {{ cert.state === 'failed' ? t('certs.detail.failed') : t('certs.detail.renewalFailed') }}: {{ failure }}
           <template v-if="cert.lastJob" #action>
-            <RouterLink :to="{ name: 'job', params: { id: cert.lastJob } }" class="text-current underline underline-offset-2">
+            <JobLogLink :job="cert.lastJob" section="log" class="text-current underline underline-offset-2">
               {{ t('common.dock.viewLog') }}
-            </RouterLink>
+            </JobLogLink>
           </template>
         </Notice>
         <pre
@@ -290,13 +291,13 @@ const inUse = computed(() => (cert.value ? cert.value.sites.length > 0 || cert.v
             </KeyValueRow>
             <KeyValueRow :label="t('sites.overview.updated')">
               <RelativeTime :value="cert.updatedAt" />
-              <RouterLink
+              <JobLogLink
                 v-if="cert.lastJob"
-                :to="{ name: 'job', params: { id: cert.lastJob } }"
+                :job="cert.lastJob"
                 class="text-detail text-link underline-offset-2 hover:underline tap-y"
               >
                 {{ t('sites.overview.viewChange') }}
-              </RouterLink>
+              </JobLogLink>
             </KeyValueRow>
           </KeyValueList>
         </Card>

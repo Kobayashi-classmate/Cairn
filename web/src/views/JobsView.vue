@@ -13,18 +13,27 @@ import SelectField from '@/components/common/SelectField.vue'
 import StatusPill from '@/components/common/StatusPill.vue'
 import type { ColumnDef } from '@/components/common/dataTable'
 import { Button } from '@/components/ui/button'
-import { useDrawerRoute } from '@/composables/useDrawerRoute'
+import { shownJob, useJobLog } from '@/composables/useJobLog'
 import { useNow } from '@/composables/useNow'
 import { errorText } from '@/i18n/errors'
 import { formatPercent } from '@/i18n/format'
 import { isFinalState, jobActorLabel, jobKindLabel, jobStateLabel, sourceLabel } from '@/jobs/labels'
-import JobDrawer from './jobs/JobDrawer.vue'
-import { STATE_FILTERS, jobDuration, jobTone, stateFilterLabel } from './jobs/labels'
+import {
+  STATE_FILTERS,
+  jobCategories,
+  jobCategoryLabel,
+  jobCategoryOf,
+  jobDuration,
+  jobKindsOf,
+  jobTone,
+  stateFilterLabel,
+} from './jobs/labels'
 
 // Background jobs ("list" skeleton): what ran, how it went, who started it
-// and how long it took, newest first, with filters by state and kind kept
-// in the address (?state=&kind=). A job's details and its live log open in
-// a drawer (?open=job:<id>&section=overview|log), also from the job dock.
+// and how long it took, newest first, with filters by state, category (the
+// audit log's) and kind kept in the address (?state=&category=&kind=). A
+// job's details and its live log open in the task drawer over the page
+// (?job=<id>&jobSection=overview|log), as from the job dock or any page.
 const PAGE_SIZE = 50
 /** How often the list is refreshed while a shown job is still active. */
 const REFRESH_MS = 3000
@@ -32,7 +41,7 @@ const REFRESH_MS = 3000
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const drawer = useDrawerRoute('job')
+const drawer = useJobLog()
 const now = useNow(1000)
 
 const jobs = ref<Job[]>([])
@@ -69,7 +78,8 @@ async function load(mode: 'reset' | 'more' | 'refresh') {
         limit: PAGE_SIZE,
         before: mode === 'more' ? (nextBefore.value ?? undefined) : undefined,
         state: stateFilter.value || undefined,
-        kind: kindFilter.value || undefined,
+        // A kind, or every kind of the category ("software.").
+        kind: kindFilter.value || (categoryFilter.value ? `${categoryFilter.value}.` : undefined),
       },
       current.signal,
     )
@@ -114,7 +124,10 @@ onBeforeUnmount(() => {
   controller?.abort()
 })
 
-/** The drawer follows its job: keep the row current, and look for news when it ends. */
+/** The task drawer follows its job: keep the row current, and look for news when it ends. */
+watch(shownJob, (job) => {
+  if (job) onDrawerUpdate(job)
+})
 function onDrawerUpdate(job: Job) {
   const index = jobs.value.findIndex((entry) => entry.id === job.id)
   if (index < 0) return
@@ -134,17 +147,31 @@ const stateFilter = computed<string>({
     const value = queryValue('state')
     return (STATE_FILTERS as readonly string[]).includes(value) ? value : ''
   },
-  set: (value) => setQuery('state', value),
+  set: (value) => setQuery({ state: value }),
 })
 const kindFilter = computed<string>({
   get: () => queryValue('kind'),
-  set: (value) => setQuery('kind', value),
+  set: (value) => setQuery({ kind: value }),
 })
 
-function setQuery(name: string, value: string) {
+const categories = jobCategories()
+/** The category asked for; an address with a kind alone (older links) shows that kind's. */
+const categoryFilter = computed<string>({
+  get: () => {
+    const value = queryValue('category') || jobCategoryOf(kindFilter.value)
+    return categories.includes(value) ? value : ''
+  },
+  // Another category drops a kind of the one before.
+  set: (value) =>
+    setQuery({ category: value, kind: value && jobCategoryOf(kindFilter.value) === value ? kindFilter.value : '' }),
+})
+
+function setQuery(values: Record<string, string>) {
   const query = { ...route.query }
-  if (value) query[name] = value
-  else delete query[name]
+  for (const [name, value] of Object.entries(values)) {
+    if (value) query[name] = value
+    else delete query[name]
+  }
   void router.replace({ query })
 }
 
@@ -153,7 +180,7 @@ const stateOptions = computed(() => [
   ...STATE_FILTERS.map((value) => ({ value, label: stateFilterLabel(value) })),
 ])
 
-/** Every kind loaded while on the page: a kind filter shows only its own jobs, and the others stay offered. */
+/** Every kind loaded while on the page, also those this build does not name. */
 const seenKinds = ref<string[]>([])
 watch(
   jobs,
@@ -164,17 +191,27 @@ watch(
   { immediate: true },
 )
 
-/** The kinds seen, by their short name. */
+const categoryOptions = computed(() => [
+  { value: '', label: t('jobs.filter.allCategories') },
+  ...categories.map((value) => ({ value, label: jobCategoryLabel(value) })),
+])
+
+/**
+ * The kinds of the chosen category, by their short name; none without a
+ * category, unless the address asks for a kind of no category it knows.
+ */
 const kindOptions = computed(() => {
-  const kinds = new Set(seenKinds.value)
+  const category = categoryFilter.value
+  if (!category && !kindFilter.value) return []
+  const kinds = new Set(category ? jobKindsOf(category, seenKinds.value) : [])
   if (kindFilter.value) kinds.add(kindFilter.value)
   const options = [...kinds].map((kind) => ({ value: kind, label: jobKindLabel(kind) })).sort((a, b) => a.label.localeCompare(b.label))
   return [{ value: '', label: t('jobs.filter.allKinds') }, ...options]
 })
 
-const filtering = computed(() => stateFilter.value !== '' || kindFilter.value !== '')
+const filtering = computed(() => stateFilter.value !== '' || categoryFilter.value !== '' || kindFilter.value !== '')
 // The server filters: a new filter loads the list again.
-watch([stateFilter, kindFilter], () => void load('reset'))
+watch([stateFilter, categoryFilter, kindFilter], () => void load('reset'))
 
 const status = computed(() => {
   if (!loaded.value) return ''
@@ -238,7 +275,14 @@ function searchText(job: Job): string {
       >
         <template #toolbar>
           <SelectField v-model="stateFilter" :options="stateOptions" :aria-label="t('jobs.filter.state')" class="w-44 max-md:h-11" />
-          <SelectField v-model="kindFilter" :options="kindOptions" :aria-label="t('jobs.filter.kind')" class="w-56 max-md:h-11" />
+          <SelectField v-model="categoryFilter" :options="categoryOptions" :aria-label="t('jobs.filter.category')" class="w-44 max-md:h-11" />
+          <SelectField
+            v-if="kindOptions.length > 0"
+            v-model="kindFilter"
+            :options="kindOptions"
+            :aria-label="t('jobs.filter.kind')"
+            class="w-56 max-md:h-11"
+          />
         </template>
         <template #cell-task="{ row }">
           <span class="flex min-w-0 flex-col">
@@ -284,7 +328,5 @@ function searchText(job: Job): string {
         </Button>
       </div>
     </div>
-
-    <JobDrawer @update="onDrawerUpdate" />
   </div>
 </template>
