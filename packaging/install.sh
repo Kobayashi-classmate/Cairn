@@ -17,7 +17,10 @@
 # you can still log in. With nobody to ask (--yes, no terminal) it switches
 # the firewall on only when the SSH ports are known for certain: the SSH
 # connection the installer runs in, or an SSH server found listening.
-# Nothing else changes: system mirrors, /bin/sh, /etc/hosts and other global
+# A new install also gets intrusion prevention switched on (failed SSH and
+# panel sign-ins block the address for a while), with the address of the
+# SSH client the installer runs from on its list of addresses never
+# blocked. Nothing else changes: system mirrors, /bin/sh, /etc/hosts and other global
 # settings are left alone, and no installed package is removed (apt stops
 # with --no-remove instead of removing one that conflicts). Every step can be
 # reproduced by hand; see the README.
@@ -134,6 +137,9 @@ msg() {
 			fw_enabled) text='防火墙已启用。' ;;
 			fw_skipped) text='没有修改防火墙。可以以后在面板的"防火墙"页面启用。' ;;
 			fw_failed) text='启用防火墙失败，面板已安装好；可以以后在面板的"防火墙"页面重试。' ;;
+			guard_on) text='入侵防御已开启：同一地址 10 分钟内 SSH 或面板登录失败 5 次，封禁 1 小时。' ;;
+			guard_allowed) text='你现在的地址 %s 已加入永不封禁的名单，可以在面板"防火墙"页面的"入侵防御"里修改。' ;;
+			guard_failed) text='警告：入侵防御没有开启，面板已安装好；可以以后在面板"防火墙"页面的"入侵防御"里开启。' ;;
 		esac
 	else
 		case "$key" in
@@ -181,6 +187,9 @@ msg() {
 			fw_enabled) text='The firewall is on.' ;;
 			fw_skipped) text='The firewall was left alone. You can switch it on later on the panel'"'"'s Firewall page.' ;;
 			fw_failed) text='Switching the firewall on failed; the panel itself is installed. You can retry on the panel'"'"'s Firewall page.' ;;
+			guard_on) text='Intrusion prevention is on: an address that fails to sign in to SSH or the panel 5 times in 10 minutes is blocked for an hour.' ;;
+			guard_allowed) text='Your address %s is on the list of addresses never blocked; you can change that under Intrusion prevention on the panel'"'"'s Firewall page.' ;;
+			guard_failed) text='Warning: intrusion prevention was not switched on; the panel itself is installed. You can switch it on under Intrusion prevention on the panel'"'"'s Firewall page.' ;;
 		esac
 	fi
 	# shellcheck disable=SC2059 # the message is the format string
@@ -455,6 +464,43 @@ EOF
 	fi
 }
 
+# ---- Intrusion prevention --------------------------------------------------
+# A new install gets it switched on (an upgrade or a reinstall over kept
+# settings gets nothing: it stays off until an administrator turns it on).
+# Installed over SSH, the client's address (the first field of
+# SSH_CONNECTION, which sudo drops) goes on its list of addresses never
+# blocked. Failing to set it up never fails the installation.
+setup_guard() {
+	helper=/usr/lib/cairn/cairn-helper
+	if [ "$FRESH" -eq 0 ] || [ ! -d /run/systemd/system ] || [ ! -x "$helper" ]; then
+		return 0
+	fi
+	# shellcheck disable=SC2086 # split into its four fields
+	set -- ${SSH_CONNECTION:-}
+	client=${1:-}
+	case "$client" in "" | *[!0-9A-Fa-f.:]*) client="" ;; esac
+	set --
+	[ -z "$client" ] || set -- --allow "$client"
+	guardlog=$(mktemp)
+	if "$helper" guard setup "$@" >"$guardlog" 2>&1; then
+		if grep -q '^guard=on$' "$guardlog"; then
+			allowed=$(sed -n 's/^allowed=//p' "$guardlog")
+			echo
+			say guard_on
+			[ -z "$allowed" ] || say guard_allowed "$allowed"
+		fi
+	else
+		echo
+		say guard_failed
+		tail -5 "$guardlog" >&2
+	fi
+	rm -f "$guardlog"
+}
+
+# A new install, not an upgrade or a reinstall that kept the configuration.
+FRESH=1
+[ ! -e /etc/cairn/config.toml ] || FRESH=0
+
 # ---- Firewall --------------------------------------------------------------
 # The helper decides which firewall to use (a running firewalld or ufw, else
 # the system's default), lists the ports that stay open and the listening
@@ -554,6 +600,7 @@ else
 	install_from_release
 fi
 setup_firewall
+setup_guard
 
 # The setup link is printed here rather than by the package, whose output
 # the package manager logs.
