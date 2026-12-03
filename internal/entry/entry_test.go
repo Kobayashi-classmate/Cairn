@@ -453,16 +453,21 @@ func TestSetWinsOverAnOlderRead(t *testing.T) {
 	g := New(testKey, "first-entry", nil)
 	_, gen := g.current()
 	g.Set("panel-set")
-	if g.setIfUnchanged(gen, "first-entry", 12) || g.Path() != "panel-set" {
+	if g.setIfUnchanged(gen, "first-entry", 12, Basic{}) || g.Path() != "panel-set" {
 		t.Fatalf("an older read won: %q", g.Path())
 	}
 	_, gen = g.current()
 	g.SetHours(5)
-	if g.setIfUnchanged(gen, "panel-set", 12) || g.Hours() != 5 {
+	if g.setIfUnchanged(gen, "panel-set", 12, Basic{}) || g.Hours() != 5 {
 		t.Fatalf("an older read won over the hours: %d", g.Hours())
 	}
 	_, gen = g.current()
-	if !g.setIfUnchanged(gen, "from-file", 7) || g.Path() != "from-file" || g.Hours() != 7 {
-		t.Fatalf("a current read lost: %q %d", g.Path(), g.Hours())
+	g.SetBasic(gateBasic)
+	if g.setIfUnchanged(gen, "panel-set", 5, Basic{}) || g.BasicUser() != gateBasic.User {
+		t.Fatalf("an older read won over Basic Auth: %q", g.BasicUser())
+	}
+	_, gen = g.current()
+	if !g.setIfUnchanged(gen, "from-file", 7, Basic{}) || g.Path() != "from-file" || g.Hours() != 7 || g.BasicUser() != "" {
+		t.Fatalf("a current read lost: %q %d %q", g.Path(), g.Hours(), g.BasicUser())
 	}
 }

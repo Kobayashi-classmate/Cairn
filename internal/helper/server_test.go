@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,6 +117,52 @@ func TestSetEntryHoursWritesConfig(t *testing.T) {
 	}
 	if got, err := config.Load(cfgPath); err != nil || got.Security.EntryHours != 36 {
 		t.Fatalf("after refused values: %+v %v", got.Security, err)
+	}
+}
+
+// Basic Auth's user name and hash are written to the config file with the
+// rest of it kept, and both removed again to turn it off; a bad user name,
+// a hash that is no argon2id hash or one value without the other is
+// refused before the file is touched, without repeating either.
+func TestSetBasicAuthWritesConfig(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	cfg := config.Default()
+	cfg.Security.Entry, cfg.Security.EntryHours = "keep-this-entry", 5
+	if err := config.Save(cfgPath, cfg, 0o640, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	c := startServer(t, func(uint32) bool { return true }, Deps{ConfigPath: cfgPath, ConfigGID: -1})
+	const hash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2U"
+	if err := c.Call(callCtx(t), helperapi.ActionSetBasicAuth, helperapi.Caller{Source: "test"},
+		helperapi.SetBasicAuthRequest{User: "gate-keeper", Hash: hash}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := config.Load(cfgPath)
+	if err != nil || got.Security.BasicAuthUser != "gate-keeper" || got.Security.BasicAuthHash != hash ||
+		got.Security.Entry != "keep-this-entry" || got.Security.EntryHours != 5 {
+		t.Fatalf("config: %+v %v", got.Security, err)
+	}
+	for _, req := range []helperapi.SetBasicAuthRequest{
+		{User: "secret:user", Hash: hash},
+		{User: "", Hash: hash},
+		{User: "gate-keeper", Hash: ""},
+		{User: "gate-keeper", Hash: "secret-plain-password"},
+		{User: "line\nbreak", Hash: hash},
+	} {
+		err := c.Call(callCtx(t), helperapi.ActionSetBasicAuth, helperapi.Caller{Source: "test"}, req, nil)
+		he, ok := helperapi.AsError(err)
+		if !ok || he.Code != "validation.invalid" || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("%+v: %v", req, err)
+		}
+	}
+	if got, err := config.Load(cfgPath); err != nil || got.Security.BasicAuthUser != "gate-keeper" {
+		t.Fatalf("after refused values: %+v %v", got.Security, err)
+	}
+	if err := c.Call(callCtx(t), helperapi.ActionSetBasicAuth, helperapi.Caller{Source: "test"}, helperapi.SetBasicAuthRequest{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := config.Load(cfgPath); err != nil || got.Security.BasicAuthOn() || got.Security.Entry != "keep-this-entry" {
+		t.Fatalf("off: %+v %v", got.Security, err)
 	}
 }
 

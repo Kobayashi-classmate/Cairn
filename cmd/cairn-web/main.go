@@ -180,19 +180,24 @@ func run(cfgPath string, log *slog.Logger) error {
 	go notifier.Run(ctx)
 	authenticate := core.Authenticator(db)
 	// The secret entry path: without it, only API tokens get past the
-	// gate. The gate follows the config file, so that cairn reset-entry
-	// and cairn entry-hours take effect without a restart.
+	// gate; behind it, Basic Auth when it is on. The gate follows the
+	// config file, so that cairn reset-entry, cairn entry-hours and cairn
+	// basic-auth off take effect without a restart.
 	gate := entry.New(box.MACKey(entry.MACPurpose), cfg.Security.Entry, func(r *http.Request) bool {
 		p, err := authenticate(r)
 		return err == nil && p.IsToken()
 	})
 	gate.SetHours(cfg.Security.EntryHours)
+	gate.SetBasic(entry.Basic{User: cfg.Security.BasicAuthUser, Hash: cfg.Security.BasicAuthHash})
 	go gate.Watch(ctx, cfgPath, 2*time.Second, log)
 	router := api.NewRouter(authenticate, log)
 	// Administrators can turn re-authentication for sensitive operations
 	// off; the router asks the cached switch on every step-up route.
 	router.SetStepUpRequired(settings.StepUpRequired)
 	coreMod := &core.Module{DB: db, Settings: settings, Helper: helper, Box: box, Events: bus, Log: log, Modules: registry, Entry: gate}
+	// Basic Auth's credentials are checked like a sign-in: throttled,
+	// logged for fail2ban, counted toward lockout notices.
+	gate.SetBasicCheck(coreMod.CheckBasic)
 	// A move of the panel's port that was not confirmed in time restarts
 	// this process on the old port: it is reported from here.
 	go coreMod.RunPanelPort(ctx)

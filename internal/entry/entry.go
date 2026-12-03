@@ -14,6 +14,17 @@
 // its browser in for the configured number of hours (security.entry_hours)
 // from when it was issued, not from when it was last used: opening the entry
 // path again, or signing in, gives a new one.
+//
+// Behind the entry, HTTP Basic Auth can ask a browser for a user name and
+// password before the panel's own sign-in (security.basic_auth_user and
+// basic_auth_hash; see SetBasic). Only a browser past the entry is asked:
+// one without its cookie still gets the plain 404, never a 401 that would
+// give the panel away. Once a browser's credentials were right, it gets a
+// cookie of its own, a MAC over the user name and the password's hash
+// (which changes with every new password) and the time it was issued,
+// that lets it in for the entry's hours without the password being
+// checked again. Requests with a valid API token and the update's health
+// check of the metadata from this machine pass without it.
 package entry
 
 import (
@@ -24,7 +35,9 @@ import (
 	"encoding/base64"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -44,7 +57,34 @@ const (
 	// MACPurpose names the key the cookies are signed with: pass it to
 	// secrets.Box.MACKey for New's key.
 	MACPurpose = "entry-cookie"
+	// BasicCookieName is the cookie of a browser that passed Basic Auth.
+	BasicCookieName = "__Host-cairn_basic"
+	// basicRealm is what a browser's prompt says the credentials are for:
+	// nothing that tells what answers.
+	basicRealm = "Restricted"
+	// UnauthorizedBody is the body of Basic Auth's 401: plain text, which
+	// the web UI tells apart from the API's own 401s (JSON).
+	UnauthorizedBody = "401 Unauthorized\n"
+	// metaPath is the API's metadata, which the update's health check asks
+	// for from this machine (internal/helper: panelProbe).
+	metaPath = "/api/v1/meta"
 )
+
+// Basic is HTTP Basic Auth's user name and the argon2id hash of its
+// password (internal/auth); the zero value is off.
+type Basic struct {
+	User string
+	Hash string
+}
+
+// On reports whether Basic Auth is on.
+func (b Basic) On() bool { return b.User != "" && b.Hash != "" }
+
+// BasicCheck checks the credentials of a request that sent them with Basic
+// Auth against want (see SetBasicCheck): user and password are what the
+// request sent. It throttles the client before it computes any hash, and
+// reports whether the request may pass.
+type BasicCheck func(r *http.Request, user, password string, want Basic) bool
 
 // Gate is the entry check in front of every handler of cairn-web.
 type Gate struct {
@@ -62,7 +102,11 @@ type Gate struct {
 	sum [sha256.Size]byte
 	// hours is how long a cookie lets its browser in after it was issued.
 	hours int
-	// gen counts the changes of path and hours (see Watch).
+	// basic is Basic Auth behind the entry, off when zero; check checks
+	// the credentials a request sends (nil refuses them all).
+	basic Basic
+	check BasicCheck
+	// gen counts the changes of path, hours and basic (see Watch).
 	gen uint64
 }
 
@@ -71,6 +115,7 @@ type state struct {
 	path  string
 	sum   [sha256.Size]byte
 	hours int
+	basic Basic
 }
 
 // lifetime is how long a cookie issued under st lets its browser in.
@@ -121,6 +166,34 @@ func (g *Gate) SetHours(hours int) {
 	g.setLocked(g.path, hours)
 }
 
+// SetBasic changes Basic Auth's credentials at once (the zero Basic turns
+// it off): from now on only they are accepted, and only the cookies given
+// for them, which every new password hash makes worthless.
+func (g *Gate) SetBasic(b Basic) {
+	if !b.On() {
+		b = Basic{}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.basic = b
+	g.gen++
+}
+
+// BasicUser returns Basic Auth's user name, "" when it is off.
+func (g *Gate) BasicUser() string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.basic.User
+}
+
+// SetBasicCheck sets what checks the credentials a request sends with
+// Basic Auth. Until it is set, every request is asked for them again.
+func (g *Gate) SetBasicCheck(c BasicCheck) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.check = c
+}
+
 func (g *Gate) setLocked(path string, hours int) {
 	g.path, g.sum, g.hours = path, sha256.Sum256([]byte(path)), hours
 	g.gen++
@@ -129,12 +202,18 @@ func (g *Gate) setLocked(path string, hours int) {
 func (g *Gate) current() (state, uint64) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return state{path: g.path, sum: g.sum, hours: g.hours}, g.gen
+	return state{path: g.path, sum: g.sum, hours: g.hours, basic: g.basic}, g.gen
 }
 
-// setIfUnchanged sets path and hours unless Set or SetHours ran since
-// generation gen was read.
-func (g *Gate) setIfUnchanged(gen uint64, path string, hours int) bool {
+func (g *Gate) basicCheck() BasicCheck {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.check
+}
+
+// setIfUnchanged sets path, hours and Basic Auth unless Set, SetHours or
+// SetBasic ran since generation gen was read.
+func (g *Gate) setIfUnchanged(gen uint64, path string, hours int, basic Basic) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.gen != gen {
@@ -143,50 +222,120 @@ func (g *Gate) setIfUnchanged(gen uint64, path string, hours int) bool {
 	if path != g.path || hours != g.hours {
 		g.setLocked(path, hours)
 	}
+	if basic != g.basic {
+		g.basic = basic
+		g.gen++
+	}
 	return true
 }
 
-// Handler puts the gate in front of next.
+// Handler puts the gate in front of next: the entry first, then Basic
+// Auth.
 func (g *Gate) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st, _ := g.current()
-		if st.path == "" {
-			next.ServeHTTP(w, r)
-			return
+		// An API token is looked up once at most: both checks take it.
+		var looked, valid bool
+		token := func() bool {
+			if !looked {
+				looked = true
+				valid = strings.HasPrefix(r.URL.Path, "/api/") && isBearer(r) && g.tokenOK != nil && g.tokenOK(r)
+			}
+			return valid
 		}
-		if isEntry(r.URL.Path, st.sum) {
-			// Only a page load: no other method, and no WebSocket
-			// handshake, which no browser makes to a page's address.
-			if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("Upgrade") != "" {
+		if st.path != "" {
+			if isEntry(r.URL.Path, st.sum) {
+				g.enter(w, r, st)
+				return
+			}
+			// The cookie is not renewed on the way: it lets its browser
+			// in for the configured hours from when the entry (or a
+			// sign-in, see Renew) gave it, however busy the browser is
+			// meanwhile.
+			if !g.cookieValid(r, st) {
+				if token() {
+					next.ServeHTTP(w, r)
+					return
+				}
 				NotFound(w)
 				return
 			}
-			g.grant(w, st)
-			// The query goes along: the setup link is /<entry>?token=...,
-			// and the web UI takes the token from the address it lands on.
-			// "/?..." stays on this host whatever the query holds.
-			loc := "/"
-			if r.URL.RawQuery != "" {
-				loc += "?" + r.URL.RawQuery
-			}
-			w.Header().Set("Location", loc)
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusSeeOther)
-			return
 		}
-		// The cookie is not renewed on the way: it lets its browser in
-		// for the configured hours from when the entry (or a sign-in, see
-		// Renew) gave it, however busy the browser is meanwhile.
-		if g.cookieValid(r, st) {
+		if g.basicPasses(w, r, st, token) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && isBearer(r) && g.tokenOK != nil && g.tokenOK(r) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		NotFound(w)
+		Unauthorized(w)
 	})
+}
+
+// enter answers a request for the entry path.
+func (g *Gate) enter(w http.ResponseWriter, r *http.Request, st state) {
+	// Only a page load: no other method, and no WebSocket handshake, which
+	// no browser makes to a page's address.
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("Upgrade") != "" {
+		NotFound(w)
+		return
+	}
+	g.grant(w, st)
+	// The query goes along: the setup link is /<entry>?token=..., and the
+	// web UI takes the token from the address it lands on. "/?..." stays
+	// on this host whatever the query holds.
+	loc := "/"
+	if r.URL.RawQuery != "" {
+		loc += "?" + r.URL.RawQuery
+	}
+	w.Header().Set("Location", loc)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// basicPasses reports whether a request past the entry passes Basic Auth:
+// it is off, or the request has its cookie, a valid API token, is the
+// update's health check, or sends the right credentials (and then gets
+// the cookie with the answer).
+func (g *Gate) basicPasses(w http.ResponseWriter, r *http.Request, st state, token func() bool) bool {
+	if !st.basic.On() || g.basicCookieValid(r, st) || healthCheck(r) || token() {
+		return true
+	}
+	user, password, ok := r.BasicAuth()
+	if !ok {
+		return false
+	}
+	check := g.basicCheck()
+	if check == nil || !check(r, user, password, st.basic) {
+		return false
+	}
+	// For the credentials just checked: should they have changed
+	// meanwhile, the cookie is worthless already.
+	g.grantBasic(w, st)
+	return true
+}
+
+// healthCheck reports whether r is the update's health check: a GET or
+// HEAD of the API's metadata from this machine. The panel has no proxy in
+// front of it, so the peer address is the client's. The check asks for
+// the address the panel listens on, which is the loopback for a panel
+// that listens on every address; for one that listens on a single
+// address, the connection comes from that very address.
+func healthCheck(r *http.Request) bool {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.URL.Path != metaPath {
+		return false
+	}
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := peer.Addr().Unmap().WithZone("")
+	if ip.IsLoopback() {
+		return true
+	}
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return false
+	}
+	at, err := netip.ParseAddrPort(local.String())
+	return err == nil && at.Addr().Unmap().WithZone("") == ip
 }
 
 func isBearer(r *http.Request) bool {
@@ -209,6 +358,18 @@ func NotFound(w http.ResponseWriter) {
 	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNotFound)
 	_, _ = io.WriteString(w, "404 page not found\n")
+}
+
+// Unauthorized is the answer to a browser past the entry that has not
+// passed Basic Auth: the browser asks for the credentials. The realm and
+// the body name nothing.
+func Unauthorized(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("WWW-Authenticate", `Basic realm="`+basicRealm+`", charset="UTF-8"`)
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = io.WriteString(w, UnauthorizedBody)
 }
 
 // Grant gives the browser of the request a cookie for the current entry, or
@@ -236,6 +397,9 @@ func (g *Gate) Entered(r *http.Request) bool {
 // and its access should not run out in the middle of the session it starts.
 // A request that came in with an API token alone gets none; with no entry
 // set, nothing happens.
+//
+// The Basic Auth cookie is renewed the same way, when the request came in
+// with a valid one.
 func (g *Gate) Renew(w http.ResponseWriter, r *http.Request) {
 	// One look at the gate for both: a path changed meanwhile gives no
 	// cookie for the new one.
@@ -243,6 +407,29 @@ func (g *Gate) Renew(w http.ResponseWriter, r *http.Request) {
 	if st.path != "" && g.cookieValid(r, st) {
 		g.grant(w, st)
 	}
+	if g.basicCookieValid(r, st) {
+		g.grantBasic(w, st)
+	}
+}
+
+// GrantBasic gives the browser of the request a Basic Auth cookie for the
+// current credentials, or takes it away when Basic Auth is off: for the
+// answer to a change of them, so that the browser that made it is not
+// asked for them at once.
+func (g *Gate) GrantBasic(w http.ResponseWriter) {
+	st, _ := g.current()
+	if !st.basic.On() {
+		http.SetCookie(w, &http.Cookie{Name: BasicCookieName, Value: "", Path: "/", MaxAge: -1,
+			Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		return
+	}
+	g.grantBasic(w, st)
+}
+
+// PassedBasic reports whether r came in with a valid Basic Auth cookie.
+func (g *Gate) PassedBasic(r *http.Request) bool {
+	st, _ := g.current()
+	return g.basicCookieValid(r, st)
 }
 
 // grant sets the entry cookie, for as long as the gate accepts it.
@@ -259,19 +446,53 @@ func (g *Gate) grant(w http.ResponseWriter, st state) {
 }
 
 func (g *Gate) mac(path string, issued int64) string {
+	return g.sign("entry\x00" + path + "\x00" + strconv.FormatInt(issued, 10))
+}
+
+// grantBasic sets the Basic Auth cookie for the credentials of st, for as
+// long as the entry's cookie lasts. SameSite=Lax for the same reason as
+// the entry's.
+func (g *Gate) grantBasic(w http.ResponseWriter, st state) {
+	issued := g.now().Unix()
+	http.SetCookie(w, &http.Cookie{
+		Name: BasicCookieName, Value: strconv.FormatInt(issued, 10) + "." + g.basicMAC(st.basic, issued), Path: "/",
+		MaxAge: int(st.lifetime() / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// basicMAC signs the user name and the password's hash: a new password
+// (a new hash, with a salt of its own) or user name makes every cookie
+// given before worthless. Neither holds a NUL (config.ValidBasicAuth).
+func (g *Gate) basicMAC(b Basic, issued int64) string {
+	return g.sign("basic\x00" + b.User + "\x00" + b.Hash + "\x00" + strconv.FormatInt(issued, 10))
+}
+
+func (g *Gate) sign(msg string) string {
 	h := hmac.New(sha256.New, g.key)
-	h.Write([]byte("entry\x00" + path + "\x00" + strconv.FormatInt(issued, 10)))
+	h.Write([]byte(msg))
 	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
 // cookieValid reports whether the request carries a cookie for the entry
-// path that has not expired. Its age is checked against the hours set now,
-// not those it was issued under: a shorter time applies to it at once. A
-// website on the panel's host name can set a cookie of the same name: every
-// one is tried.
+// path that has not expired.
 func (g *Gate) cookieValid(r *http.Request, st state) bool {
+	return g.validCookie(r, CookieName, st, func(issued int64) string { return g.mac(st.path, issued) })
+}
+
+// basicCookieValid reports whether Basic Auth is on and the request
+// carries a cookie for its credentials that has not expired.
+func (g *Gate) basicCookieValid(r *http.Request, st state) bool {
+	return st.basic.On() && g.validCookie(r, BasicCookieName, st, func(issued int64) string { return g.basicMAC(st.basic, issued) })
+}
+
+// validCookie reports whether the request carries a cookie named name that
+// mac signed and that has not expired. Its age is checked against the
+// hours set now, not those it was issued under: a shorter time applies to
+// it at once. A website on the panel's host name can set a cookie of the
+// same name: every one is tried.
+func (g *Gate) validCookie(r *http.Request, name string, st state, mac func(issued int64) string) bool {
 	now := g.now()
-	for _, c := range r.CookiesNamed(CookieName) {
+	for _, c := range r.CookiesNamed(name) {
 		ts, sig, ok := strings.Cut(c.Value, ".")
 		if !ok {
 			continue
@@ -283,7 +504,7 @@ func (g *Gate) cookieValid(r *http.Request, st state) bool {
 		if age := now.Sub(time.Unix(n, 0)); age < -skew || age > st.lifetime() {
 			continue
 		}
-		if hmac.Equal([]byte(sig), []byte(g.mac(st.path, n))) {
+		if hmac.Equal([]byte(sig), []byte(mac(n))) {
 			return true
 		}
 	}
@@ -291,9 +512,10 @@ func (g *Gate) cookieValid(r *http.Request, st state) bool {
 }
 
 // Watch follows the configuration file at path, checking every interval
-// whether it changed: an entry or its hours set outside the panel (cairn
-// reset-entry, cairn entry-hours, an edit by hand) take effect without a
-// restart. A file that cannot be read keeps both as they are.
+// whether it changed: an entry, its hours or Basic Auth set outside the
+// panel (cairn reset-entry, cairn entry-hours, cairn basic-auth off, an
+// edit by hand) take effect without a restart. A file that cannot be read
+// keeps them all as they are.
 func (g *Gate) Watch(ctx context.Context, path string, every time.Duration, log *slog.Logger) {
 	// The first look reads the file whatever it is: it may have changed
 	// since the caller loaded it.
@@ -318,7 +540,11 @@ func (g *Gate) Watch(ctx context.Context, path string, every time.Duration, log 
 			continue
 		}
 		sec := cfg.Security
-		if !g.setIfUnchanged(gen, sec.Entry, sec.EntryHours) {
+		basic := Basic{User: sec.BasicAuthUser, Hash: sec.BasicAuthHash}
+		if !basic.On() {
+			basic = Basic{}
+		}
+		if !g.setIfUnchanged(gen, sec.Entry, sec.EntryHours, basic) {
 			// The panel changed the entry meanwhile: look again next
 			// time rather than undo it with what was read before.
 			last = nil
@@ -332,6 +558,10 @@ func (g *Gate) Watch(ctx context.Context, path string, every time.Duration, log 
 		}
 		if before.hours != sec.EntryHours {
 			log.Info("the entry address's access time changed in the configuration file", "hours", sec.EntryHours)
+		}
+		if before.basic != basic {
+			// Neither the user name nor the hash.
+			log.Info("Basic Auth changed in the configuration file", "on", basic.On())
 		}
 	}
 }

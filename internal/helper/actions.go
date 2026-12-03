@@ -80,4 +80,19 @@ func RegisterCore(r *Registry, d Deps) {
 		d.Log.Info("panel entry address access time changed", "hours", req.Hours, "user", c.Username, "source", c.Source)
 		return helperapi.Empty{}, nil
 	})
+
+	Register(r, helperapi.ActionSetBasicAuth, func(_ context.Context, c helperapi.Caller, req helperapi.SetBasicAuthRequest) (helperapi.Empty, error) {
+		cfg, err := config.Load(d.ConfigPath)
+		if err != nil {
+			return helperapi.Empty{}, err
+		}
+		cfg.Security.BasicAuthUser, cfg.Security.BasicAuthHash = req.User, req.Hash
+		if err := config.Save(d.ConfigPath, cfg, 0o640, 0, d.ConfigGID); err != nil {
+			return helperapi.Empty{}, err
+		}
+		// Neither the user name nor the hash: the journal is readable by
+		// more people than the panel's administrators.
+		d.Log.Info("panel Basic Auth changed", "on", req.User != "", "user", c.Username, "source", c.Source)
+		return helperapi.Empty{}, nil
+	})
 }

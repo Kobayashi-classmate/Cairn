@@ -325,3 +325,121 @@ func TestLoadEntryHours(t *testing.T) {
 		t.Fatal("saved 0 hours")
 	}
 }
+
+// testHash has the form of a password hash of internal/auth.
+const testHash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2U"
+
+func TestBasicAuthRules(t *testing.T) {
+	for value, rule := range map[string]string{
+		"admin":                                 "",
+		"Ops Team":                              "",
+		"Équipe ops":                            "",
+		"a@b.example":                           "",
+		strings.Repeat("a", BasicAuthUserMax):   "",
+		strings.Repeat("é", BasicAuthUserMax):   "",
+		"":                                      "required",
+		strings.Repeat("a", BasicAuthUserMax+1): "max_length",
+		"user:name":                             "pattern",
+		"two\nlines":                            "pattern",
+		"tab\there":                             "pattern",
+		"nul\x00":                               "pattern",
+		"del\x7f":                               "pattern",
+		"bad\xffutf8":                           "pattern",
+	} {
+		if got := BasicAuthUserRule(value); got != rule {
+			t.Errorf("%q: rule %q, want %q", value, got, rule)
+		}
+	}
+	for hash, ok := range map[string]bool{
+		testHash:                            true,
+		"":                                  false,
+		"$argon2i$v=19$m=65536,t=3,p=1$a$b": false,
+		"plain-password":                    false,
+		testHash + " ":                      false,
+		testHash + "\n":                     false,
+		"$argon2id$" + strings.Repeat("a", maxBasicAuthHash): false,
+	} {
+		if ValidBasicAuthHash(hash) != ok {
+			t.Errorf("hash %q: valid %v", hash, !ok)
+		}
+	}
+	for _, tc := range []struct {
+		user, hash string
+		ok         bool
+	}{
+		{"", "", true},
+		{"admin", testHash, true},
+		{"admin", "", false},
+		{"", testHash, false},
+		{"a:b", testHash, false},
+	} {
+		if ValidBasicAuth(tc.user, tc.hash) != tc.ok {
+			t.Errorf("%q %q: valid %v", tc.user, tc.hash, !tc.ok)
+		}
+	}
+}
+
+// Basic Auth is off unless both keys are set; set, both are saved and
+// loaded again with the rest of the file; off, neither is written (the
+// file looks as before the feature). A bad value is refused without being
+// repeated.
+func TestLoadSaveBasicAuth(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if Default().Security.BasicAuthOn() {
+		t.Fatal("on by default")
+	}
+	write("[security]\nentry = \"mp5nwpv8atey\"\n")
+	if c, err := Load(path); err != nil || c.Security.BasicAuthOn() {
+		t.Fatalf("unset: %+v %v", c.Security, err)
+	}
+	write("[security]\nbasic_auth_user = \"gate-keeper\"\nbasic_auth_hash = '" + testHash + "'\n")
+	c, err := Load(path)
+	if err != nil || !c.Security.BasicAuthOn() || c.Security.BasicAuthUser != "gate-keeper" || c.Security.BasicAuthHash != testHash {
+		t.Fatalf("set: %+v %v", c.Security, err)
+	}
+	for _, body := range []string{
+		"basic_auth_user = \"gate-keeper\"",
+		"basic_auth_hash = '" + testHash + "'",
+		"basic_auth_user = \"secret:user\"\nbasic_auth_hash = '" + testHash + "'",
+		"basic_auth_user = \"gate-keeper\"\nbasic_auth_hash = \"secret-plain-text\"",
+	} {
+		write("[security]\n" + body + "\n")
+		_, err := Load(path)
+		if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "gate-keeper") || strings.Contains(err.Error(), "argon2id$v") {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+
+	c = Default()
+	c.Security.Entry, c.Security.EntryHours = "Saved_entry-1", 6
+	c.Security.BasicAuthUser, c.Security.BasicAuthHash = "gate-keeper", testHash
+	if err := Save(path, c, 0o600, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.Security != c.Security {
+		t.Fatalf("after save: %+v %v", got.Security, err)
+	}
+	c.Security.BasicAuthUser, c.Security.BasicAuthHash = "", ""
+	if err := Save(path, c, 0o600, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(path)
+	if strings.Contains(string(body), "basic_auth") {
+		t.Fatalf("off written to the file:\n%s", body)
+	}
+	if got, err := Load(path); err != nil || got.Security.BasicAuthOn() || got.Security.Entry != "Saved_entry-1" {
+		t.Fatalf("off after save: %+v %v", got.Security, err)
+	}
+	c.Security.BasicAuthUser = "half-set"
+	if err := Save(path, c, 0o600, -1, -1); err == nil {
+		t.Fatal("saved a user name without a hash")
+	}
+}

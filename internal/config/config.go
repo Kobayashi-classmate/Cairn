@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -50,6 +52,73 @@ type Security struct {
 	// afterwards it has to open the path again. A sign-in counts as
 	// opening it. Unset is DefaultEntryHours.
 	EntryHours int `toml:"entry_hours"`
+	// BasicAuthUser and BasicAuthHash are HTTP Basic Auth in front of the
+	// panel, behind the entry path: a browser that passed the entry is
+	// asked for this user name and the password whose argon2id hash
+	// (internal/auth) is kept here, before the panel's own sign-in (see
+	// internal/entry). Both empty is off; Save leaves them out of the file
+	// then, so that a file without them looks as before this feature. A
+	// version without it ignores the keys when it reads the file, and
+	// drops them when it writes it: rolled back, the panel answers
+	// without Basic Auth.
+	BasicAuthUser string `toml:"basic_auth_user,omitempty"`
+	BasicAuthHash string `toml:"basic_auth_hash,omitempty"`
+}
+
+// BasicAuthOn reports whether HTTP Basic Auth is on.
+func (s Security) BasicAuthOn() bool { return s.BasicAuthUser != "" || s.BasicAuthHash != "" }
+
+// BasicAuthUserMax is the longest Basic Auth user name, in characters.
+const BasicAuthUserMax = 64
+
+// BasicAuthUserRule returns the rule a Basic Auth user name breaks, as the
+// API's validation errors name them ("required", "max_length",
+// "pattern"), or "" when it is a valid one: up to BasicAuthUserMax
+// characters of valid UTF-8, without ":" (it ends the user name in the
+// header) and without control characters.
+func BasicAuthUserRule(s string) string {
+	switch {
+	case s == "":
+		return "required"
+	case !utf8.ValidString(s):
+		return "pattern"
+	case utf8.RuneCountInString(s) > BasicAuthUserMax:
+		return "max_length"
+	}
+	for _, c := range s {
+		if c == ':' || unicode.IsControl(c) {
+			return "pattern"
+		}
+	}
+	return ""
+}
+
+// maxBasicAuthHash bounds the length of a password hash in the file.
+const maxBasicAuthHash = 256
+
+// ValidBasicAuthHash reports whether s looks like a password hash of
+// internal/auth: an argon2id hash in PHC string format, printable ASCII
+// only. Whether it parses is for the password check to find out.
+func ValidBasicAuthHash(s string) bool {
+	if !strings.HasPrefix(s, "$argon2id$") || len(s) > maxBasicAuthHash {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidBasicAuth reports whether user and hash are Basic Auth credentials
+// the configuration takes: both empty (off), or a valid user name and a
+// valid hash.
+func ValidBasicAuth(user, hash string) bool {
+	if user == "" && hash == "" {
+		return true
+	}
+	return BasicAuthUserRule(user) == "" && ValidBasicAuthHash(hash)
 }
 
 // How long the entry path lets a browser in (Security.EntryHours). The
@@ -302,6 +371,11 @@ func (c Config) Validate() error {
 	}
 	if !ValidEntryHours(c.Security.EntryHours) {
 		return fmt.Errorf("config: security.entry_hours %d must be %d to %d", c.Security.EntryHours, EntryHoursMin, EntryHoursMax)
+	}
+	if !ValidBasicAuth(c.Security.BasicAuthUser, c.Security.BasicAuthHash) {
+		// Neither value is repeated: they are half of a credential each.
+		return fmt.Errorf("config: security.basic_auth_user and basic_auth_hash must both be empty, or a user name of up to %d "+
+			"characters without \":\" or control characters and an argon2id password hash", BasicAuthUserMax)
 	}
 	if !ValidChannel(c.Cloud.Channel) {
 		return fmt.Errorf("config: cloud.channel %q must be auto, stable or beta", c.Cloud.Channel)

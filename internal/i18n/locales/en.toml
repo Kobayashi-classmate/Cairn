@@ -26,6 +26,10 @@
 "cli.panel_url.hours" = "A browser keeps access for {{.Hours}} hour{{if ne .Hours 1}}s{{end}} after opening this address or signing in, then it has to open the address again. Change it in the panel (Settings › General) or with: sudo cairn entry-hours -hours N"
 "cli.entry_hours.done" = "Browsers keep access for {{.Hours}} hour{{if ne .Hours 1}}s{{end}} after opening the entry address or signing in. Those that opened it longer ago have to open it again. The panel takes the change within a few seconds, without a restart."
 "cli.entry_hours.invalid" = "Give the number of hours with -hours, from {{.Min}} to {{.Max}}."
+"cli.panel_url.basic_auth" = "Browsers that opened it are then asked for the Basic Auth user name {{.User}} and its password, before the panel's sign-in page. If they are lost, turn Basic Auth off with: sudo cairn basic-auth off"
+"cli.basic_auth.on" = "Basic Auth is on: browsers that opened the entry address are asked for the user name {{.User}} and its password, before the panel's sign-in page. API tokens work without it. Turn it off with: sudo cairn basic-auth off"
+"cli.basic_auth.off_status" = "Basic Auth is off. Turn it on in the panel (Settings › General)."
+"cli.basic_auth.off" = "Basic Auth is off: browsers are no longer asked for its user name and password. The panel takes the change within a few seconds, without a restart."
 
 # Notifications. Template data: the event parameters plus "host".
 "notify.security.lockout.title" = "[{{.panel}}] Sign-in locked on {{.host}}"
@@ -40,6 +44,8 @@
 "notify.security.totp_disabled.body" = "Two-step sign-in was turned off for {{.username}} by {{.actor}}."
 "notify.security.entry_changed.title" = "[{{.panel}}] Panel entry address changed on {{.host}}"
 "notify.security.entry_changed.body" = "{{if .enabled}}{{.user}} set a new entry address for the panel{{if .ip}} from {{.ip}}{{end}}. The old address no longer opens the panel. Administrators find the new one in the panel under Settings › General; root on the server gets it with: cairn panel-url{{else}}{{.user}} removed the panel's entry address{{if .ip}} from {{.ip}}{{end}}: the panel answers at any address of the server again.{{end}}"
+"notify.security.basic_auth_changed.title" = "[{{.panel}}] Panel Basic Auth changed on {{.host}}"
+"notify.security.basic_auth_changed.body" = "{{if .enabled}}{{.user}} set a new user name and password for the panel's Basic Auth{{if .ip}} from {{.ip}}{{end}}. Browsers are asked for them after the entry address, before the panel's sign-in page; those that passed with older ones are asked again. If they are lost, root on the server turns Basic Auth off with: cairn basic-auth off{{else}}{{.user}} turned the panel's Basic Auth off{{if .ip}} from {{.ip}}{{end}}: browsers are no longer asked for its user name and password.{{end}}"
 "notify.users.change.title" = "[{{.panel}}] Account changed on {{.host}}"
 "notify.users.change.body" = "{{.actor}}: {{.actionText}} ({{.username}})."
 "notify.system.test.title" = "[{{.panel}}] Test message from {{.host}}"

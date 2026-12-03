@@ -178,6 +178,38 @@ func (r SetEntryHoursRequest) Validate() error {
 	return nil
 }
 
+// ActionSetBasicAuth changes security.basic_auth_user and basic_auth_hash,
+// HTTP Basic Auth in front of the panel, in the root-owned config (both
+// empty turns it off). The hash is made by the caller (internal/auth):
+// the password itself never reaches the helper. cairn-web follows the
+// file.
+const ActionSetBasicAuth = "config.set_basic_auth"
+
+// SetBasicAuthRequest is the body of ActionSetBasicAuth.
+type SetBasicAuthRequest struct {
+	User string `json:"user"`
+	Hash string `json:"hash"`
+}
+
+// Validate implements the helper's request validation hook. Errors never
+// repeat the values.
+func (r SetBasicAuthRequest) Validate() error {
+	if r.User == "" && r.Hash == "" {
+		return nil
+	}
+	if rule := config.BasicAuthUserRule(r.User); rule != "" {
+		params := map[string]any{"field": "username", "rule": rule}
+		if rule == "max_length" {
+			params["max"] = config.BasicAuthUserMax
+		}
+		return &Error{Code: "validation.invalid", Params: params}
+	}
+	if !config.ValidBasicAuthHash(r.Hash) {
+		return &Error{Code: "validation.invalid", Params: map[string]any{"field": "hash", "rule": "pattern"}}
+	}
+	return nil
+}
+
 // Update actions. The web process only names a version: the helper fetches
 // and verifies the signed release index itself, so a compromised web process
 // cannot make it install an arbitrary package.

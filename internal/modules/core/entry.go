@@ -124,12 +124,15 @@ func (m *Module) setEntryHours(w http.ResponseWriter, r *http.Request) error {
 		m.audit(r, modutil.ActorOf(r), "settings.entry_hours", api.ErrInternal.Code, params)
 		return err
 	}
-	// Whether this browser came in through the entry is decided by the
-	// time before the change.
-	entered := m.Entry.Entered(r)
+	// Whether this browser came in through the entry, and through Basic
+	// Auth, is decided by the time before the change.
+	entered, basic := m.Entry.Entered(r), m.Entry.PassedBasic(r)
 	m.Entry.SetHours(req.Hours)
 	if entered {
 		m.Entry.Grant(w)
+	}
+	if basic {
+		m.Entry.GrantBasic(w)
 	}
 	m.audit(r, modutil.ActorOf(r), "settings.entry_hours", "ok", params)
 	return api.WriteJSON(w, http.StatusOK, entryHoursBody{Hours: req.Hours})

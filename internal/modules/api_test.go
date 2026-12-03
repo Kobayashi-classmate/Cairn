@@ -290,9 +290,11 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		Log: log, Version: "0.1.0", Family: "debian", Format: "deb", Arch: "amd64"}
 	softwareMod := &softwaremod.Module{Catalog: software, Jobs: jobManager, Helper: h, DB: db, Log: log,
 		Release: "debian-13", Chain: []string{"debian-13", "debian"}, Arch: "amd64"}
+	coreMod := &core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry,
+		Entry: gate}
+	gate.SetBasicCheck(coreMod.CheckBasic)
 	registry.Add(
-		&core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry,
-			Entry: gate},
+		coreMod,
 		&system.Module{Metrics: metrics.NewCollector(time.Second, 10, log)},
 		softwareMod,
 		sitesMod,

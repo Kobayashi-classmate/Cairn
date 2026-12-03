@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,36 @@ func TestPanelProbePassesTheEntryGate(t *testing.T) {
 	// Twice: every check takes a cookie of its own.
 	if err := p.check(callCtx(t), version); err != nil {
 		t.Fatalf("second probe: %v", err)
+	}
+	// With Basic Auth on behind the entry, the check of a version that
+	// knows nothing of it still passes: it asks for the metadata from this
+	// machine. Any other request through the entry is asked for the
+	// credentials.
+	gate.SetBasic(entrygate.Basic{User: "gate-keeper",
+		Hash: "$argon2id$v=19$m=65536,t=3,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2U"})
+	gate.SetBasicCheck(func(*http.Request, string, string, entrygate.Basic) bool { return false })
+	if err := p.check(callCtx(t), version); err != nil {
+		t.Fatalf("probe with Basic Auth on: %v", err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := web.Client()
+	browser.Jar = jar
+	browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for _, step := range []struct {
+		path string
+		want int
+	}{{"/probeentry42", http.StatusSeeOther}, {"/api/v1/auth/me", http.StatusUnauthorized}} {
+		res, err := browser.Get(web.URL + step.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != step.want {
+			t.Fatalf("%s with Basic Auth on: %d, want %d", step.path, res.StatusCode, step.want)
+		}
 	}
 	// An entry the panel no longer has: the reason, without the path.
 	cfg.Security.Entry = "oldentry1234"

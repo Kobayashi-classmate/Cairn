@@ -174,6 +174,15 @@ func (m *Module) Routes(r *api.Router) {
 	r.Handle("PUT /api/v1/settings/entry-hours", m.setEntryHours, api.Require(authz.SettingsManage), account, api.StepUp(),
 		settingsDoc("Set how many hours (1 to 720) a browser keeps access once it opened the entry path or signed in; applies to browsers that opened it before too"),
 		api.Body(entryHoursBody{}), api.Returns(200, entryHoursBody{}))
+	r.Handle("GET /api/v1/settings/basic-auth", m.getBasicAuth, api.Require(authz.SettingsManage), account,
+		settingsDoc("Whether browsers are asked for a Basic Auth user name and password behind the entry path, and the user name"),
+		api.Returns(200, basicAuthResponse{}))
+	r.Handle("PUT /api/v1/settings/basic-auth", m.setBasicAuth, api.Require(authz.SettingsManage), account, api.StepUp(),
+		settingsDoc("Turn Basic Auth on, or give it a new user name and password; every browser's Basic Auth cookie but this one's stops working at once. "+
+			"API tokens pass without it"),
+		api.Body(basicAuthBody{}), api.Returns(200, basicAuthResponse{}))
+	r.Handle("DELETE /api/v1/settings/basic-auth", m.deleteBasicAuth, api.Require(authz.SettingsManage), account, api.StepUp(),
+		settingsDoc("Turn Basic Auth off"), api.NoBody(), api.Returns(200, basicAuthResponse{}))
 
 	r.Handle("GET /api/v1/overview", m.overview, self, api.Doc("meta", "The overview page: services, checks and notices of the modules the caller may read"),
 		api.Returns(200, module.Overview{}))
@@ -306,6 +315,9 @@ const (
 	// signInLocked: refused unchecked, the address or the account being
 	// locked after too many failures.
 	signInLocked = "locked"
+	// signInBasic: a wrong Basic Auth user name or password (the gate in
+	// front of the panel, see CheckBasic).
+	signInBasic = "basic"
 )
 
 // FailedSignInMessage is the message of the log line of a failed sign-in.
@@ -316,7 +328,7 @@ const FailedSignInMessage = "sign-in failed"
 // such as fail2ban. The line keeps this form, with the address before
 // anything the client chose:
 //
-//	level=WARN msg="sign-in failed" remote=<address> reason=<credentials|code|locked> user=<name>
+//	level=WARN msg="sign-in failed" remote=<address> reason=<credentials|code|basic|locked> user=<name>
 //
 // The name is the one tried, cut short and cleaned like in the audit log,
 // and quoted when it holds spaces, quotes or "=". Passwords and codes are
