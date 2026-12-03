@@ -38,7 +38,61 @@
     "stateOn": "已开启",
     "stateOff": "未开启",
     "recoveryTitle": "恢复码",
-    "recoveryHint": "无法使用身份验证器应用时，用来登录的一次性验证码。生成新的恢复码后，旧的全部失效。"
+    "recoveryHint": "无法使用身份验证器应用时，用来登录的一次性验证码。生成新的恢复码后，旧的全部失效。",
+    "panelTitle": "面板安全",
+    "panelDescription": "对所有登录本面板的人生效，修改后立即生效。",
+    "groups": {
+      "sessions": "登录和会话"
+    },
+    "groupNotes": {
+      "sessions": "修改立即对所有已登录的会话生效：时间改短后，可能有人被退出登录，也包括你自己。"
+    },
+    "items": {
+      "session_idle": {
+        "label": "空闲超时",
+        "hint": "会话超过这么长时间没有活动，就退出登录。",
+        "conflict": "不能长于“{other}”。请把两项一起调大后保存。"
+      },
+      "session_absolute": {
+        "label": "登录最长有效期",
+        "hint": "无论是否在使用，登录满这么长时间后都需要重新登录。"
+      },
+      "step_up_window": {
+        "label": "二次验证有效期",
+        "hint": "执行敏感操作时验证过一次身份后，这么长时间内不再询问。"
+      }
+    },
+    "range": "范围：{min} 至 {max}。",
+    "default": "默认：{value}。",
+    "followsDefault": "保存后恢复默认值（{value}）。",
+    "useDefault": "使用默认值",
+    "unit": "{name}的单位",
+    "units": {
+      "second": "秒",
+      "minute": "分钟",
+      "hour": "小时",
+      "day": "天"
+    },
+    "custom": "已修改",
+    "change": "修改",
+    "save": "保存设置",
+    "saved": "安全设置已保存，已对所有已登录的会话生效。",
+    "sheetDescription": "这里的修改会一起保存。",
+    "reset": "恢复默认",
+    "resetAll": "全部恢复默认",
+    "resetTitle": "将“{name}”恢复默认？",
+    "resetDescription": "“{name}”将恢复为 {value}，立即对所有已登录的会话生效。",
+    "resetAllTitle": "将“{group}”中的设置全部恢复默认？",
+    "resetAllDescription": "本组的设置将全部恢复为默认值，立即对所有已登录的会话生效。",
+    "resetDone": "已恢复默认，已对所有已登录的会话生效。",
+    "invalid": {
+      "type": "请输入整数。",
+      "range": "请输入 {min} 至 {max} 之间的值。",
+      "outOfRange": "超出允许的范围。",
+      "option": "请从列表中选择。",
+      "unknown": "面板不认识这项设置，请刷新页面。",
+      "conflict": "与“{other}”不相容，请两项一起修改后保存。"
+    }
   },
   "recoveryCodes": {
     "warningTitle": "请立即保存恢复码",
@@ -186,7 +240,7 @@
   },
   "stepUp": {
     "title": "敏感操作二次验证",
-    "description": "打开终端、管理用户、下载备份等敏感操作需要再次验证身份：开启了两步验证时输入身份验证器应用中的验证码，否则输入密码；验证一次 10 分钟内有效。API 令牌始终不能执行这些操作。",
+    "description": "打开终端、管理用户、下载备份等敏感操作需要再次验证身份：开启了两步验证时输入身份验证器应用中的验证码，否则输入密码；验证一次的有效时间在设置的“安全”页中调整。API 令牌始终不能执行这些操作。",
     "offWarning": "二次验证已关闭：任何已登录的会话都能不再验证身份就执行敏感操作。",
     "enabled": "敏感操作将再次要求验证身份。",
     "disabled": "敏感操作不再要求验证身份。"

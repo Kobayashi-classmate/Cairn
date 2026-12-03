@@ -70,7 +70,8 @@
       "login_new_network": "Sign-in from a new network",
       "totp_disabled": "Two-step sign-in turned off",
       "entry_changed": "Entry address changed",
-      "basic_auth_changed": "Basic Auth changed"
+      "basic_auth_changed": "Basic Auth changed",
+      "settings_changed": "Security settings changed"
     },
     "users": {
       "change": "Account changed"

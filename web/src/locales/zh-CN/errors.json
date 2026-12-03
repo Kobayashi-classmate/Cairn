@@ -828,5 +828,8 @@
     "allow_not_found": "此地址不在名单里（或已被删除）。",
     "allow_full": "永不封禁的名单已满。",
     "failed": "入侵防御无法应用这项修改。"
+  },
+  "settings": {
+    "security_invalid": "安全设置的取值不符合要求。"
   }
 }

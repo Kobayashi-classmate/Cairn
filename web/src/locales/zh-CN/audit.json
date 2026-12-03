@@ -71,7 +71,9 @@
     "filesDeleted": "已删除文件和用户",
     "filesKept": "保留了文件和用户",
     "healthRestart": "因健康检查失败",
-    "baseUrl": "服务地址：{url}"
+    "baseUrl": "服务地址：{url}",
+    "securityChange": "{name}：{from} → {to}",
+    "securityReset": "{name}：恢复默认（{to}）"
   },
   "action": {
     "auth": {
@@ -107,6 +109,7 @@
       "entry": "修改了面板的入口地址",
       "entry_hours": "将浏览器通过入口地址保持访问的时间改为 {hours} 小时",
       "basic_auth": "修改了面板的 Basic Auth 验证",
+      "security": "更改了安全设置",
       "branding": "修改了面板外观",
       "branding_logo": "上传了面板 Logo",
       "branding_logo_reset": "恢复了面板的默认 Logo"

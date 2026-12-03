@@ -828,5 +828,8 @@
     "allow_not_found": "This address is not on the list (any more).",
     "allow_full": "The list of addresses never banned is full.",
     "failed": "Intrusion prevention could not apply the change."
+  },
+  "settings": {
+    "security_invalid": "A security setting was given a value it does not accept."
   }
 }

@@ -51,7 +51,7 @@ const PAGES: PageDef[] = [
   { path: '/audit', title: 'audit.title', name: 'audit' },
   { path: '/settings/account', title: 'settings.title', name: 'settings-account', noReads: true },
   { path: '/settings/appearance', title: 'settings.title', name: 'settings-appearance', noReads: true },
-  { path: '/settings/security', title: 'settings.title', name: 'settings-security', noReads: true },
+  { path: '/settings/security', title: 'settings.title', name: 'settings-security' },
   { path: '/settings/sessions', title: 'settings.title', name: 'settings-sessions' },
   { path: '/settings/tokens', title: 'settings.title', name: 'settings-tokens' },
   { path: '/settings/panel', title: 'settings.title', name: 'settings-panel' },

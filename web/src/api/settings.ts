@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Panel-wide settings: `settings.read` to view, `settings.manage` to change.
+import type { SecurityChanges, SecuritySettingsView } from '@/settings/security'
 import { useSessionStore } from '@/stores/session'
 import { api } from './client'
 import type { ServerCardFields } from './session'
@@ -244,4 +245,24 @@ export function saveBasicAuth(username: string, password: string): Promise<Basic
 /** Turns Basic Auth off (`settings.manage`, step-up). */
 export function deleteBasicAuth(): Promise<BasicAuthSettings> {
   return api.delete<BasicAuthSettings>('/settings/basic-auth')
+}
+
+/**
+ * The panel's security settings (`settings.read`): every setting of the
+ * server's registry with its kind, value, default and bounds, in the order
+ * the page shows them.
+ */
+export function fetchSecuritySettings(): Promise<SecuritySettingsView> {
+  return api.get<SecuritySettingsView>('/settings/security')
+}
+
+/**
+ * Changes security settings in one request (`settings.manage`, step-up):
+ * the values by key, null for back to the default. The server checks them
+ * as a whole (each against its bounds, then the rules between them) and
+ * answers with every setting as stored, or with `settings.security_invalid`
+ * naming the refused key. They apply at once to every signed-in session.
+ */
+export function saveSecuritySettings(values: SecurityChanges): Promise<SecuritySettingsView> {
+  return api.put<SecuritySettingsView>('/settings/security', { values })
 }

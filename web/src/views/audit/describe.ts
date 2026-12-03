@@ -9,6 +9,8 @@ import { i18n, localeNativeName } from '@/i18n'
 import { errorText } from '@/i18n/errors'
 import { formatBytes } from '@/i18n/format'
 import { decorateParams, itemNames, jobKindLabel, labelVariant } from '@/jobs/labels'
+import { auditSecurityDetails } from '@/settings/security'
+import { securityTexts } from '@/settings/securityTexts'
 import { siteTypeLabel } from '@/sites/labels'
 
 /** Action code prefixes the server filters on, in menu order. */
@@ -136,6 +138,8 @@ export function actionDetails(entry: AuditEntry): string[] {
     }
     return list
   }
+  // Each security setting changed, with its old and new value in words.
+  if (entry.action === 'settings.security') return auditSecurityDetails(securityTexts(), entry.params)
   // Service actions the descriptions do not name yet are shown as they are.
   if (entry.action === 'db.service' && typeof entry.params.action === 'string' && !variantKey(entry)) {
     return [entry.params.action]

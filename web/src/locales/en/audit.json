@@ -71,7 +71,9 @@
     "filesDeleted": "Files and users deleted",
     "filesKept": "Files and users kept",
     "healthRestart": "After failed health checks",
-    "baseUrl": "Service: {url}"
+    "baseUrl": "Service: {url}",
+    "securityChange": "{name}: {from} → {to}",
+    "securityReset": "{name}: back to the default ({to})"
   },
   "action": {
     "auth": {
@@ -107,6 +109,7 @@
       "entry": "Changed the panel's entry address",
       "entry_hours": "Set how long a browser keeps access through the entry address to {hours} h",
       "basic_auth": "Changed the panel's Basic Auth",
+      "security": "Changed security settings",
       "branding": "Changed the panel's branding",
       "branding_logo": "Uploaded a logo for the panel",
       "branding_logo_reset": "Went back to the panel's default logo"
