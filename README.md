@@ -18,7 +18,7 @@ English | [简体中文](README.zh-CN.md)
 > Cairn works the same way: every server runs its own complete, independent panel.
 
 > [!NOTE]
-> **Release candidate.** Version 0.1.0-rc.3 is published as a pre-release. The features of the first two milestones (the platform and web hosting) are implemented and have passed a full acceptance test on real machines. Try it on test servers, not in production yet, and [report what you find](https://github.com/Kobayashi-classmate/Cairn/issues).
+> **Beta.** Version 0.2.0-beta.1 is published as a pre-release. It adds Docker management to the first two milestones (the platform and web hosting), which have passed a full acceptance test on real machines; Docker has been tested in virtual machines of every supported release. Try it on test servers, not in production yet, and [report what you find](https://github.com/Kobayashi-classmate/Cairn/issues).
 
 ## Contents
 
@@ -63,10 +63,10 @@ Packages are built for amd64 and arm64; the distributions above are tested in co
 On a fresh server, as a user who can use `sudo`:
 
 ```sh
-curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.1.0-rc.3/install.sh | sudo sh -s -- --version 0.1.0-rc.3
+curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0-beta.1/install.sh | sudo sh -s -- --version 0.2.0-beta.1
 ```
 
-Release candidates are pre-releases, so the version is named. Once a stable version is out, `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` installs the newest one without `--version`.
+Beta versions and release candidates are pre-releases, so the version is named. Once a stable version is out, `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` installs the newest one without `--version`.
 
 The installer:
 
@@ -106,12 +106,12 @@ Options of `install.sh`:
 
 Later versions are installed from the panel (Settings › Updates): updates are signed, checked before they are installed, and rolled back if the new version does not start. Nothing is updated without you.
 
-The update channel is set under Settings › Cloud service. **Automatic**, the default, follows the installed version: a panel installed from a release candidate is offered the next release candidates, and a stable one only stable releases. Panels installed from 0.1.0-rc.1 or 0.1.0-rc.2 have to choose **Beta** there once to be offered later release candidates. The [changelog](CHANGELOG.md) lists every change.
+The update channel is set under Settings › Cloud service. **Automatic**, the default, follows the installed version: a panel installed from a pre-release (a beta or a release candidate) is offered later pre-releases and stable releases, and a stable one only stable releases. Panels installed from 0.1.0-rc.1 or 0.1.0-rc.2 have to choose **Beta** there once to be offered later pre-releases. The [changelog](CHANGELOG.md) lists every change.
 
 ## Security
 
 - **Privilege separation.** The web process runs as the unprivileged user `cairn`. Work that needs root goes through `cairn-helper`, which listens only on a local socket and accepts a fixed set of actions with checked parameters. Programs are started with argument lists, never through a shell.
-- **Hidden panel.** Without the entry address the panel answers a plain 404, and its self-signed certificate names only the host (one made by 0.1.0-rc.3 or later). Who may reach the panel and SSH can be limited to some addresses, or to none (then through an SSH tunnel).
+- **Hidden panel.** Without the entry address the panel answers a plain 404, and the sign-in page names neither the software nor its version. A self-signed certificate made by 0.2.0-beta.1 or later lists only localhost, the host name, the loopback addresses and the name you give it. Who may reach the panel and SSH can be limited to some addresses, or to none (then through an SSH tunnel).
 - **No lock-outs.** Firewall changes roll back after 60 seconds unless confirmed over a new connection; an SSH port change keeps the old port until the new one is reached from outside; a move of the panel to another port goes back unless confirmed from the new address. From the server's console, `cairn-helper firewall ssh-open` and `cairn-helper firewall panel-open` open SSH and the panel again.
 - **Sessions.** A browser session needs its cookie and a key only the panel's pages hold; terminals and downloads use one-time tickets; websites on the server never receive the panel's cookies. Sensitive operations ask for your two-step code (or password) again, and API tokens can never perform them.
 - **Isolation of apps.** An application listens only on its own port; neither the sites' PHP nor the terminals and scheduled tasks of site owners can take it (this needs cgroup v2, the default on every supported distribution).

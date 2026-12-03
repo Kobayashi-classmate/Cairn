@@ -18,7 +18,7 @@
 > 每台服务器上的 Cairn 也是这样：各自是一个独立、完整的面板。
 
 > [!NOTE]
-> **候选版本。** 0.1.0-rc.3 已作为预发布版发布。前两个里程碑（平台底座、建站核心）的功能已经实现，并通过了全面的真机验收。请先在测试服务器上试用，暂不要用于生产环境，发现问题欢迎[反馈](https://github.com/Kobayashi-classmate/Cairn/issues)。
+> **测试版。** 0.2.0-beta.1 已作为预发布版发布。它在前两个里程碑（平台底座、建站核心）之上加入了 Docker 管理；前两个里程碑已通过全面的真机验收，Docker 已在所有支持的系统版本的虚拟机上测试过。请先在测试服务器上试用，暂不要用于生产环境，发现问题欢迎[反馈](https://github.com/Kobayashi-classmate/Cairn/issues)。
 
 ## 目录
 
@@ -63,10 +63,10 @@
 在一台新服务器上，用能执行 `sudo` 的用户运行：
 
 ```sh
-curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.1.0-rc.3/install.sh | sudo sh -s -- --version 0.1.0-rc.3
+curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0-beta.1/install.sh | sudo sh -s -- --version 0.2.0-beta.1
 ```
 
-候选版本属于预发布版，所以要指定版本号。有了正式版以后，用 `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` 不加 `--version` 就会安装最新版本。
+测试版和候选版本都属于预发布版，所以要指定版本号。有了正式版以后，用 `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` 不加 `--version` 就会安装最新版本。
 
 安装脚本会：
 
@@ -106,12 +106,12 @@ curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.1.0
 
 以后的版本在面板里安装（"设置 › 更新"）：更新包带签名，安装前会校验，新版本起不来时自动回滚到原来的版本。不经你同意不会更新。
 
-更新通道在"设置 › 云服务"里设置。默认的"自动"跟随安装的版本：从候选版本装的面板会收到后续的候选版本，正式版只收正式版。从 0.1.0-rc.1 或 0.1.0-rc.2 装的面板，要先在那里改成"测试版"，才能收到之后的候选版本。每个版本的改动见[更新日志](CHANGELOG.md)（英文）。
+更新通道在"设置 › 云服务"里设置。默认的"自动"跟随安装的版本：从预发布版（测试版或候选版本）装的面板会收到之后的预发布版和正式版，正式版只收正式版。从 0.1.0-rc.1 或 0.1.0-rc.2 装的面板，要先在那里改成"测试版"，才能收到之后的预发布版。每个版本的改动见[更新日志](CHANGELOG.md)（英文）。
 
 ## 安全
 
 - **权限分离。** Web 进程以非特权用户 `cairn` 运行。需要 root 的操作都经过 `cairn-helper`：它只在本机的套接字上监听，只接受一组固定的动作，参数都经过校验。外部程序都以参数数组的方式启动，不经过 shell。
-- **隐藏面板。** 不经过安全入口，面板只返回纯文本的 404；自签证书里只有主机名（0.1.0-rc.3 及以后生成的证书）。还可以把面板和 SSH 限制为只允许部分地址访问，或者完全不对外（这时经 SSH 隧道访问）。
+- **隐藏面板。** 不经过安全入口，面板只返回纯文本的 404，登录页也不显示软件名称和版本。0.2.0-beta.1 及以后生成的自签证书里只有 localhost、主机名、回环地址和你指定的名称。还可以把面板和 SSH 限制为只允许部分地址访问，或者完全不对外（这时经 SSH 隧道访问）。
 - **不会把自己锁在外面。** 防火墙的修改没有经新连接确认，60 秒后自动回滚；修改 SSH 端口时旧端口一直保留，直到新端口被外部连上；把面板改到别的端口时，没有从新地址确认就会自动退回。在服务器的控制台上，`cairn-helper firewall ssh-open` 和 `cairn-helper firewall panel-open` 可以重新放开 SSH 和面板。
 - **会话。** 浏览器会话要同时具备 Cookie 和一个只有面板页面才持有的密钥；终端和下载使用一次性票据；服务器上的网站收不到面板的 Cookie。敏感操作要再次输入两步验证码（或密码），API 令牌永远不能执行这些操作。
 - **应用隔离。** 应用只能监听自己的端口，网站的 PHP 和网站所有者的终端、计划任务都占不到（这需要 cgroup v2，所有支持的发行版默认都是）。
