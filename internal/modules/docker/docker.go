@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
+	"github.com/Kobayashi-classmate/Cairn/internal/auth"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/jobs"
@@ -54,6 +55,9 @@ type Module struct {
 	Helper terminal.Helper
 	DB     *sql.DB
 	Log    *slog.Logger
+	// Lifetimes returns the current session lifetimes: a container
+	// terminal ends with the browser session that opened it.
+	Lifetimes func() auth.Lifetimes
 
 	// The container terminals (terminals.go).
 	execOnce sync.Once

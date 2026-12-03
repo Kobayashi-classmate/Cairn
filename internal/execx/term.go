@@ -42,6 +42,9 @@ type Terminal struct {
 	// Properties are more properties of the shell's unit
 	// (StartTerminalUnit only).
 	Properties []string
+	// MaxRuntime is the longest the shell's unit may run
+	// (StartTerminalUnit only, required; see TerminalUnitArgs).
+	MaxRuntime time.Duration
 }
 
 // workDir is where the shell starts.
@@ -156,12 +159,20 @@ func userPTYLabel(label string) string {
 	return strings.Join(parts, ":")
 }
 
-// TerminalMaxRuntime is how long a terminal's unit may run at most. The
-// panel ends a terminal with the browser session that opened it, and a
-// session lasts 12 hours at most: no terminal in use runs this long. It
-// ends a shell that outlived its terminal (one that ignores the hang-up
-// when the terminal is closed, while the panel could not stop its unit).
-const TerminalMaxRuntime = 13 * time.Hour
+// A terminal's unit runs for at most Terminal.MaxRuntime (RuntimeMaxSec;
+// StartTerminalUnit refuses a terminal without it). The panel works it
+// out when it opens the terminal (helperapi.TermRuntime) and the helper
+// checks its range: what is left of the end the opening browser session
+// was given at sign-in (a session never outlives it, whatever the setting
+// security.session_absolute becomes; where it cannot be read, the
+// absolute lifetime in force), rounded up to a whole hour, plus an hour;
+// at most the longest lifetime the setting takes (7 days) plus that hour.
+// The panel ends a terminal with the browser session that opened it, so
+// no terminal in use runs this long: the limit ends a shell that outlived
+// its terminal (one that ignores the hang-up when the terminal is closed,
+// while the panel could not stop its unit), and it follows the setting.
+// With the default lifetime (12 hours), for a session signed in within
+// the hour, it is 13 hours.
 
 // TerminalUnitArgs is the systemd-run command line that starts the shell
 // as a transient service of its own on tty: its own control group, the
@@ -176,7 +187,7 @@ func TerminalUnitArgs(t Terminal, unit, tty string) []string {
 		"--uid=" + strconv.FormatUint(uint64(t.Uid), 10), "--gid=" + strconv.FormatUint(uint64(t.Gid), 10),
 		"--working-directory=" + t.workDir(),
 		"--service-type=exec", "--property=TTYPath=" + tty, "--property=StandardInput=tty", "--property=StandardOutput=tty", "--property=StandardError=tty",
-		"--property=SendSIGHUP=yes", "--property=RuntimeMaxSec=" + strconv.FormatInt(int64(TerminalMaxRuntime/time.Second), 10)}
+		"--property=SendSIGHUP=yes", "--property=RuntimeMaxSec=" + strconv.FormatInt(int64(t.MaxRuntime/time.Second), 10)}
 	for _, p := range t.Properties {
 		args = append(args, "--property="+p)
 	}
@@ -190,6 +201,9 @@ func TerminalUnitArgs(t Terminal, unit, tty string) []string {
 // TerminalUnitArgs) and returns the terminal's master side. systemd opens
 // the terminal itself and makes it the shell's controlling terminal.
 func StartTerminalUnit(ctx context.Context, t Terminal, unit string) (*os.File, error) {
+	if t.MaxRuntime < time.Second {
+		return nil, errors.New("execx: a terminal unit needs a maximum runtime")
+	}
 	if _, err := buildEnv(t.Env); err != nil {
 		return nil, err
 	}

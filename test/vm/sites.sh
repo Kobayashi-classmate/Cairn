@@ -124,7 +124,8 @@ elevate() {
 	req -X POST "$base/api/v1/auth/elevate" -d "{\"password\":\"$pw\"}" | grep_q '"elevatedUntil"' || fail "elevate"
 	date +%s >"$elevated"
 }
-# A step-up lasts 10 minutes: every call elevates again first once the
+# A step-up lasts 10 minutes (the default of security.step_up_window,
+# which this test leaves as it is): every call elevates again first once the
 # last step-up is 8 minutes old (kept in a file: calls run in command
 # substitutions).
 fresh() {

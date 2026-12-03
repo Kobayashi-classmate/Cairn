@@ -535,8 +535,9 @@ func TestTerminalUnitsUnderSystemd(t *testing.T) {
 	}
 	var unit string
 	var env, props []string
+	var runtime time.Duration
 	startTerminalUnit = func(_ context.Context, term execx.Terminal, u string) (*os.File, error) {
-		unit, env, props = u, term.Env, term.Properties
+		unit, env, props, runtime = u, term.Env, term.Properties, term.MaxRuntime
 		if (term.Uid != 1000 && term.Uid != 997) || term.Shell != "/bin/sh" {
 			t.Errorf("terminal %+v", term)
 		}
@@ -546,9 +547,13 @@ func TestTerminalUnitsUnderSystemd(t *testing.T) {
 	// A system without a locale: the unit gets C.UTF-8, as execx gives a
 	// shell without systemd.
 	t.Setenv("LANG", "")
-	s, f, err := e.f.termOpen(context.Background(), helperapi.Caller{}, helperapi.TermOpenRequest{User: "alice", Cols: 80, Rows: 24})
+	s, f, err := e.f.termOpen(context.Background(), helperapi.Caller{}, helperapi.TermOpenRequest{User: "alice", Cols: 80, Rows: 24, MaxRuntime: 7200})
 	if err != nil || !strings.HasPrefix(unit, "cairn-term-") || s.Unit != unit {
 		t.Fatalf("open %+v %v", s, err)
+	}
+	// The unit may run as long as the panel asked.
+	if runtime != 2*time.Hour {
+		t.Fatalf("runtime %v", runtime)
 	}
 	_ = f.Close()
 	if got := strings.Join(env, " "); !strings.Contains(got, "CAIRN_TERM=1") || !strings.Contains(got, "LANG=C.UTF-8") || len(props) != 0 {

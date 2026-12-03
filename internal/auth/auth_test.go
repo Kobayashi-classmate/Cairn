@@ -17,6 +17,9 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/store"
 )
 
+// testLT are the lifetimes most tests run with: the panel's defaults.
+var testLT = Lifetimes{Idle: 2 * time.Hour, Absolute: 12 * time.Hour, StepUp: 10 * time.Minute}
+
 func testDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "cairn.db"))
@@ -101,11 +104,11 @@ func TestSessionsExpire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, key, err := CreateSession(ctx, db, u.ID, "203.0.113.5", "test")
+	token, key, err := CreateSession(ctx, db, testLT, u.ID, "203.0.113.5", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, got, err := LookupSession(ctx, db, token, key)
+	_, got, err := LookupSession(ctx, db, testLT, token, key)
 	if err != nil || got.Username != "admin" || got.Locale != "zh-CN" {
 		t.Fatalf("lookup: %+v %v", got, err)
 	}
@@ -117,19 +120,19 @@ func TestSessionsExpire(t *testing.T) {
 	}
 
 	// Idle timeout.
-	if _, err := db.Exec(`UPDATE sessions SET last_seen_at = ?`, time.Now().Add(-IdleTimeout-time.Minute).Unix()); err != nil {
+	if _, err := db.Exec(`UPDATE sessions SET last_seen_at = ?`, time.Now().Add(-testLT.Idle-time.Minute).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := LookupSession(ctx, db, token, key); !errors.Is(err, ErrSessionInvalid) {
+	if _, _, err := LookupSession(ctx, db, testLT, token, key); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("idle session accepted: %v", err)
 	}
 
 	// Absolute timeout.
-	token, key, _ = CreateSession(ctx, db, u.ID, "", "")
+	token, key, _ = CreateSession(ctx, db, testLT, u.ID, "", "")
 	if _, err := db.Exec(`UPDATE sessions SET expires_at = ?`, time.Now().Add(-time.Second).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := LookupSession(ctx, db, token, key); !errors.Is(err, ErrSessionInvalid) {
+	if _, _, err := LookupSession(ctx, db, testLT, token, key); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("expired session accepted: %v", err)
 	}
 }
@@ -141,21 +144,21 @@ func TestSessionNeedsItsKey(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	u, _ := CreateUser(ctx, db, "admin", goodPassword, "", "admin")
-	token, key, err := CreateSession(ctx, db, u.ID, "", "")
+	token, key, err := CreateSession(ctx, db, testLT, u.ID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if token == key {
 		t.Fatal("the key is the token")
 	}
-	otherToken, otherKey, _ := CreateSession(ctx, db, u.ID, "", "")
+	otherToken, otherKey, _ := CreateSession(ctx, db, testLT, u.ID, "", "")
 	for name, k := range map[string]string{"no key": "", "the token as key": token, "another session's key": otherKey,
 		"a made-up key": "bm90IHRoZSBrZXk", "an oversized key": strings.Repeat("k", 129)} {
-		if _, _, err := LookupSession(ctx, db, token, k); !errors.Is(err, ErrSessionInvalid) {
+		if _, _, err := LookupSession(ctx, db, testLT, token, k); !errors.Is(err, ErrSessionInvalid) {
 			t.Errorf("%s: want ErrSessionInvalid, got %v", name, err)
 		}
 	}
-	if _, _, err := LookupSession(ctx, db, otherToken, key); !errors.Is(err, ErrSessionInvalid) {
+	if _, _, err := LookupSession(ctx, db, testLT, otherToken, key); !errors.Is(err, ErrSessionInvalid) {
 		t.Errorf("a key opened another session: %v", err)
 	}
 	// A session whose row has no key hash (none can be made any more) opens
@@ -164,7 +167,7 @@ func TestSessionNeedsItsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range []string{"", otherKey} {
-		if _, _, err := LookupSession(ctx, db, otherToken, k); !errors.Is(err, ErrSessionInvalid) {
+		if _, _, err := LookupSession(ctx, db, testLT, otherToken, k); !errors.Is(err, ErrSessionInvalid) {
 			t.Errorf("a session without a key hash opened with %q: %v", k, err)
 		}
 	}
@@ -172,20 +175,20 @@ func TestSessionNeedsItsKey(t *testing.T) {
 	if _, err := db.Exec(`UPDATE sessions SET last_seen_at = ? WHERE id = ?`, time.Now().Add(-time.Hour).Unix(), SessionID(token)); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _ = LookupSession(ctx, db, token, otherKey)
+	_, _, _ = LookupSession(ctx, db, testLT, token, otherKey)
 	var seen int64
 	_ = db.QueryRow(`SELECT last_seen_at FROM sessions WHERE id = ?`, SessionID(token)).Scan(&seen)
 	if time.Since(time.Unix(seen, 0)) < 30*time.Minute {
 		t.Error("a wrong key kept the session alive")
 	}
-	if s, _, err := LookupSession(ctx, db, token, key); err != nil || time.Since(time.Unix(s.LastSeenAt, 0)) > time.Minute {
+	if s, _, err := LookupSession(ctx, db, testLT, token, key); err != nil || time.Since(time.Unix(s.LastSeenAt, 0)) > time.Minute {
 		t.Fatalf("the right key: %+v %v", s, err)
 	}
 	// Signing out ends the key with the session.
 	if err := DeleteSession(ctx, db, token); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := LookupSession(ctx, db, token, key); !errors.Is(err, ErrSessionInvalid) {
+	if _, _, err := LookupSession(ctx, db, testLT, token, key); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("a deleted session opened: %v", err)
 	}
 }
@@ -196,8 +199,8 @@ func TestTickets(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	u, _ := CreateUser(ctx, db, "admin", goodPassword, "", "admin")
-	token, _, _ := CreateSession(ctx, db, u.ID, "", "")
-	otherToken, _, _ := CreateSession(ctx, db, u.ID, "", "")
+	token, _, _ := CreateSession(ctx, db, testLT, u.ID, "", "")
+	otherToken, _, _ := CreateSession(ctx, db, testLT, u.ID, "", "")
 	id := SessionID(token)
 	target := TicketTarget("/api/v1/files/download", url.Values{"root": {"sites"}, "path": {"a/b.png"}}, "ticket")
 	issue := func() string {
@@ -210,7 +213,7 @@ func TestTickets(t *testing.T) {
 	}
 	refused := func(what, tok, ticket, target string) {
 		t.Helper()
-		if _, _, err := RedeemTicket(ctx, db, tok, ticket, target); !errors.Is(err, ErrSessionInvalid) {
+		if _, _, err := RedeemTicket(ctx, db, testLT, tok, ticket, target); !errors.Is(err, ErrSessionInvalid) {
 			t.Errorf("%s: want ErrSessionInvalid, got %v", what, err)
 		}
 	}
@@ -239,7 +242,7 @@ func TestTickets(t *testing.T) {
 	if stored != 0 {
 		t.Fatal("raw ticket or target found in database")
 	}
-	s, got, err := RedeemTicket(ctx, db, token, ticket, target)
+	s, got, err := RedeemTicket(ctx, db, testLT, token, ticket, target)
 	if err != nil || got.Username != "admin" || s.ID != id {
 		t.Fatalf("redeem: %+v %+v %v", s, got, err)
 	}
@@ -255,7 +258,7 @@ func TestTickets(t *testing.T) {
 	// A request without the cookie is refused before the ticket is looked at.
 	ticket = issue()
 	refused("no cookie", "", ticket, target)
-	if _, _, err := RedeemTicket(ctx, db, token, ticket, target); err != nil {
+	if _, _, err := RedeemTicket(ctx, db, testLT, token, ticket, target); err != nil {
 		t.Errorf("a request without a cookie spent the ticket: %v", err)
 	}
 	refused("no ticket", token, "", target)
@@ -270,7 +273,7 @@ func TestTickets(t *testing.T) {
 
 	// The session's timeouts hold for tickets as for the key.
 	ticket = issue()
-	if _, err := db.Exec(`UPDATE sessions SET last_seen_at = ? WHERE id = ?`, time.Now().Add(-IdleTimeout-time.Minute).Unix(), id); err != nil {
+	if _, err := db.Exec(`UPDATE sessions SET last_seen_at = ? WHERE id = ?`, time.Now().Add(-testLT.Idle-time.Minute).Unix(), id); err != nil {
 		t.Fatal(err)
 	}
 	refused("a ticket of an idle session", token, ticket, target)
@@ -281,7 +284,7 @@ func TestTickets(t *testing.T) {
 		"revocation": func(tok string) error { _, err := DeleteSessionByID(ctx, db, u.ID, SessionID(tok)); return err },
 		"everywhere": func(string) error { return DeleteUserSessions(ctx, db, u.ID) },
 	} {
-		tok, _, _ := CreateSession(ctx, db, u.ID, "", "")
+		tok, _, _ := CreateSession(ctx, db, testLT, u.ID, "", "")
 		ticket, err := IssueTicket(ctx, db, SessionID(tok), target)
 		if err != nil {
 			t.Fatal(err)
@@ -301,7 +304,7 @@ func TestTickets(t *testing.T) {
 	}
 
 	// A session cannot pile tickets up; expired ones make room.
-	tok, _, _ := CreateSession(ctx, db, u.ID, "", "")
+	tok, _, _ := CreateSession(ctx, db, testLT, u.ID, "", "")
 	for range maxTickets {
 		if _, err := IssueTicket(ctx, db, SessionID(tok), target); err != nil {
 			t.Fatal(err)
@@ -316,7 +319,7 @@ func TestTickets(t *testing.T) {
 	if _, err := IssueTicket(ctx, db, SessionID(tok), target); err != nil {
 		t.Fatalf("after the old tickets expired: %v", err)
 	}
-	if err := PurgeExpired(ctx, db); err != nil {
+	if err := PurgeExpired(ctx, db, testLT); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -326,7 +329,7 @@ func TestTicketUsedOnceConcurrently(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	u, _ := CreateUser(ctx, db, "admin", goodPassword, "", "admin")
-	token, _, _ := CreateSession(ctx, db, u.ID, "", "")
+	token, _, _ := CreateSession(ctx, db, testLT, u.ID, "", "")
 	target := TicketTarget("/api/v1/terminal/sessions/abc/ws", nil, "ticket")
 	ticket, err := IssueTicket(ctx, db, SessionID(token), target)
 	if err != nil {
@@ -339,7 +342,7 @@ func TestTicketUsedOnceConcurrently(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, _, err := RedeemTicket(ctx, db, token, ticket, target); err == nil {
+			if _, _, err := RedeemTicket(ctx, db, testLT, token, ticket, target); err == nil {
 				mu.Lock()
 				ok++
 				mu.Unlock()
@@ -492,14 +495,14 @@ func TestDeleteOtherSessionsNeedsASessionToKeep(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	u, _ := CreateUser(ctx, db, "alice", goodPassword, "", "admin")
-	a, _, _ := CreateSession(ctx, db, u.ID, "", "")
-	_, _, _ = CreateSession(ctx, db, u.ID, "", "")
+	a, _, _ := CreateSession(ctx, db, testLT, u.ID, "", "")
+	_, _, _ = CreateSession(ctx, db, testLT, u.ID, "", "")
 	// An API token's request has no session: "keep none" must not mean
 	// "sign out everywhere".
 	if _, err := DeleteOtherSessions(ctx, db, u.ID, ""); err == nil {
 		t.Fatal("an empty session to keep was accepted")
 	}
-	if list, _ := ListSessions(ctx, db, u.ID, ""); len(list) != 2 {
+	if list, _ := ListSessions(ctx, db, testLT, u.ID, ""); len(list) != 2 {
 		t.Fatalf("sessions after a refused call: %d", len(list))
 	}
 	if n, err := DeleteOtherSessions(ctx, db, u.ID, SessionID(a)); err != nil || n != 1 {

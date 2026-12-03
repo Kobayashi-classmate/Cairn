@@ -190,6 +190,8 @@ type env struct {
 	// gate is the entry gate in front of the API, open (no entry path)
 	// unless a test sets one.
 	gate *entry.Gate
+	// settings are the core module's settings.
+	settings *core.Settings
 }
 
 // syncBuffer is a log destination tests read while the server writes.
@@ -262,7 +264,10 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	if err := settings.LoadBranding(context.Background(), db, filepath.Join(dataDir, "branding"), log); err != nil {
 		t.Fatal(err)
 	}
-	authenticate := core.Authenticator(db)
+	if err := settings.LoadSecurity(context.Background(), db, log); err != nil {
+		t.Fatal(err)
+	}
+	authenticate := core.Authenticator(db, settings.Lifetimes)
 	gate := entry.New(box.MACKey(entry.MACPurpose), "", func(r *http.Request) bool {
 		p, err := authenticate(r)
 		return err == nil && p.IsToken()
@@ -277,8 +282,8 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	}
 	certsMod := &certsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, TLS: tlsHolder, Log: log}
 	filesMod := &filesmod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log, DataDir: dataDir}
-	termMod := &terminal.Module{Helper: h, DB: db, Log: log}
-	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log}
+	termMod := &terminal.Module{Helper: h, DB: db, Log: log, Lifetimes: settings.Lifetimes}
+	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log, Lifetimes: settings.Lifetimes}
 	cronMod := &cronmod.Module{Jobs: jobManager, Helper: h, DB: db, Events: bus, Log: log}
 	resolver := &testResolver{}
 	backupsMod := &backupsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, Log: log, DataDir: dataDir, Resolver: resolver}
@@ -329,7 +334,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, tls: tlsHolder, sites: sitesMod,
 		files: filesMod, terminal: termMod, docker: dockerMod, cron: cronMod, backups: backupsMod, firewall: firewallMod, ssh: sshMod, dataDir: dataDir, modules: registry, jobs: jobManager,
-		resolver: resolver, coreLog: coreLog, gate: gate}
+		resolver: resolver, coreLog: coreLog, gate: gate, settings: settings}
 }
 
 // client is one browser tab: its own cookie jar and, once signed in, the

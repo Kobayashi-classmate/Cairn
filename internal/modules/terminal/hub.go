@@ -35,6 +35,9 @@ import (
 type Hub struct {
 	DB  *sql.DB
 	Log *slog.Logger
+	// Lifetimes returns the current session lifetimes (the panel's
+	// security settings): a terminal ends with its browser session.
+	Lifetimes func() auth.Lifetimes
 	// MaxPerUser bounds each account's open terminals.
 	MaxPerUser int
 	// NotFound is the error code of a terminal that is not there (or not
@@ -97,6 +100,22 @@ const (
 	detachedTTL  = 5 * time.Minute
 	reapInterval = 30 * time.Second
 )
+
+// UnitRuntime is how long the unit of a terminal the browser session
+// authSession opens now may run (helperapi.TermRuntime): what is left of
+// the end the session was given at sign-in, which it never outlives, plus
+// a margin; where that end cannot be read, the absolute session lifetime
+// in force plus the margin.
+func (h *Hub) UnitRuntime(ctx context.Context, authSession string) time.Duration {
+	end, err := auth.SessionExpiresAt(ctx, h.DB, authSession)
+	if err == nil {
+		return helperapi.TermRuntime(time.Until(time.Unix(end, 0)))
+	}
+	if !errors.Is(err, auth.ErrSessionInvalid) {
+		h.Log.Warn("terminal: reading its session's end failed; the lifetime in force bounds it", "err", err)
+	}
+	return helperapi.TermRuntime(h.Lifetimes().Absolute)
+}
 
 // Open opens a terminal for the account owner, signed in with the browser
 // session authSession, within the account's limit: start asks the helper
@@ -279,7 +298,7 @@ func (h *Hub) Sweep(ctx context.Context) {
 	}
 	h.mu.Unlock()
 	for _, s := range list {
-		alive, err := auth.SessionAlive(ctx, h.DB, s.AuthSession)
+		alive, err := auth.SessionAlive(ctx, h.DB, h.Lifetimes(), s.AuthSession)
 		if err != nil {
 			h.Log.Warn("terminal: checking its session failed", "err", err)
 			continue
@@ -289,7 +308,7 @@ func (h *Hub) Sweep(ctx context.Context) {
 			continue
 		}
 		if s.Attached() {
-			if err := auth.TouchSession(ctx, h.DB, s.AuthSession); err != nil {
+			if err := auth.TouchSession(ctx, h.DB, h.Lifetimes(), s.AuthSession); err != nil {
 				h.Log.Warn("terminal: touching its session failed", "err", err)
 			}
 		}
@@ -380,7 +399,7 @@ type control struct {
 func (h *Hub) Attach(w http.ResponseWriter, r *http.Request, s *Session) error {
 	// A terminal whose browser session is gone ends now, not at the next
 	// sweep.
-	if alive, err := auth.SessionAlive(r.Context(), h.DB, s.AuthSession); err != nil {
+	if alive, err := auth.SessionAlive(r.Context(), h.DB, h.Lifetimes(), s.AuthSession); err != nil {
 		return err
 	} else if !alive {
 		h.drop(s)

@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
+	"github.com/Kobayashi-classmate/Cairn/internal/auth"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/jobs"
@@ -51,6 +52,9 @@ type Module struct {
 	Helper Helper
 	DB     *sql.DB
 	Log    *slog.Logger
+	// Lifetimes returns the current session lifetimes: a terminal ends
+	// with the browser session that opened it.
+	Lifetimes func() auth.Lifetimes
 
 	hubOnce sync.Once
 	terms   *Hub
@@ -80,7 +84,7 @@ func (m *Module) Routes(r *api.Router) {
 	r.Handle("PUT /api/v1/terminal/settings", m.settings, api.Require(Admin), api.StepUp(), api.Body(settingsRequest{}),
 		doc("Allow root terminals or not"), api.Returns(200, helperapi.AccessSettings{}))
 	r.Handle("GET /api/v1/terminal/sessions", m.list, api.Require(Use), doc("Your terminal sessions"), api.Returns(200, sessionsResponse{}))
-	r.Handle("POST /api/v1/terminal/sessions", m.open, api.Require(Use), api.StepUp(), api.Body(helperapi.TermOpenRequest{}),
+	r.Handle("POST /api/v1/terminal/sessions", m.open, api.Require(Use), api.StepUp(), api.Body(openRequest{}),
 		doc("Open a terminal (attach to it with the WebSocket)"), api.Returns(201, sessionView{}))
 	r.Handle("DELETE /api/v1/terminal/sessions/{id}", m.close, api.Require(Use), doc("Close a terminal"), api.Returns(204, nil))
 	// A browser's WebSocket handshake cannot carry the session key: it
@@ -193,7 +197,7 @@ type termInfo struct {
 // hub keeps the open terminals.
 func (m *Module) hub() *Hub {
 	m.hubOnce.Do(func() {
-		m.terms = &Hub{DB: m.DB, Log: m.Log, MaxPerUser: maxPerUser, NotFound: "terminal.not_found"}
+		m.terms = &Hub{DB: m.DB, Log: m.Log, Lifetimes: m.Lifetimes, MaxPerUser: maxPerUser, NotFound: "terminal.not_found"}
 	})
 	return m.terms
 }
@@ -244,21 +248,36 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request) error {
 	return api.WriteJSON(w, http.StatusOK, resp)
 }
 
+// openRequest opens a terminal (helperapi.TermOpenRequest without what
+// the panel decides itself).
+type openRequest struct {
+	User string `json:"user"`
+	Cols int    `json:"cols"`
+	Rows int    `json:"rows"`
+	// Dir is where the shell starts: an absolute, clean path to a
+	// directory ("" for the user's home).
+	Dir string `json:"dir,omitempty"`
+}
+
 func (m *Module) open(w http.ResponseWriter, r *http.Request) error {
-	var req helperapi.TermOpenRequest
-	if err := api.DecodeJSON(r, &req); err != nil {
+	var body openRequest
+	if err := api.DecodeJSON(r, &body); err != nil {
 		return err
 	}
+	p, ok := api.PrincipalFrom(r.Context())
+	if !ok {
+		return api.ErrForbidden
+	}
+	// The shell's unit may run as long as this browser session can live,
+	// and about an hour more (helperapi.TermRuntime).
+	req := helperapi.TermOpenRequest{User: body.User, Cols: body.Cols, Rows: body.Rows, Dir: body.Dir,
+		MaxRuntime: int64(m.hub().UnitRuntime(r.Context(), p.SessionID) / time.Second)}
 	if err := req.Validate(); err != nil {
 		var he *helperapi.Error
 		if errors.As(err, &he) {
 			return api.NewError(http.StatusBadRequest, he.Code, he.Params)
 		}
 		return err
-	}
-	p, ok := api.PrincipalFrom(r.Context())
-	if !ok {
-		return api.ErrForbidden
 	}
 	// Who the user is, as the helper lists it: only site owners are open to
 	// operators. The helper checks the name against the same list again,

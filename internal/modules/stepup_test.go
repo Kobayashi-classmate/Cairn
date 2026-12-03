@@ -165,7 +165,7 @@ func TestSetupElevatesTheSession(t *testing.T) {
 	r := c.expect(c.do("POST", "/api/v1/setup", map[string]any{"token": token, "username": "admin", "password": pw, "locale": "en"}), 200, "")
 	now := float64(time.Now().Unix())
 	until, _ := r.body["elevatedUntil"].(float64)
-	if until <= now || until > now+auth.ElevationWindow.Seconds()+5 || r.body["stepUpRequired"] != true {
+	if until <= now || until > now+e.settings.Lifetimes().StepUp.Seconds()+5 || r.body["stepUpRequired"] != true {
 		t.Fatalf("setup answer %v", r.body)
 	}
 	if me := c.expect(c.do("GET", "/api/v1/auth/me", nil), 200, ""); me.body["elevatedUntil"] != until {
@@ -200,7 +200,7 @@ func TestStepUpSwitchSurvivesARestart(t *testing.T) {
 	if settings.StepUpRequired() {
 		t.Fatal("restarted panel requires step-up")
 	}
-	router := api.NewRouter(core.Authenticator(e.db), log)
+	router := api.NewRouter(core.Authenticator(e.db, settings.Lifetimes), log)
 	router.SetStepUpRequired(settings.StepUpRequired)
 	registry := module.NewRegistry(e.db)
 	registry.Add(&core.Module{DB: e.db, Settings: settings, Helper: e.helper, Log: log, Modules: registry})

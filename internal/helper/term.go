@@ -215,6 +215,9 @@ func (f *Files) termOpen(ctx context.Context, c helperapi.Caller, req helperapi.
 		Shell: shell, Uid: uint32(e.uid), Gid: uint32(e.gid), Groups: groups, Home: home, Dir: dir, //nolint:gosec // G115: 31-bit ids (parseID).
 		Env:  terminalEnv(home, e.name, shell),
 		Cols: uint16(req.Cols), Rows: uint16(req.Rows), TTYGroup: tty, //nolint:gosec // G115: validated sizes.
+		// The unit outlives the browser session that opens the terminal
+		// by about the margin (helperapi.TermRuntime; range validated).
+		MaxRuntime: time.Duration(req.MaxRuntime) * time.Second,
 	}
 	if systemdRunning() {
 		// Without systemd execx sets a UTF-8 locale itself.

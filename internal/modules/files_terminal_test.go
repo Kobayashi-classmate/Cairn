@@ -260,6 +260,13 @@ func TestTerminalModule(t *testing.T) {
 	sess := admin.expect(admin.do("POST", "/api/v1/terminal/sessions", open), 201, "")
 	id := sess.body["id"].(string)
 	defer shell.Close()
+	// The shell's unit may outlive the session by an hour: 13 hours with
+	// the default lifetimes. The browser cannot set it.
+	if sent := string(e.helper.requests[helperapi.ActionTermOpen]); !strings.Contains(sent, `"maxRuntime":46800`) {
+		t.Fatalf("the helper got %s", sent)
+	}
+	admin.expect(admin.do("POST", "/api/v1/terminal/sessions", map[string]any{"user": "cw-shop", "cols": 80, "rows": 24, "maxRuntime": 60}),
+		400, "request.invalid_json")
 
 	// As a browser does: the handshake carries the cookie and a one-time
 	// ticket, no session key.
@@ -675,7 +682,7 @@ func TestTerminalOpensInAFolder(t *testing.T) {
 	if sess.body["dir"] != "/srv/www/shop/app" || sess.body["home"] != "/srv/www/shop" {
 		t.Fatalf("session %v", sess.body)
 	}
-	if got := e.helper.sent(helperapi.ActionTermOpen); got != `{"user":"cw-shop","cols":80,"rows":24,"dir":"/srv/www/shop/app"}` {
+	if got := e.helper.sent(helperapi.ActionTermOpen); got != `{"user":"cw-shop","cols":80,"rows":24,"dir":"/srv/www/shop/app","maxRuntime":46800}` {
 		t.Fatalf("term.open got %s", got)
 	}
 	if l := admin.expect(admin.do("GET", "/api/v1/terminal/sessions", nil), 200, "").body["sessions"].([]any); len(l) != 1 || l[0].(map[string]any)["dir"] != "/srv/www/shop/app" {

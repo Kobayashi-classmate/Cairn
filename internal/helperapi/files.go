@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // File actions. Every request names a root (one of FileRoots) and a path
@@ -610,6 +611,40 @@ type TermOpenRequest struct {
 	// directory ("" for the user's home). The helper checks the user may
 	// start there (see term.open).
 	Dir string `json:"dir,omitempty"`
+	// MaxRuntime is how many seconds the shell's unit may run at most
+	// (TermRuntime): the panel works it out from the browser session that
+	// opens the terminal, never from what the browser sends.
+	MaxRuntime int64 `json:"maxRuntime"`
+}
+
+// A terminal's unit runs for at most the longest the browser session that
+// opened it can still live, plus TermRuntimeMargin: the panel ends a
+// terminal with its session, so the limit never ends a terminal in use,
+// only a shell that outlived its terminal (one that ignores the hang-up,
+// while the panel could not stop its unit). TermRuntimeMax is the longest
+// absolute session lifetime the panel's setting takes
+// (security.session_absolute, 7 days) plus the margin.
+const (
+	TermRuntimeMargin = time.Hour
+	TermRuntimeMax    = 7*24*time.Hour + TermRuntimeMargin
+)
+
+// TermRuntime is the limit of a terminal's unit (see TermRuntimeMargin)
+// opened by a session that can live left more at most: the time to the
+// end the session was given at sign-in, which it never outlives whatever
+// the setting becomes (or, where that end is not known, the absolute
+// lifetime in force). left is rounded up to a whole hour before the margin
+// is added: the limit is never shorter than left plus the margin and at
+// most an hour longer, it reads as whole hours in systemctl, and for a
+// session signed in less than an hour before under the default lifetime
+// (12 hours) it is 13 hours, as before the lifetime was a setting. It is
+// at least the margin and at most TermRuntimeMax.
+func TermRuntime(left time.Duration) time.Duration {
+	if left < 0 {
+		left = 0
+	}
+	hours := (left + time.Hour - 1) / time.Hour
+	return min(hours*time.Hour+TermRuntimeMargin, TermRuntimeMax)
 }
 
 // Validate implements the helper's request validation hook.
@@ -622,6 +657,9 @@ func (r TermOpenRequest) Validate() error {
 	}
 	if r.Dir != "" && !ValidAbsPath(r.Dir) {
 		return invalid("dir", "abs_dir")
+	}
+	if r.MaxRuntime < int64(TermRuntimeMargin/time.Second) || r.MaxRuntime > int64(TermRuntimeMax/time.Second) {
+		return invalid("maxRuntime", "range")
 	}
 	return nil
 }

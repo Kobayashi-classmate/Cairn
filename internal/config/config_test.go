@@ -9,7 +9,18 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Kobayashi-classmate/Cairn/internal/secset"
 )
+
+// The entry's default lifetime is a sign-in's default lifetime.
+func TestDefaultEntryHoursFollowTheSessionDefault(t *testing.T) {
+	r := secset.Panel()
+	if got := r.Duration(secset.SessionAbsolute); got != DefaultEntryHours*time.Hour {
+		t.Fatalf("sessions last %v by default, the entry %dh", got, DefaultEntryHours)
+	}
+}
 
 func TestEntryRules(t *testing.T) {
 	for value, rule := range map[string]string{

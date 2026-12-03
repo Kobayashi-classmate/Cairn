@@ -58,6 +58,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/notify"
 	"github.com/Kobayashi-classmate/Cairn/internal/platform"
 	"github.com/Kobayashi-classmate/Cairn/internal/secrets"
+	"github.com/Kobayashi-classmate/Cairn/internal/secset"
 	"github.com/Kobayashi-classmate/Cairn/internal/store"
 	"github.com/Kobayashi-classmate/Cairn/internal/tlsutil"
 	"github.com/Kobayashi-classmate/Cairn/internal/ui"
@@ -133,6 +134,22 @@ func run(cfgPath string, log *slog.Logger) error {
 	}
 	go jobManager.RunPruner(ctx)
 
+	// The panel's settings come first: the security settings among them
+	// give the session lifetimes every module that checks sessions uses.
+	settings := core.NewSettings(cfg.UI.DefaultLocale)
+	if err := settings.LoadStepUp(ctx, db); err != nil {
+		return err
+	}
+	if err := settings.LoadBranding(ctx, db, filepath.Join(cfg.Paths.DataDir, "branding"), log); err != nil {
+		return err
+	}
+	if err := settings.LoadSecurity(ctx, db, log); err != nil {
+		return err
+	}
+	// What cairn security defaults changed in the database reaches the
+	// running panel with the next read.
+	go settings.WatchSecurity(ctx, db, secset.Reload, bus, log)
+
 	plat := detectPlatform(log)
 	cloudMod := &cloudsvc.Module{
 		DB: db, Helper: helper, Events: bus, Settings: cloudsvc.NewSettings(cfg.Cloud), Log: log,
@@ -144,9 +161,9 @@ func run(cfgPath string, log *slog.Logger) error {
 	go certsMod.Run(ctx)
 	filesMod := &files.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log, DataDir: cfg.Paths.DataDir}
 	go filesMod.Run(ctx)
-	termMod := &terminal.Module{Helper: helper, DB: db, Log: log}
+	termMod := &terminal.Module{Helper: helper, DB: db, Log: log, Lifetimes: settings.Lifetimes}
 	go termMod.Run(ctx)
-	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log}
+	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log, Lifetimes: settings.Lifetimes}
 	go dockerMod.Run(ctx)
 	cronMod := &cron.Module{Jobs: jobManager, Helper: helper, DB: db, Events: bus, Log: log}
 	if err := cronMod.Recover(ctx); err != nil {
@@ -167,18 +184,11 @@ func run(cfgPath string, log *slog.Logger) error {
 	sshMod := &sshmod.Module{Jobs: jobManager, Helper: helper, DB: db, Events: bus, Log: log}
 	go sshMod.Run(ctx)
 
-	settings := core.NewSettings(cfg.UI.DefaultLocale)
-	if err := settings.LoadStepUp(ctx, db); err != nil {
-		return err
-	}
-	if err := settings.LoadBranding(ctx, db, filepath.Join(cfg.Paths.DataDir, "branding"), log); err != nil {
-		return err
-	}
 	// Messages start with the panel's title; the notifier sends nothing
 	// before it runs, and queued events wait in the outbox.
 	notifier.Panel = func() string { return settings.Branding().Title }
 	go notifier.Run(ctx)
-	authenticate := core.Authenticator(db)
+	authenticate := core.Authenticator(db, settings.Lifetimes)
 	// The secret entry path: without it, only API tokens get past the
 	// gate; behind it, Basic Auth when it is on. The gate follows the
 	// config file, so that cairn reset-entry, cairn entry-hours and cairn
@@ -249,7 +259,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 
-	go purgeSessions(ctx, db, log)
+	go purgeSessions(ctx, db, settings.Lifetimes, log)
 	// The database stays open until the requests in flight have ended:
 	// ListenAndServeTLS returns as soon as Shutdown begins, and the deferred
 	// Close would cut off what they still write (an update request records
@@ -326,8 +336,9 @@ func detectPlatform(log *slog.Logger) platformInfo {
 	return info
 }
 
-// purgeSessions deletes expired sessions once an hour.
-func purgeSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
+// purgeSessions deletes expired sessions once an hour, by the lifetimes
+// in force then.
+func purgeSessions(ctx context.Context, db *sql.DB, lifetimes func() auth.Lifetimes, log *slog.Logger) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
@@ -335,7 +346,7 @@ func purgeSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := auth.PurgeExpired(ctx, db); err != nil {
+			if err := auth.PurgeExpired(ctx, db, lifetimes()); err != nil {
 				log.Warn("purging expired sessions failed", "err", err)
 			}
 		}

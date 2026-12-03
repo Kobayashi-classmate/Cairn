@@ -87,7 +87,7 @@ func IssueTicket(ctx context.Context, db *sql.DB, sessionID, target string) (str
 // and returns the session and user, as LookupSession does with the session
 // key. The ticket is spent first, in one statement, so it is used at most
 // once however the rest goes: wrong session, wrong target, too late.
-func RedeemTicket(ctx context.Context, q queryer, token, ticket, target string) (*Session, *User, error) {
+func RedeemTicket(ctx context.Context, q queryer, lt Lifetimes, token, ticket, target string) (*Session, *User, error) {
 	if token == "" || len(token) > 128 || ticket == "" || len(ticket) > 128 {
 		return nil, nil, ErrSessionInvalid
 	}
@@ -104,5 +104,5 @@ func RedeemTicket(ctx context.Context, q queryer, token, ticket, target string) 
 	if time.Now().Unix() > expires || !sameHash(sessionID, hashToken(token)) || !sameHash(targetHash, hashToken(target)) {
 		return nil, nil, ErrSessionInvalid
 	}
-	return liveSession(ctx, q, sessionID, func(*Session) bool { return true })
+	return liveSession(ctx, q, lt, sessionID, func(*Session) bool { return true })
 }

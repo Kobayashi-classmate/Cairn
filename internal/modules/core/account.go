@@ -124,7 +124,7 @@ type sessionsResponse struct {
 
 func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) error {
 	p, _ := api.PrincipalFrom(r.Context())
-	list, err := auth.ListSessions(r.Context(), m.DB, p.UserID, p.SessionID)
+	list, err := auth.ListSessions(r.Context(), m.DB, m.Settings.Lifetimes(), p.UserID, p.SessionID)
 	if err != nil {
 		return err
 	}

@@ -122,8 +122,9 @@ func ValidBasicAuth(user, hash string) bool {
 }
 
 // How long the entry path lets a browser in (Security.EntryHours). The
-// default is the longest a sign-in lasts (internal/auth: AbsoluteTimeout),
-// so that a browser opens the entry path again for every new session.
+// default is how long a sign-in lasts by default (the default of the
+// security setting security.session_absolute, internal/secset), so that
+// a browser opens the entry path again for every new session.
 const (
 	EntryHoursMin     = 1
 	EntryHoursMax     = 30 * 24

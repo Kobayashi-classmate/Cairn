@@ -165,7 +165,7 @@ func TestTerminalStartsInADirectory(t *testing.T) {
 	// looked at.
 	for _, dir := range []string{"srv/www/shop", "/srv/www/shop/", "/srv/www/shop/../blog", "/srv/./www/shop", "//srv/www/shop", "/srv/www/shop\x00", "/" + strings.Repeat("a/", 2100) + "a"} {
 		started = nil
-		if _, err := call[helperapi.TermSession](t, e.r, helperapi.ActionTermOpen, helperapi.TermOpenRequest{User: "cw-shop", Cols: 80, Rows: 24, Dir: dir}); errCode(err) != "validation.invalid" {
+		if _, err := call[helperapi.TermSession](t, e.r, helperapi.ActionTermOpen, helperapi.TermOpenRequest{User: "cw-shop", Cols: 80, Rows: 24, Dir: dir, MaxRuntime: 46800}); errCode(err) != "validation.invalid" {
 			t.Errorf("%q: %v", dir, err)
 		}
 		if started != nil {

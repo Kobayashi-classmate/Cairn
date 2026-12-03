@@ -32,11 +32,13 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/module"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/modutil"
 	"github.com/Kobayashi-classmate/Cairn/internal/secrets"
+	"github.com/Kobayashi-classmate/Cairn/internal/secset"
 )
 
 // Settings holds runtime-adjustable panel settings: the default language
-// from the config file, and the step-up switch and the branding from the
-// database (see LoadStepUp and LoadBranding).
+// from the config file, and the step-up switch, the branding and the
+// security settings from the database (see LoadStepUp, LoadBranding and
+// LoadSecurity).
 type Settings struct {
 	mu            sync.RWMutex
 	defaultLocale string
@@ -48,11 +50,18 @@ type Settings struct {
 
 	// brand caches the branding (branding.go).
 	brand brandState
+
+	// security is the registry of the security settings (security.go);
+	// securityIgnored the stored values its last read ignored (under mu),
+	// securityLog registers the log of changes once.
+	security        *secset.Registry
+	securityIgnored []string
+	securityLog     sync.Once
 }
 
 // NewSettings returns settings initialized from the config.
 func NewSettings(defaultLocale string) *Settings {
-	s := &Settings{defaultLocale: defaultLocale}
+	s := &Settings{defaultLocale: defaultLocale, security: secset.Panel()}
 	s.brand.stored.Card = defaultCard
 	return s
 }
@@ -163,6 +172,13 @@ func (m *Module) Routes(r *api.Router) {
 	r.Handle("PUT /api/v1/settings/step-up", m.setStepUp, api.Require(authz.SettingsManage), api.StepUp(),
 		settingsDoc("Turn re-authentication for sensitive operations on or off (API tokens stay refused on step-up routes)"),
 		api.Body(stepUpBody{}), api.Returns(200, stepUpResponse{}))
+	r.Handle("GET /api/v1/settings/security", m.getSecurity, api.Require(authz.SettingsRead),
+		settingsDoc("The security settings (session timeouts, re-authentication): each one's value, default and range; durations in seconds"),
+		api.Returns(200, securityResponse{}))
+	r.Handle("PUT /api/v1/settings/security", m.setSecurity, api.Require(authz.SettingsManage), api.StepUp(),
+		settingsDoc("Change security settings, all or none: a whole number of seconds for a duration, a boolean for a switch, "+
+			"a string for a choice, null for the default (API tokens are refused)"),
+		api.Body(securityBody{}), api.Returns(200, securityResponse{}))
 	m.brandingRoutes(r, settingsDoc)
 
 	r.Handle("GET /api/v1/settings/entry", m.getEntry, api.Require(authz.SettingsManage), account,
@@ -216,7 +232,9 @@ type loginResponse struct {
 // tickets, a one-time ticket in the address may stand in for the key.
 // Whatever is missing or wrong, the answer says nothing about the other
 // half.
-func Authenticator(db *sql.DB) api.Authenticator {
+//
+// lifetimes gives the session lifetimes in force (Settings.Lifetimes).
+func Authenticator(db *sql.DB, lifetimes func() auth.Lifetimes) api.Authenticator {
 	return func(r *http.Request) (*api.Principal, error) {
 		if api.IsBearer(r) {
 			return tokenPrincipal(r, db)
@@ -234,9 +252,9 @@ func Authenticator(db *sql.DB) api.Authenticator {
 		}
 		switch {
 		case key != "":
-			s, u, err = auth.LookupSession(r.Context(), db, c.Value, key)
+			s, u, err = auth.LookupSession(r.Context(), db, lifetimes(), c.Value, key)
 		case ticket != "":
-			s, u, err = auth.RedeemTicket(r.Context(), db, c.Value, ticket, auth.TicketTarget(r.URL.Path, r.URL.Query(), api.TicketParam))
+			s, u, err = auth.RedeemTicket(r.Context(), db, lifetimes(), c.Value, ticket, auth.TicketTarget(r.URL.Path, r.URL.Query(), api.TicketParam))
 		default:
 			return nil, api.ErrUnauthenticated
 		}
@@ -818,7 +836,7 @@ func (m *Module) elevate(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return modutil.MapError(err, nil)
 	}
-	until, err := auth.Elevate(ctx, m.DB, p.SessionID)
+	until, err := auth.Elevate(ctx, m.DB, m.Settings.Lifetimes(), p.SessionID)
 	if err != nil {
 		return err
 	}
@@ -833,7 +851,8 @@ func (m *Module) elevate(w http.ResponseWriter, r *http.Request) error {
 // body the session key that every later request has to send with it. With
 // elevated, the session starts re-authenticated (first-run setup).
 func (m *Module) signIn(w http.ResponseWriter, r *http.Request, u *auth.User, elevated bool) error {
-	token, key, err := auth.CreateSession(r.Context(), m.DB, u.ID, api.ClientIP(r), r.UserAgent())
+	lt := m.Settings.Lifetimes()
+	token, key, err := auth.CreateSession(r.Context(), m.DB, lt, u.ID, api.ClientIP(r), r.UserAgent())
 	if err != nil {
 		return err
 	}
@@ -842,14 +861,15 @@ func (m *Module) signIn(w http.ResponseWriter, r *http.Request, u *auth.User, el
 	}
 	var until int64
 	if elevated {
-		if until, err = auth.Elevate(r.Context(), m.DB, auth.SessionID(token)); err != nil {
+		if until, err = auth.Elevate(r.Context(), m.DB, lt, auth.SessionID(token)); err != nil {
 			return err
 		}
 	}
 	resp := sessionResponse{userResponse: userBody(u), SessionKey: key, stepUpState: m.stepUpOf(until)}
+	// The cookie lasts as long as the session was given.
 	http.SetCookie(w, &http.Cookie{
 		Name: auth.CookieName, Value: token, Path: "/",
-		MaxAge: int(auth.AbsoluteTimeout / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		MaxAge: int(lt.Absolute / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 	// The browser came in through the entry path: its access through it
 	// starts anew with the session, so that it does not run out midway.
