@@ -90,6 +90,7 @@ curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0
 | 换了浏览器不接受的面板证书后打不开页面 | `sudo cairn reset-panel-cert` |
 | Basic Auth 的密码 | `sudo cairn basic-auth off` |
 | 被防火墙挡在外面的面板或 SSH | `sudo cairn-helper firewall panel-open`、`sudo cairn-helper firewall ssh-open` |
+| 被入侵防御封禁的自己的地址（登录失败后，从你的网络连不上 SSH 或面板）；在控制台或从别的网络操作 | `sudo cairn guard unban --all`（或 `sudo cairn guard off`） |
 
 `cairn -h` 列出所有命令，`cairn <命令> -h` 列出该命令的参数。
 

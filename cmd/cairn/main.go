@@ -46,6 +46,8 @@ Commands:
   entry-hours       set how many hours a browser keeps access through the entry path
   basic-auth        show whether browsers are asked for a Basic Auth user name and password
                     behind the entry path (status, the default), or stop asking them (off)
+  guard             intrusion prevention: show whether it is on and the addresses it bans (status,
+                    the default), lift bans (unban ADDRESS, unban --all) or switch it off (off)
 
 Run "cairn <command> -h" for the flags of a command.
 `
@@ -135,6 +137,31 @@ func main() {
 			} else {
 				app.basicAuthStatus()
 			}
+		}
+	case "guard":
+		// The action comes first, then for unban the address:
+		// cairn guard unban ADDRESS [flags], cairn guard unban --all.
+		var cmd guardCommand
+		var rest []string
+		cmd.action, cmd.address, rest = splitGuardArgs(args)
+		if cmd.action != "status" && cmd.action != "unban" && cmd.action != "off" {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		var fset *flag.FlagSet
+		app, err = newCLI("guard "+cmd.action, rest, func(f *flag.FlagSet) {
+			fset = f
+			if cmd.action == "unban" {
+				f.BoolVar(&cmd.all, "all", false, "lift every ban")
+			}
+		})
+		if err == nil {
+			var ok bool
+			if cmd, ok = checkGuardCommand(cmd, fset.Args()); !ok {
+				fmt.Fprint(os.Stderr, usage)
+				os.Exit(2)
+			}
+			err = app.guard(cmd)
 		}
 	case "help", "-h", "--help":
 		fmt.Print(usage)

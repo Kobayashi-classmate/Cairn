@@ -90,6 +90,7 @@ Lost access? On the server's console:
 | The page, after a panel certificate browsers refuse | `sudo cairn reset-panel-cert` |
 | The Basic Auth password | `sudo cairn basic-auth off` |
 | The panel or SSH behind the firewall | `sudo cairn-helper firewall panel-open`, `sudo cairn-helper firewall ssh-open` |
+| Your address, blocked by intrusion prevention (SSH or the panel stopped answering from your network after failed sign-ins); from the console or another network | `sudo cairn guard unban --all` (or `sudo cairn guard off`) |
 
 `cairn -h` lists every command, and `cairn <command> -h` its flags.
 
