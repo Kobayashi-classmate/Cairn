@@ -19,6 +19,16 @@
   "allUnits": "All units",
   "clearUnit": "Show all units",
   "filterUnit": "Show only {unit}",
+  "category": "Category",
+  "allGroups": "All categories",
+  "group": {
+    "panel": "Panel",
+    "sites": "Websites",
+    "databases": "Databases and caches",
+    "docker": "Docker",
+    "ssh": "SSH",
+    "system": "System"
+  },
   "minimumLevel": "Minimum level",
   "allPriorities": "All levels",
   "priorityAtLeast": "{level} and more severe",

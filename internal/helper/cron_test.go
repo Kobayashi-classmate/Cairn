@@ -365,6 +365,78 @@ func TestJournalForReaders(t *testing.T) {
 	if _, err := call[helperapi.Units](t, e.r, helperapi.ActionLogUnitsAll, helperapi.Empty{}); err != nil || !e.f.ran("query systemctl list-units --type=service --all") {
 		t.Fatalf("all units: %v %v", err, e.f.cmds)
 	}
+
+	// Groups of services. Readers: the readable units in the group, or the
+	// one asked for if it is in the group; none, and no journalctl, else.
+	for _, c := range []struct {
+		req  helperapi.JournalRequest
+		args string // the --unit arguments; "" for no journalctl run
+	}{
+		{helperapi.JournalRequest{Group: "sites"}, " --unit=cairn-app-node.service --unit=php8.4-fpm.service"},
+		{helperapi.JournalRequest{Group: "panel"}, " --unit=cairn-web.service"},
+		{helperapi.JournalRequest{Group: "system"}, " --unit=cairn-cron-t1000000000000aa.service" +
+			" --unit=cairn-cron-t5000000000000aa.service --unit=cairn-cron-t6000000000000aa.service"},
+		{helperapi.JournalRequest{Group: "sites", Unit: "php8.4-fpm.service"}, " --unit=php8.4-fpm.service"},
+		{helperapi.JournalRequest{Group: "ssh"}, ""},
+		{helperapi.JournalRequest{Group: "panel", Unit: "php8.4-fpm.service"}, ""},
+	} {
+		before := len(journalRuns())
+		j, err := call[helperapi.Journal](t, e.r, helperapi.ActionLogJournal, c.req)
+		if err != nil {
+			t.Fatalf("%+v: %v", c.req, err)
+		}
+		runs := journalRuns()[before:]
+		if c.args == "" {
+			if len(runs) != 0 || len(j.Entries) != 0 {
+				t.Fatalf("%+v read the journal: %v %+v", c.req, runs, j)
+			}
+			continue
+		}
+		if len(runs) != 1 || !strings.HasSuffix(runs[0], " --lines=200"+c.args) {
+			t.Fatalf("%+v: journalctl arguments %v, want %q", c.req, runs, c.args)
+		}
+	}
+	// A unit outside the readable ones is refused, group or not.
+	if _, err := call[helperapi.Journal](t, e.r, helperapi.ActionLogJournal, helperapi.JournalRequest{Group: "ssh", Unit: "ssh.service"}); errCode(err) != helperapi.CodeLogUnitNotAllowed {
+		t.Fatalf("ssh.service in the ssh group: %v", err)
+	}
+	// Administrators: the group's names and patterns, which journalctl
+	// matches against the units in the journal.
+	before := len(journalRuns())
+	if _, err := call[helperapi.Journal](t, e.r, helperapi.ActionLogJournalAll, helperapi.JournalRequest{Group: "databases"}); err != nil {
+		t.Fatal(err)
+	}
+	if runs := journalRuns()[before:]; len(runs) != 1 ||
+		!strings.HasSuffix(runs[0], " --lines=200 --unit="+strings.Join(helperapi.JournalGroupUnits("databases"), " --unit=")) ||
+		!strings.Contains(runs[0], " --unit=postgresql@*.service ") {
+		t.Fatalf("journalctl arguments: %v", runs)
+	}
+	for _, c := range []struct {
+		req  helperapi.JournalRequest
+		args string
+	}{
+		{helperapi.JournalRequest{Group: "ssh", Unit: "sshd.service"}, " --unit=sshd.service"},
+		{helperapi.JournalRequest{Group: "docker", Unit: "sshd.service"}, ""},
+	} {
+		before := len(journalRuns())
+		if _, err := call[helperapi.Journal](t, e.r, helperapi.ActionLogJournalAll, c.req); err != nil {
+			t.Fatal(err)
+		}
+		runs := journalRuns()[before:]
+		if (c.args == "" && len(runs) != 0) || (c.args != "" && (len(runs) != 1 || !strings.HasSuffix(runs[0], c.args))) {
+			t.Fatalf("%+v: journalctl arguments %v", c.req, runs)
+		}
+	}
+	// A group the panel does not know is refused before anything is read.
+	before = len(journalRuns())
+	for _, action := range []string{helperapi.ActionLogJournal, helperapi.ActionLogJournalAll} {
+		if _, err := call[helperapi.Journal](t, e.r, action, helperapi.JournalRequest{Group: "ssh*"}); errCode(err) != "validation.invalid" {
+			t.Fatalf("%s: an unknown group: %v", action, err)
+		}
+	}
+	if len(journalRuns()) != before {
+		t.Fatal("the journal was read for an unknown group")
+	}
 }
 
 // A run's output is read only for a run of the task named, from that

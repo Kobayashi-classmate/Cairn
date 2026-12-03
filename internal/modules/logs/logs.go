@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package logs is the system journal browser: journalctl, through the
-// root helper, with filters by unit, priority, time and text, and a cursor
-// to follow new entries. Readers of logs see the units of the panel, the
-// installed software, app sites and the tasks that are not kept for
-// administrators; administrators see the whole journal, which also holds
-// what root's tasks print, sudo's command lines and SSH sign-ins.
+// root helper, with filters by unit, group of services, priority, time and
+// text, and a cursor to follow new entries. Readers of logs see the units
+// of the panel, the installed software, app sites and the tasks that are
+// not kept for administrators; administrators see the whole journal, which
+// also holds what root's tasks print, sudo's command lines and SSH
+// sign-ins.
 package logs
 
 import (
@@ -58,9 +59,44 @@ func (m *Module) Info() module.Info {
 func (m *Module) Routes(r *api.Router) {
 	doc := func(s string) api.RouteOption { return api.Doc("logs", s) }
 	r.Handle("GET /api/v1/logs/journal", m.journal, api.Require(Read),
-		doc("Journal entries: ?unit=&priority=0-7&since=&until=&grep=&boot=true&limit=; ?after=<cursor> follows. "+
+		doc("Journal entries: ?unit=&group=&priority=0-7&since=&until=&grep=&boot=true&limit=; ?after=<cursor> follows. "+
+			"group is one of the groups /logs/units lists (with a unit, the unit if it is in the group). "+
 			"Without logs.system only the units /logs/units lists, all of them when no unit is given"), api.Returns(200, helperapi.Journal{}))
-	r.Handle("GET /api/v1/logs/units", m.units, api.Require(Read), doc("Service units, for the unit filter: those the caller may read"), api.Returns(200, helperapi.Units{}))
+	r.Handle("GET /api/v1/logs/units", m.units, api.Require(Read),
+		doc("Service units, for the unit filter: those the caller may read; and the groups of services (the category filter) that hold any of them, with their label keys"),
+		api.Returns(200, unitsResponse{}))
+}
+
+// unitsResponse lists the units the caller may filter by, and the journal
+// groups (helperapi.JournalGroups) that hold any of them, in menu order,
+// each with those units. The UI offers the groups as they come.
+type unitsResponse struct {
+	Units  []string       `json:"units"`
+	Groups []journalGroup `json:"groups"`
+}
+
+type journalGroup struct {
+	ID string `json:"id"`
+	// LabelKey is the UI text that names the group ("logs.group.sites").
+	LabelKey string   `json:"labelKey"`
+	Units    []string `json:"units"`
+}
+
+// groupsOf sorts units into the journal groups; groups without any are left out.
+func groupsOf(units []string) []journalGroup {
+	out := []journalGroup{}
+	for _, group := range helperapi.JournalGroups() {
+		g := journalGroup{ID: group.ID, LabelKey: group.LabelKey, Units: []string{}}
+		for _, u := range units {
+			if helperapi.InJournalGroup(group.ID, u) {
+				g.Units = append(g.Units, u)
+			}
+		}
+		if len(g.Units) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // whole reports whether the caller reads the whole journal.
@@ -93,7 +129,7 @@ func (m *Module) call(r *http.Request, action string, req, resp any) error {
 
 func (m *Module) journal(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	req := helperapi.JournalRequest{Unit: q.Get("unit"), Since: q.Get("since"), Until: q.Get("until"), Grep: q.Get("grep"),
+	req := helperapi.JournalRequest{Unit: q.Get("unit"), Group: q.Get("group"), Since: q.Get("since"), Until: q.Get("until"), Grep: q.Get("grep"),
 		Boot: q.Get("boot") == "true", After: q.Get("after")}
 	for field, dst := range map[string]*int{"priority": &req.Priority, "limit": &req.Limit} {
 		if v := q.Get(field); v != "" {
@@ -130,10 +166,11 @@ func (m *Module) units(w http.ResponseWriter, r *http.Request) error {
 	if whole(r) {
 		action = helperapi.ActionLogUnitsAll
 	}
-	var resp helperapi.Units
-	if err := m.call(r, action, nil, &resp); err != nil {
+	var units helperapi.Units
+	if err := m.call(r, action, nil, &units); err != nil {
 		return err
 	}
+	resp := unitsResponse{Units: units.Units, Groups: groupsOf(units.Units)}
 	if resp.Units == nil {
 		resp.Units = []string{}
 	}

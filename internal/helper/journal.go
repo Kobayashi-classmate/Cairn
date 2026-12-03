@@ -59,7 +59,7 @@ func RegisterLogs(r *Registry, l *Logs) {
 		return out, nil
 	})
 	Register(r, helperapi.ActionLogJournalAll, func(ctx context.Context, _ helperapi.Caller, req helperapi.JournalRequest) (helperapi.Journal, error) {
-		return readJournal(ctx, l.Root, req, nil)
+		return readJournal(ctx, l.Root, req, groupUnits(req))
 	})
 	Register(r, helperapi.ActionLogUnitsAll, func(ctx context.Context, _ helperapi.Caller, _ helperapi.Empty) (helperapi.Units, error) {
 		return listUnits(ctx), nil
@@ -67,7 +67,8 @@ func RegisterLogs(r *Registry, l *Logs) {
 }
 
 // journal reads the readable units' entries: of the one the request names,
-// which must be one of them, or of them all.
+// which must be one of them, or of them all; with a group, only those in
+// the group.
 func (l *Logs) journal(ctx context.Context, _ helperapi.Caller, req helperapi.JournalRequest) (helperapi.Journal, error) {
 	units := l.readable(ctx)
 	if req.Unit != "" {
@@ -76,7 +77,26 @@ func (l *Logs) journal(ctx context.Context, _ helperapi.Caller, req helperapi.Jo
 		}
 		units = []string{req.Unit}
 	}
+	if req.Group != "" {
+		// readable's list is shared: filter a copy.
+		units = slices.DeleteFunc(slices.Clone(units), func(u string) bool { return !helperapi.InJournalGroup(req.Group, u) })
+	}
 	return readJournal(ctx, l.Root, req, units)
+}
+
+// groupUnits is what a request reads of the whole journal: nil (all of it,
+// or the unit asked for) without a group; else the group's units and
+// patterns, or the unit asked for if it belongs to the group, or nothing.
+func groupUnits(req helperapi.JournalRequest) []string {
+	switch {
+	case req.Group == "":
+		return nil
+	case req.Unit == "":
+		return helperapi.JournalGroupUnits(req.Group)
+	case helperapi.InJournalGroup(req.Group, req.Unit):
+		return []string{req.Unit}
+	}
+	return []string{}
 }
 
 // readable lists the units whose messages are for every reader of logs:
@@ -167,8 +187,8 @@ func journalField(raw json.RawMessage) string {
 }
 
 // readJournal reads the journal for req; units, when not nil, are the
-// units it reads (any of them, req.Unit among them), else the whole
-// journal or req.Unit's part.
+// units (or a journal group's patterns) it reads, any of them, req.Unit
+// among them; else the whole journal or req.Unit's part.
 func readJournal(ctx context.Context, root string, req helperapi.JournalRequest, units []string) (helperapi.Journal, error) {
 	out := helperapi.Journal{Entries: []helperapi.JournalEntry{}}
 	if !hasJournal(root) {
@@ -197,8 +217,9 @@ func readJournal(ctx context.Context, root string, req helperapi.JournalRequest,
 	}
 	switch {
 	case units != nil:
-		// journalctl takes each --unit as an alternative. Names are never
-		// patterns: ValidUnitName has no glob characters.
+		// journalctl takes each --unit as an alternative. A request's unit
+		// names are never patterns (ValidUnitName has no glob characters):
+		// patterns only come from the fixed journal groups.
 		for _, u := range units {
 			args = append(args, "--unit="+u)
 		}

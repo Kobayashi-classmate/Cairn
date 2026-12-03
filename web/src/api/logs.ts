@@ -2,7 +2,9 @@
 //
 // The system journal, read through journalctl on the server: the whole of
 // it with `logs.system`, else (`logs.read`) the units `fetchUnits` lists,
-// all of them when no unit is asked for.
+// all of them when no unit is asked for. Groups of services (the category
+// filter) are defined by the server, which lists those that hold any of
+// the units, with the key of their name.
 import { api } from './client'
 
 export interface JournalEntry {
@@ -24,6 +26,8 @@ export interface Journal {
 
 export interface JournalQuery {
   unit?: string
+  /** A group of services that `fetchUnits` lists ("sites"). */
+  group?: string
   /** 1–7: this level and more severe; absent: all. */
   priority?: number
   /** journalctl forms: "today", "-1h", "2026-11-16 10:00". */
@@ -50,6 +54,22 @@ export function fetchJournal(query: JournalQuery, signal?: AbortSignal): Promise
   return api.get<Journal>(`/logs/journal?${params.toString()}`, { signal })
 }
 
-export async function fetchUnits(signal?: AbortSignal): Promise<string[]> {
-  return (await api.get<{ units: string[] }>('/logs/units', { signal })).units
+/** A group of services, with the listed units in it. */
+export interface JournalGroup {
+  /** Kept in the address (?group=), sent back as `group`. */
+  id: string
+  /** The i18n key of its name ("logs.group.sites"). */
+  labelKey: string
+  units: string[]
+}
+
+export interface JournalUnits {
+  units: string[]
+  /** In menu order; groups without any of the units are left out. */
+  groups: JournalGroup[]
+}
+
+export async function fetchUnits(signal?: AbortSignal): Promise<JournalUnits> {
+  const list = await api.get<Partial<JournalUnits>>('/logs/units', { signal })
+  return { units: list.units ?? [], groups: list.groups ?? [] }
 }

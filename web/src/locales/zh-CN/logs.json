@@ -19,6 +19,16 @@
   "allUnits": "所有单元",
   "clearUnit": "显示所有单元",
   "filterUnit": "只看 {unit}",
+  "category": "类别",
+  "allGroups": "全部类别",
+  "group": {
+    "panel": "面板",
+    "sites": "网站",
+    "databases": "数据库与缓存",
+    "docker": "Docker",
+    "ssh": "SSH",
+    "system": "系统"
+  },
   "minimumLevel": "最低级别",
   "allPriorities": "所有级别",
   "priorityAtLeast": "{level}及更严重",

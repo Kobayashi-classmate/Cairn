@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The system journal on the Logs page: its filters as they are kept in the
-// address (`?unit=nginx.service&priority=4&since=-1h&grep=…&boot=1&limit=500`),
+// address (`?group=sites&unit=nginx.service&priority=4&since=-1h&grep=…&boot=1&limit=500`),
 // so other pages can link to a unit's messages, and how entries are shown.
 import type { LocationQuery } from 'vue-router'
 import { JOURNAL_MAX, JOURNAL_TIME, type JournalEntry, type JournalQuery } from '@/api/logs'
@@ -17,6 +17,8 @@ export const DEFAULT_LIMIT = 200
 export const GREP_MAX_BYTES = 200
 
 export interface JournalFilters {
+  /** The id of a group of services; the server defines them (GET /logs/units). */
+  group: string
   unit: string
   /** "" for every level. */
   priority: string
@@ -28,7 +30,10 @@ export interface JournalFilters {
 }
 
 /** Address parameters of the filters. */
-export const FILTER_QUERY = ['unit', 'priority', 'since', 'until', 'grep', 'boot', 'limit'] as const
+export const FILTER_QUERY = ['group', 'unit', 'priority', 'since', 'until', 'grep', 'boot', 'limit'] as const
+
+/** What a group id looks like; the server refuses those it does not define. */
+const GROUP_ID = /^[a-z]{1,20}$/
 
 function text(query: LocationQuery, name: string): string {
   const value = query[name]
@@ -40,7 +45,9 @@ export function filtersFrom(query: LocationQuery): JournalFilters {
   const priority = text(query, 'priority')
   const limit = Number.parseInt(text(query, 'limit'), 10)
   const time = (value: string) => (JOURNAL_TIME.test(value) ? value : '')
+  const group = text(query, 'group')
   return {
+    group: GROUP_ID.test(group) ? group : '',
     unit: text(query, 'unit').slice(0, 256),
     priority: (PRIORITIES as readonly number[]).includes(Number(priority)) ? priority : '',
     since: time(text(query, 'since')),
@@ -55,6 +62,7 @@ export function filtersFrom(query: LocationQuery): JournalFilters {
 export function filtersQuery(filters: JournalFilters, base: LocationQuery): LocationQuery {
   const query: LocationQuery = { ...base }
   for (const name of FILTER_QUERY) delete query[name]
+  if (filters.group) query.group = filters.group
   if (filters.unit) query.unit = filters.unit
   if (filters.priority) query.priority = filters.priority
   if (filters.since) query.since = filters.since
@@ -73,6 +81,7 @@ export function unitName(name: string): string {
 /** The request for the filters. */
 export function journalQuery(filters: JournalFilters): JournalQuery {
   return {
+    group: filters.group || undefined,
     unit: filters.unit ? unitName(filters.unit) : undefined,
     priority: filters.priority ? Number(filters.priority) : undefined,
     since: filters.since || undefined,

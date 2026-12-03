@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -434,7 +435,23 @@ func TestLogsModule(t *testing.T) {
 	}
 	admin.expect(admin.do("GET", "/api/v1/logs/journal?unit=x%3Brm.service", nil), 400, "validation.invalid")
 	admin.expect(admin.do("GET", "/api/v1/logs/journal?priority=9", nil), 400, "validation.invalid")
-	admin.expect(admin.do("GET", "/api/v1/logs/units", nil), 200, "")
+	// A group of services goes to the helper as it is; one the panel does not know is refused.
+	admin.expect(admin.do("GET", "/api/v1/logs/journal?group=databases&unit=mariadb.service", nil), 200, "")
+	if q := sentAs[helperapi.JournalRequest](t, e, helperapi.ActionLogJournalAll); q.Group != "databases" || q.Unit != "mariadb.service" {
+		t.Fatalf("sent %+v", q)
+	}
+	for _, group := range []string{"web", "ssh*", "SSH"} {
+		admin.expect(admin.do("GET", "/api/v1/logs/journal?group="+url.QueryEscape(group), nil), 400, "validation.invalid")
+	}
+	// The units, and the groups that hold any of them, in menu order.
+	e.helper.respond(helperapi.ActionLogUnitsAll, helperapi.Units{Units: []string{"cairn-helper.service", "cairn-web.service", "mariadb.service",
+		"ssh.service", "systemd-journald.service"}})
+	units := admin.expect(admin.do("GET", "/api/v1/logs/units", nil), 200, "")
+	if got := fmt.Sprint(units.body["groups"]); got != "[map[id:panel labelKey:logs.group.panel units:[cairn-helper.service cairn-web.service]] "+
+		"map[id:databases labelKey:logs.group.databases units:[mariadb.service]] map[id:ssh labelKey:logs.group.ssh units:[ssh.service]] "+
+		"map[id:system labelKey:logs.group.system units:[systemd-journald.service]]]" {
+		t.Fatalf("groups %s", units.raw)
+	}
 	if !e.helper.called(helperapi.ActionLogUnitsAll) || e.helper.called(helperapi.ActionLogJournal) || e.helper.called(helperapi.ActionLogUnits) {
 		t.Fatalf("an administrator's calls: %v", e.helper.callsOf())
 	}
@@ -470,7 +487,8 @@ func TestLogsModule(t *testing.T) {
 		if q := sentAs[helperapi.JournalRequest](t, e, helperapi.ActionLogJournal); q.Unit != "nginx.service" {
 			t.Fatalf("%s sent %+v", who, q)
 		}
-		if r := do("GET", "/api/v1/logs/units"); r.status != 200 || len(r.body["units"].([]any)) != 2 {
+		if r := do("GET", "/api/v1/logs/units"); r.status != 200 || len(r.body["units"].([]any)) != 2 ||
+			fmt.Sprint(r.body["groups"]) != "[map[id:panel labelKey:logs.group.panel units:[cairn-web.service]] map[id:sites labelKey:logs.group.sites units:[nginx.service]]]" {
 			t.Fatalf("%s units: %d %s", who, r.status, r.raw)
 		}
 		if e.helper.called(helperapi.ActionLogJournalAll) || e.helper.called(helperapi.ActionLogUnitsAll) {
