@@ -8,6 +8,8 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ## [Unreleased]
 
+## [0.2.0-beta.1] - 2026-12-03
+
 ### Added
 
 - The account menu shows the panel's version and links to its source code
