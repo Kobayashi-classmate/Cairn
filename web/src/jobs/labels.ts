@@ -29,6 +29,7 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
     case 'db.remote':
     case 'settings.step_up':
     case 'settings.entry':
+    case 'settings.basic_auth':
       return typeof params.enabled === 'boolean' ? (params.enabled ? 'enable' : 'disable') : null
     case 'db.dump':
       // Redis snapshots have no database.

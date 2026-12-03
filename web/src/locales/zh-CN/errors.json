@@ -4,7 +4,8 @@
     "network_error": "无法连接到服务器，请检查网络后重试。",
     "http_error": "服务器返回了意外的响应（HTTP {status}）。",
     "bad_response": "无法解析服务器的响应。",
-    "entry_expired": "这个浏览器通过入口地址获得的访问已经到期，请重新打开入口地址。"
+    "entry_expired": "这个浏览器通过入口地址获得的访问已经到期，请重新打开入口地址。",
+    "basic_auth": "面板的 Basic Auth 验证需要重新输入用户名和密码，页面将重新加载。"
   },
   "auth": {
     "invalid_credentials": "用户名或密码错误。",

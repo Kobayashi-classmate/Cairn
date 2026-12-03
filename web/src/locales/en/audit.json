@@ -106,6 +106,7 @@
       "panel_port_rollback": "Put the panel back on port {port}: the move to port {unconfirmed} was not confirmed in time",
       "entry": "Changed the panel's entry address",
       "entry_hours": "Set how long a browser keeps access through the entry address to {hours} h",
+      "basic_auth": "Changed the panel's Basic Auth",
       "branding": "Changed the panel's branding",
       "branding_logo": "Uploaded a logo for the panel",
       "branding_logo_reset": "Went back to the panel's default logo"
@@ -460,6 +461,10 @@
       "entry": {
         "enable": "Set a new entry address for the panel",
         "disable": "Removed the panel's entry address"
+      },
+      "basic_auth": {
+        "enable": "Set a user name and password for the panel's Basic Auth",
+        "disable": "Turned off the panel's Basic Auth"
       }
     },
     "cert": {

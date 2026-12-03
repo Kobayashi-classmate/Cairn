@@ -218,3 +218,30 @@ export async function saveEntry(entry: string): Promise<string> {
 export async function saveEntryHours(hours: number): Promise<number> {
   return (await api.put<{ hours: number }>('/settings/entry-hours', { hours })).hours
 }
+
+/** HTTP Basic Auth in front of the panel, behind the entry path. */
+export interface BasicAuthSettings {
+  enabled: boolean
+  /** "" while it is off. */
+  username: string
+}
+
+/** Whether Basic Auth is on, and its user name (`settings.manage`, browser sessions). */
+export function fetchBasicAuth(): Promise<BasicAuthSettings> {
+  return api.get<BasicAuthSettings>('/settings/basic-auth')
+}
+
+/**
+ * Turns Basic Auth on, or gives it a new user name and password
+ * (`settings.manage`, step-up). Every other browser's Basic Auth cookie
+ * stops working at once; this browser gets one for the new credentials
+ * with the answer.
+ */
+export function saveBasicAuth(username: string, password: string): Promise<BasicAuthSettings> {
+  return api.put<BasicAuthSettings>('/settings/basic-auth', { username, password })
+}
+
+/** Turns Basic Auth off (`settings.manage`, step-up). */
+export function deleteBasicAuth(): Promise<BasicAuthSettings> {
+  return api.delete<BasicAuthSettings>('/settings/basic-auth')
+}

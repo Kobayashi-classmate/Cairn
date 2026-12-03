@@ -23,6 +23,12 @@ export const ClientErrorCode = {
    * through the secret entry address ran out, or the address changed.
    */
   entryExpired: 'client.entry_expired',
+  /**
+   * The panel's Basic Auth turned the request away: this browser's access
+   * through it ran out, or its user name or password changed. The page
+   * reloads, so that the browser asks for them.
+   */
+  basicAuth: 'client.basic_auth',
 } as const
 
 /** A failed API call, normalized from the server's `{"error":{"code","params"}}` body. */
@@ -122,6 +128,23 @@ export function isEntryGateAnswer(status: number, contentType: string | null, bo
   )
 }
 
+/** The plain answer of the panel's Basic Auth (internal/entry: Unauthorized). */
+const BASIC_GATE_BODY = '401 Unauthorized'
+
+/**
+ * Whether an error answer is Basic Auth's rather than the API's: the API
+ * answers its own 401s in JSON, Basic Auth (behind the entry address,
+ * before the panel's sign-in) with plain text, which also tells the browser
+ * to ask for its user name and password.
+ */
+export function isBasicGateAnswer(status: number, contentType: string | null, body: string): boolean {
+  return (
+    status === 401 &&
+    (contentType ?? '').trim().toLowerCase().startsWith('text/plain') &&
+    body.trim() === BASIC_GATE_BODY
+  )
+}
+
 /**
  * Asks the user to re-authenticate. Resolves once the session is elevated;
  * rejects (with the given error) when the user cancels.
@@ -131,6 +154,7 @@ type StepUpHandler = (error: ApiError) => Promise<void>
 let unauthorizedHandler: UnauthorizedHandler | null = null
 let stepUpHandler: StepUpHandler | null = null
 let entryExpiredHandler: (() => void) | null = null
+let basicAuthHandler: (() => void) | null = null
 
 /** Registers the callback invoked when an authenticated request returns 401. */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
@@ -145,6 +169,11 @@ export function setStepUpHandler(handler: StepUpHandler | null): void {
 /** Registers the callback invoked when the entry gate turns an API request away. */
 export function setEntryExpiredHandler(handler: (() => void) | null): void {
   entryExpiredHandler = handler
+}
+
+/** Registers the callback invoked when the panel's Basic Auth turns an API request away. */
+export function setBasicAuthHandler(handler: (() => void) | null): void {
+  basicAuthHandler = handler
 }
 
 // The server's clock, estimated from the Date header of API responses.
@@ -225,7 +254,7 @@ async function request<T>(
 
   const error = await readError(response)
   if (response.status === 401 && !options.skipAuthRedirect) {
-    unauthorizedHandler?.(error)
+    reportUnauthorized(error)
   }
   if (response.status === 403 && error.code === STEP_UP_REQUIRED && !options.skipStepUp) {
     if (stepUpHandler) {
@@ -253,12 +282,18 @@ async function readError(response: Response): Promise<ApiError> {
  * way JSON requests do; also for callers that cannot use fetch, such as
  * uploads with progress through XMLHttpRequest. The entry gate's answer
  * (see isEntryGateAnswer, with the response's Content-Type) also tells the
- * page that its access through the entry address has ended.
+ * page that its access through the entry address has ended, and Basic
+ * Auth's (isBasicGateAnswer) that the browser has to give its user name
+ * and password again.
  */
 export function apiErrorFromBody(status: number, body: string, contentType: string | null = null): ApiError {
   if (isEntryGateAnswer(status, contentType, body)) {
     entryExpiredHandler?.()
     return new ApiError(status, ClientErrorCode.entryExpired)
+  }
+  if (isBasicGateAnswer(status, contentType, body)) {
+    basicAuthHandler?.()
+    return new ApiError(status, ClientErrorCode.basicAuth)
   }
   try {
     const data: unknown = JSON.parse(body)
@@ -271,8 +306,13 @@ export function apiErrorFromBody(status: number, body: string, contentType: stri
   return status === 0 ? new ApiError(0, ClientErrorCode.network) : new ApiError(status, ClientErrorCode.http, { status })
 }
 
-/** Runs the global 401 handling for a request made outside this client. */
+/**
+ * Runs the global 401 handling (also for a request made outside this
+ * client). Basic Auth's 401 is not a session that ended: its handler
+ * reloads the page instead.
+ */
 export function reportUnauthorized(error: ApiError): void {
+  if (error.code === ClientErrorCode.basicAuth) return
   unauthorizedHandler?.(error)
 }
 

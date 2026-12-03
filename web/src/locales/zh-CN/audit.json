@@ -106,6 +106,7 @@
       "panel_port_rollback": "面板退回端口 {port}：改到端口 {unconfirmed} 后没有及时确认",
       "entry": "修改了面板的入口地址",
       "entry_hours": "将浏览器通过入口地址保持访问的时间改为 {hours} 小时",
+      "basic_auth": "修改了面板的 Basic Auth 验证",
       "branding": "修改了面板外观",
       "branding_logo": "上传了面板 Logo",
       "branding_logo_reset": "恢复了面板的默认 Logo"
@@ -460,6 +461,10 @@
       "entry": {
         "enable": "为面板设置了新的入口地址",
         "disable": "取消了面板的入口地址"
+      },
+      "basic_auth": {
+        "enable": "为面板的 Basic Auth 验证设置了用户名和密码",
+        "disable": "关闭了面板的 Basic Auth 验证"
       }
     },
     "cert": {

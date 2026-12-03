@@ -217,6 +217,28 @@
     "hoursSave": "保存",
     "hoursSaved": "浏览器打开入口地址后，可以保持访问 {hours} 小时。"
   },
+  "basicAuth": {
+    "title": "Basic Auth 验证",
+    "description": "开启后，浏览器在打开入口地址之后、显示面板登录页之前，还要先输入一组单独的用户名和密码，相当于在面板前多加一道锁。API 令牌不受影响。",
+    "state": "状态",
+    "onText": "浏览器需要输入用户名 {username} 和对应的密码。",
+    "offText": "未开启：浏览器直接显示登录页。",
+    "turnOn": "开启",
+    "change": "修改用户名或密码",
+    "turnOff": "关闭",
+    "onTitle": "开启 Basic Auth 验证",
+    "changeTitle": "修改 Basic Auth 验证",
+    "sheetDescription": "浏览器在显示面板登录页之前要求输入的用户名和密码。",
+    "usernameHint": "最多 {max} 个字符，不能包含“:”。它不是面板账号。",
+    "passwordHint": "至少 {min} 个字符。",
+    "sheetNotice": "当前浏览器不需要重新输入。其他浏览器，以及当前浏览器通过入口地址的访问到期后，都会要求输入这组用户名和密码。如果忘了，可以在服务器上运行“sudo cairn basic-auth off”关闭 Basic Auth 验证。",
+    "onSubmit": "开启",
+    "changeSubmit": "保存",
+    "saved": "Basic Auth 验证已开启。其他浏览器现在就会要求输入用户名 {username} 和密码，当前浏览器在通过入口地址的访问到期后也会要求输入。",
+    "offTitle": "关闭 Basic Auth 验证？",
+    "offDescription": "关闭后，浏览器会直接显示面板的登录页，不再要求输入 Basic Auth 用户名和密码。",
+    "turnedOff": "Basic Auth 验证已关闭。"
+  },
   "navLabel": "设置分类",
   "group": {
     "personal": "个人",

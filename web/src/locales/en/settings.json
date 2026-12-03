@@ -217,6 +217,28 @@
     "hoursSave": "Save",
     "hoursSaved": "Browsers keep access for {hours} hour after opening the entry address. | Browsers keep access for {hours} hours after opening the entry address."
   },
+  "basicAuth": {
+    "title": "Basic Auth",
+    "description": "Browsers are asked for a user name and password of its own before the panel's sign-in page, after the entry address: a second lock in front of the panel. API tokens work without it.",
+    "state": "Status",
+    "onText": "Browsers are asked for the user name {username} and its password.",
+    "offText": "Off: browsers go straight to the sign-in page.",
+    "turnOn": "Turn on",
+    "change": "Change user name or password",
+    "turnOff": "Turn off",
+    "onTitle": "Turn on Basic Auth",
+    "changeTitle": "Change Basic Auth",
+    "sheetDescription": "The user name and password browsers are asked for before the panel's sign-in page.",
+    "usernameHint": "Up to {max} characters, without “:”. It is not a panel account.",
+    "passwordHint": "At least {min} characters.",
+    "sheetNotice": "This browser stays in. Other browsers, and this one once its access through the entry address runs out, are asked for this user name and password. If they are lost, “sudo cairn basic-auth off” on the server turns Basic Auth off.",
+    "onSubmit": "Turn on",
+    "changeSubmit": "Save",
+    "saved": "Basic Auth is on. Browsers will ask for {username} and its password: other browsers now, this one when its access through the entry address runs out.",
+    "offTitle": "Turn off Basic Auth?",
+    "offDescription": "Browsers will go straight to the panel's sign-in page, without being asked for the Basic Auth user name and password.",
+    "turnedOff": "Basic Auth is off."
+  },
   "navLabel": "Settings categories",
   "group": {
     "personal": "Personal",

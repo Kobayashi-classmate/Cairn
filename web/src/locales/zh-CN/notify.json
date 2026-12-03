@@ -69,7 +69,8 @@
       "login_new_device": "从新浏览器登录",
       "login_new_network": "从新网络登录",
       "totp_disabled": "两步验证被关闭",
-      "entry_changed": "入口地址已更改"
+      "entry_changed": "入口地址已更改",
+      "basic_auth_changed": "Basic Auth 验证已更改"
     },
     "users": {
       "change": "账号变更"
