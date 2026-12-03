@@ -46,6 +46,8 @@ jobs:
       - name: Locale key parity
         run: npm run check:locales
       - run: npm run typecheck
+      - name: Unit tests
+        run: npm test
       - run: npm run build
 
   # The release workflow's build job, as the runner user: the packages are
