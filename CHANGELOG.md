@@ -23,6 +23,23 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 - `sudo cairn basic-auth off` turns Basic Auth off from the server's
   console when its password is lost; `cairn basic-auth` tells whether it
   is on.
+- Intrusion prevention: an address that fails to sign in to SSH or the
+  panel too often (5 times in 10 minutes) is blocked from that service's
+  port for an hour, and for twice as long each time it comes back, up to
+  a week. Failed Basic Auth attempts count as the panel's. The blocks
+  live in an nftables table of their own (`inet cairn_guard`), so they
+  work with nftables, ufw and firewalld and with the firewall switched
+  off, end by themselves, and survive a restart. The firewall's trusted
+  addresses are never blocked. It runs as a service of its own,
+  `cairn-guard`, with access to nothing but the journal and its table.
+  This release has no page for it yet: it is managed from the console.
+- New installs have intrusion prevention on, with the address the
+  installer was run from over SSH on its list of addresses never
+  blocked. Upgraded installs keep it off.
+- `sudo cairn guard` lists the blocked addresses; `sudo cairn guard
+  unban ADDRESS` (or `--all`) lifts blocks and `sudo cairn guard off`
+  switches intrusion prevention off, from the server's console when your
+  own address was blocked.
 - The sidebar (and the top bar on phones) shows how many tasks are
   running on the server, also those started in another browser or by
   another user whose tasks you can see, and lists them with their
