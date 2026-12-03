@@ -199,6 +199,8 @@ test('Basic Auth: turned on in its sheet, fresh browsers are asked, the credenti
   } finally {
     await open.ctx.close()
   }
-  // The only page errors: the reload that met Basic Auth.
-  expect(errors.filter((e) => !/^401 GET \/settings\//.test(e))).toEqual([])
+  // The only page errors: the reload that met Basic Auth, and code the page
+  // loaded after the cookie was gone and before the reload (a failed chunk
+  // asks the API, which meets Basic Auth and reloads).
+  expect(errors.filter((e) => !/^401 GET \/(settings|assets)\//.test(e))).toEqual([])
 })
