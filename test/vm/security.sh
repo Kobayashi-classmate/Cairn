@@ -4,7 +4,9 @@
 # Runs as root inside the test VM (see run.sh) to check P1 batch 9 with the
 # real systemd, firewall and sshd: the secret entry path of a fresh install
 # (changed in the panel and from the command line, and turned off and on
-# again there); the firewall switched on by install.sh
+# again there) and Basic Auth behind it (on through the API, the update's
+# health check passing it, off from the command line); the firewall
+# switched on by install.sh
 # (run over SSH with nobody at a terminal: the connection it runs in stays
 # open), changes confirmed over a new connection, one rolled back by its
 # timer, one whose timer was lost taken over the way a boot does, a rollback
@@ -469,6 +471,107 @@ journalctl -u cairn-web -u cairn-helper --no-pager >/root/gate-journal.txt 2>&1 
 	fail "the journal holds an entry path: $(grep -F -e "$first" -e "$new" -e "$e2" -e "$entry" /root/gate-journal.txt | head -5)"
 rm -f /root/gate-jar /root/jar-old /root/gate-journal.txt /root/hours.h /root/entry-hours.txt
 step "secret entry: a fresh install's (12 characters, 12 hours); without its cookie /, /login and the API a plain 404 (an API token passes, a wrong, made-up or revoked one does not); the path: 303 to / (the query kept) with a __Host- cookie, HttpOnly, Secure, SameSite=Lax, Max-Age 12 h, given anew by a sign-in but not by other requests, none for a WebSocket handshake; changed only with a step-up (bad and reserved values refused), the old path and cookie turned away at once, audited without the path; the hours changed only with a step-up (out of range refused), the answer's and the path's cookie for 2 h, audited; cairn panel-url (with the hours), entry-hours (followed in ${t0}s), reset-entry (${t1}s), --off (${t2}s, the overview warns) and on again (${t3}s); no path in the journal"
+
+# Basic Auth behind the entry: turned on through the API with a step-up
+# (the helper writes the user name and an argon2id hash, never the
+# password; the answer brings this jar its cookie). A browser past the
+# entry is asked (401, WWW-Authenticate with a realm that names nothing),
+# one without the entry's cookie still gets the plain 404 and no
+# WWW-Authenticate; wrong credentials are asked again and logged for
+# fail2ban, the right ones pass with a cookie of their own. An API token
+# passes without them, and so do the update's health check's requests
+# (the entry, then the metadata over the loopback), and nothing else on
+# the loopback. cairn basic-auth tells it, cairn panel-url mentions it,
+# cairn basic-auth off turns it off (audited, source cli) and cairn-web
+# follows within seconds. Neither the password nor the hash reach the
+# journal or the audit log.
+basic_user=vm-gate basic_pw=vm-basic-password-1
+basic_conf() { sed -n "s/^basic_auth_$1 = [\"']\(.*\)[\"']\$/\1/p" /etc/cairn/config.toml; }
+# asked CURL-ARGS...: Basic Auth's 401; what came is in $seen.
+asked() {
+	local r
+	r=$(curl -sk -D /root/basic.h -o /root/basic.out -w '%{http_code}' "$@" || true)
+	seen="$r: $(head -c 200 /root/basic.out)"
+	[ "$r" = 401 ] && [ "$(cat /root/basic.out)" = "401 Unauthorized" ] &&
+		tr -d '\r' </root/basic.h | grep_q -ix 'www-authenticate: Basic realm="Restricted", charset="UTF-8"'
+}
+elevate
+code=$(api -D /root/basic.h -o /root/basic.out -w '%{http_code}' -X PUT "$base/api/v1/settings/basic-auth" -d "{\"username\":\"$basic_user\",\"password\":\"$basic_pw\"}")
+[ "$code" = 200 ] && [ "$(json 'd["enabled"] and d["username"]' </root/basic.out)" = "$basic_user" ] || fail "turning Basic Auth on: $code $(cat /root/basic.out)"
+undo="cairn basic-auth off"
+sc=$(tr -d '\r' </root/basic.h | grep -i '^set-cookie: *__Host-cairn_basic=' || true)
+for a in 'Path=/' HttpOnly Secure 'SameSite=Lax' 'Max-Age=43200'; do
+	printf '%s\n' "$sc" | grep -qi -- "; *$a\(;\|\$\)" || fail "Basic Auth's cookie without $a: $sc"
+done
+[ "$(basic_conf user)" = "$basic_user" ] || fail "the configuration's user name: $(grep -n basic_auth /etc/cairn/config.toml)"
+basic_conf hash | grep_q '^\$argon2id\$' || fail "the configuration's hash: $(grep -c basic_auth_hash /etc/cairn/config.toml) line(s)"
+! grep -qF "$basic_pw" /etc/cairn/config.toml || fail "the configuration holds the Basic Auth password"
+[ "$(req -o /root/basic.out -w '%{http_code}' "$base/api/v1/auth/me")" = 200 ] || fail "this jar after turning Basic Auth on: $(head -c 200 /root/basic.out)"
+rm -f /root/basic-jar
+curl -sk -c /root/basic-jar -o /dev/null "$base/$entry" || true
+for p in / /login /api/v1/auth/me /api/v1/settings; do
+	asked -b /root/basic-jar "$base$p" || fail "$p past the entry without Basic Auth: $seen"
+done
+! grep -qi cairn /root/basic.out /root/basic.h || fail "Basic Auth's answer names the panel: $(cat /root/basic.h /root/basic.out)"
+hidden "$base/" || fail "/ without the entry's cookie, Basic Auth on: $seen"
+hidden -u "$basic_user:$basic_pw" "$base/api/v1/auth/me" || fail "the credentials without the entry's cookie: $seen"
+! curl -sk -D - -o /dev/null "$base/login" | grep_q -i '^www-authenticate' || fail "a WWW-Authenticate header without the entry's cookie"
+asked -b /root/basic-jar -u "$basic_user:not-the-password" "$base/" || fail "a wrong Basic Auth password: $seen"
+r=$(curl -sk -b /root/basic-jar -c /root/basic-jar -u "$basic_user:$basic_pw" -o /dev/null -w '%{http_code}' "$base/" || true)
+[ "$r" = 200 ] && grep -qs cairn_basic /root/basic-jar || fail "the right Basic Auth credentials: $r"
+[ "$(curl -sk -b /root/basic-jar -o /dev/null -w '%{http_code}' "$base/login" || true)" = 200 ] || fail "Basic Auth's cookie alone"
+journalctl -u cairn-web --no-pager >/root/basic-journal.txt 2>&1 || true
+grep_q "msg=\"sign-in failed\" remote=127.0.0.1 reason=basic user=$basic_user" /root/basic-journal.txt ||
+	fail "no fail2ban line for the wrong Basic Auth password: $(grep 'sign-in failed' /root/basic-journal.txt | tail -3)"
+r=$(api -X POST "$base/api/v1/me/tokens" -d '{"name":"vm basic","permissions":["system.read"],"expiresInDays":1}')
+btok=$(printf '%s' "$r" | json 'd["token"]') || fail "API token: $r"
+btid=$(printf '%s' "$r" | json 'd["info"]["id"]')
+[ "$(bearer "$btok")" = 200 ] || fail "an API token with Basic Auth on, no cookie: $(head -c 200 /root/gate.out)"
+rm -f /root/basic-entry-jar
+curl -sk -c /root/basic-entry-jar -o /dev/null "$base/$entry" || true
+[ "$(curl -sk -b /root/basic-entry-jar -o /root/gate.out -w '%{http_code}' -H "Authorization: Bearer $btok" "$base/api/v1/system/overview" || true)" = 200 ] ||
+	fail "an API token with Basic Auth on, the entry's cookie: $(head -c 200 /root/gate.out)"
+api -X DELETE "$base/api/v1/me/tokens/$btid" >/dev/null
+# The update's health check, as the helper makes it: a new jar, the entry
+# (its redirect not followed), then the metadata over the loopback.
+rm -f /root/probe-jar
+r=$(curl -sk -c /root/probe-jar -o /dev/null -w '%{http_code}' "https://127.0.0.1:$port/$entry" || true)
+[ "$r" = 303 ] || fail "the health check's entry with Basic Auth on: $r"
+r=$(curl -sk -b /root/probe-jar -o /root/basic.out -w '%{http_code}' "https://127.0.0.1:$port/api/v1/meta" || true)
+[ "$r" = 200 ] && grep_q '"version":"' /root/basic.out || fail "the health check's metadata with Basic Auth on: $r $(head -c 200 /root/basic.out)"
+asked -b /root/probe-jar "https://127.0.0.1:$port/api/v1/auth/me" || fail "the loopback beyond the metadata: $seen"
+asked -b /root/probe-jar -X POST "https://127.0.0.1:$port/api/v1/meta" || fail "a POST of the metadata over the loopback: $seen"
+# The command line.
+cairn basic-auth -lang en >/root/basic-auth.txt 2>&1 || fail "cairn basic-auth: $(cat /root/basic-auth.txt)"
+grep_q "Basic Auth is on" /root/basic-auth.txt && grep_q -F "$basic_user" /root/basic-auth.txt || fail "cairn basic-auth: $(cat /root/basic-auth.txt)"
+cairn panel-url -lang en >/root/panel-url.txt 2>&1 || fail "cairn panel-url: $(cat /root/panel-url.txt)"
+grep_q "cairn basic-auth off" /root/panel-url.txt || fail "cairn panel-url does not mention Basic Auth: $(cat /root/panel-url.txt)"
+! cairn basic-auth on >/root/basic-auth.txt 2>&1 || fail "cairn basic-auth on succeeded: $(cat /root/basic-auth.txt)"
+cairn basic-auth off -lang en >/root/basic-auth.txt 2>&1 || fail "cairn basic-auth off: $(cat /root/basic-auth.txt)"
+grep_q "Basic Auth is off" /root/basic-auth.txt || fail "cairn basic-auth off: $(cat /root/basic-auth.txt)"
+! grep_q basic_auth /etc/cairn/config.toml || fail "cairn basic-auth off left $(grep -n basic_auth /etc/cairn/config.toml | cut -c1-40)"
+[ "$(entry_conf)" = "$entry" ] || fail "cairn basic-auth off changed the entry"
+undo=""
+basic_off() {
+	rm -f /root/basic-jar
+	curl -sk -c /root/basic-jar -o /dev/null "$base/$entry" || true
+	[ "$(curl -sk -b /root/basic-jar -o /dev/null -w '%{http_code}' "$base/login" || true)" = 200 ]
+}
+within basic_off || fail "cairn-web still asks for Basic Auth 15 s after cairn basic-auth off"
+t0=$took
+cairn basic-auth -lang en | grep_q "Basic Auth is off" || fail "cairn basic-auth after off: $(cairn basic-auth -lang en 2>&1)"
+api "$base/api/v1/audit?action=settings.basic_auth&limit=20" >/root/audit-basic.json
+python3 -c '
+import json, sys
+e = json.load(open(sys.argv[1]))["entries"]
+on = any(x["source"] == "web" and x["result"] == "ok" and x["params"] == {"enabled": True} for x in e)
+off = any(x["source"] == "cli" and x["result"] == "ok" and x["params"] == {"enabled": False} for x in e)
+sys.exit(0 if on and off else 1)' /root/audit-basic.json || fail "Basic Auth is not audited as settings.basic_auth: $(cat /root/audit-basic.json)"
+! grep -F -e "$basic_user" -e "$basic_pw" -e argon2id /root/audit-basic.json >/dev/null || fail "the audit holds Basic Auth's credentials: $(cat /root/audit-basic.json)"
+journalctl -u cairn-web -u cairn-helper --no-pager >/root/basic-journal.txt 2>&1 || true
+! grep -F -e "$basic_pw" -e argon2id /root/basic-journal.txt >/dev/null || fail "the journal holds Basic Auth's password or hash"
+rm -f /root/basic.h /root/basic.out /root/basic-jar /root/basic-entry-jar /root/probe-jar /root/basic-auth.txt /root/basic-journal.txt /root/audit-basic.json
+step "Basic Auth: on with a step-up (a hash in the configuration, never the password; the answer's __Host- cookie, HttpOnly, Secure, SameSite=Lax, 12 h); past the entry /, /login and the API asked (401 with a realm that names nothing), without the entry's cookie still the plain 404 and no WWW-Authenticate; a wrong password asked again and logged for fail2ban, the right one passes with a cookie; an API token passes with and without the entry's cookie; the health check's entry and metadata over the loopback pass, nothing else there; cairn basic-auth and panel-url tell it, cairn basic-auth off turns it off (followed in ${t0}s), audited without the credentials; neither password nor hash in the journal"
 
 # Firewall: a change is kept when confirmed over a new connection, and
 # rolled back by its timer when not.
