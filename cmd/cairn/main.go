@@ -48,6 +48,8 @@ Commands:
                     behind the entry path (status, the default), or stop asking them (off)
   guard             intrusion prevention: show whether it is on and the addresses it bans (status,
                     the default), lift bans (unban ADDRESS, unban --all) or switch it off (off)
+  security          list the security settings (list, the default), or put them back to their
+                    defaults (defaults [NAME...]: all, or the settings named) when a value keeps you out
 
 Run "cairn <command> -h" for the flags of a command.
 `
@@ -162,6 +164,27 @@ func main() {
 				os.Exit(2)
 			}
 			err = app.guard(cmd)
+		}
+	case "security":
+		// The action comes first, then for defaults the settings:
+		// cairn security defaults [NAME...] [flags].
+		action, names, rest := splitSecurityArgs(args)
+		if (action != "list" && action != "defaults") || (action == "list" && len(names) > 0) {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		var fset *flag.FlagSet
+		app, err = newCLI("security "+action, rest, func(f *flag.FlagSet) { fset = f })
+		if err == nil {
+			names = append(names, fset.Args()...)
+			if action == "defaults" {
+				err = app.securityDefaults(names)
+			} else if len(names) > 0 {
+				fmt.Fprint(os.Stderr, usage)
+				os.Exit(2)
+			} else {
+				err = app.securityList()
+			}
 		}
 	case "help", "-h", "--help":
 		fmt.Print(usage)
