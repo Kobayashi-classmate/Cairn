@@ -40,6 +40,20 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   unban ADDRESS` (or `--all`) lifts blocks and `sudo cairn guard off`
   switches intrusion prevention off, from the server's console when your
   own address was blocked.
+- Security settings under Settings › Security: how long a sign-in lasts
+  without activity (2 hours by default, 5 minutes to 24 hours), how long
+  it lasts at most (12 hours, 1 hour to 7 days) and how long a
+  re-authentication for sensitive operations lasts (10 minutes, 1 minute
+  to 1 hour) can be changed while the panel runs, with a
+  re-authentication. A change applies at once to every signed-in
+  session: a shorter time ends the sessions it no longer covers, a
+  longer one never extends a session beyond what it was given at
+  sign-in. Changes are audited and notify administrators.
+- `sudo cairn security` lists the security settings with their values,
+  defaults and ranges; `sudo cairn security defaults` puts all of them,
+  or the ones named, back to their defaults from the server's console.
+  The panel takes the change within 30 seconds and notifies
+  administrators.
 - The sidebar (and the top bar on phones) shows how many tasks are
   running on the server, also those started in another browser or by
   another user whose tasks you can see, and lists them with their
@@ -54,6 +68,9 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ### Changed
 
+- A terminal opened in the panel runs at most until an hour after the
+  session that opened it would end, instead of a fixed 13 hours; with
+  the default settings that is still 13 hours.
 - Forms for creating and changing things open as centred dialogs instead
   of a narrow panel from the right, full screen on phones. The larger
   ones (new site, new container, notification channel, backup storage
