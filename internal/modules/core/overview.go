@@ -40,6 +40,11 @@ func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (mo
 		if g, ok := m.panelGuardCheck(r); ok {
 			sum.Checks = append(sum.Checks, g)
 		}
+		// A switch of where the panel listens whose restart did not
+		// happen: the panel may listen wider than its settings say.
+		if m.PanelListenRestartNeeded(r.Context()) {
+			sum.Checks = append(sum.Checks, module.Check{Code: "panel.listen_restart", Status: module.StatusWarn})
+		}
 	}
 	if can(authz.SettingsManage) {
 		if n, ok := m.entryNotice(); ok {

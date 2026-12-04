@@ -434,14 +434,17 @@
       "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first: {rules}",
       "panel_elsewhere": "Rules not made by the panel let other hosts reach the panel's port, so limiting it here would not hold. Remove them first: {rules}",
       "panel_self_block": "Your address {address} could no longer reach the panel. Add it to the allowed addresses or to the trusted addresses first, or make this change from the server itself (through an SSH tunnel).",
-      "docker_not_published": "{container} does not publish port {port}/{protocol} on an address other hosts reach."
+      "docker_not_published": "{container} does not publish port {port}/{protocol} on an address other hosts reach.",
+      "ssh_tunnel_block": "The panel is reached through an SSH session from {address}: this change would keep that address from SSH, and the panel could no longer be opened. Keep {address} allowed, or let the panel listen on all addresses first.",
+      "ssh_local_closed": "The panel listens on this machine only and is reached through SSH: closing SSH access would leave no way to it. Switch the panel to all addresses first (Settings › Panel, or sudo cairn panel-listen all)."
     },
     "guard": {
       "self_ban": "This is your own address ({address}): blocking it would lock you out.",
       "allow_exists": "{address} is on the list already.",
       "allow_not_found": "{address} is not on the list (any more).",
       "allow_full": "The list of addresses never blocked is full ({max} entries).",
-      "failed": "Intrusion prevention could not apply the change: {detail}"
+      "failed": "Intrusion prevention could not apply the change: {detail}",
+      "tunnel_ban": "{address} is where an SSH tunnel to the panel comes from: banning it would cut the panel off."
     },
     "panel": {
       "port_invalid": "Port {port} cannot be the panel's port.",
@@ -449,7 +452,8 @@
       "port_no_free": "No free port is left from {min} to {max}; enter one yourself.",
       "port_elsewhere": "The move can only be confirmed from the new address, on port {port}.",
       "logo_too_large": "The logo file is larger than {max}.",
-      "logo_too_big": "The logo is {width} × {height} pixels; it may be at most {maxSide} × {maxSide}."
+      "logo_too_big": "The logo is {width} × {height} pixels; it may be at most {maxSide} × {maxSide}.",
+      "listen_restart_failed": "The switch is kept, but the panel's service could not be restarted ({detail}): it still listens as before. Restart it on the server with: sudo systemctl restart cairn-web"
     },
     "ssh": {
       "config_invalid": "The SSH configuration is not valid: {output}",
@@ -750,7 +754,9 @@
     "ssh_elsewhere": "Rules not made by the panel let other hosts reach SSH, so limiting SSH here would not hold. Remove them first.",
     "panel_elsewhere": "Rules not made by the panel let other hosts reach the panel's port, so limiting it here would not hold. Remove them first.",
     "panel_self_block": "Your own address could no longer reach the panel.",
-    "docker_not_published": "The container does not publish this port on an address other hosts reach."
+    "docker_not_published": "The container does not publish this port on an address other hosts reach.",
+    "ssh_tunnel_block": "The panel is reached through an SSH session from an address this change would keep from SSH.",
+    "ssh_local_closed": "The panel listens on this machine only: SSH access cannot be closed."
   },
   "panel": {
     "port_invalid": "This port cannot be the panel's port.",
@@ -772,7 +778,13 @@
     },
     "logo_not_image": "The logo must be a PNG or JPEG image.",
     "logo_too_large": "The logo file is too large.",
-    "logo_too_big": "The logo's width or height is too large."
+    "logo_too_big": "The logo's width or height is too large.",
+    "listen_current": "The panel already listens that way.",
+    "listen_pending": "A switch of where the panel listens waits for its confirmation; wait until it is confirmed or goes back.",
+    "listen_no_pending": "There is no switch of where the panel listens to confirm (it was confirmed already, or went back).",
+    "listen_not_tunnel": "The switch can only be confirmed through the SSH tunnel: open the panel at the localhost address through the tunnel (not through a reverse proxy) and confirm there.",
+    "listen_not_outside": "The switch can only be confirmed from another host: open the panel at the server's address, not through the tunnel, and confirm there.",
+    "listen_restart_failed": "The switch is kept, but the panel's service could not be restarted."
   },
   "ssh": {
     "not_installed": "The SSH server is not installed.",
@@ -835,7 +847,8 @@
     "allow_exists": "This address is on the list already.",
     "allow_not_found": "This address is not on the list (any more).",
     "allow_full": "The list of addresses never banned is full.",
-    "failed": "Intrusion prevention could not apply the change."
+    "failed": "Intrusion prevention could not apply the change.",
+    "tunnel_ban": "This address carries an SSH tunnel to the panel and cannot be banned."
   },
   "settings": {
     "security_invalid": "A security setting was given a value it does not accept."

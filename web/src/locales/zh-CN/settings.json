@@ -92,6 +92,21 @@
           "cf-connecting-ip": "只要请求来自列表中的代理，CF-Connecting-IP 就会被采信。Cloudflare 会覆盖它，所以只有 Cloudflare 直接连接面板、列表中只有 Cloudflare 的网段时才可以使用。Cloudflare 和面板之间还有 nginx 等代理时，请选 X-Forwarded-For 并把两者都列出。",
           "true-client-ip": "只要请求来自列表中的代理，True-Client-IP 就会被采信。只有该代理或 CDN 总是自己设置它、覆盖客户端发来的值时才可以使用；否则任何客户端都能自选地址。X-Forwarded-For 是安全的选择。"
         }
+      },
+      "tls_min_version": {
+        "label": "最低 TLS 版本",
+        "hint": "浏览器或程序连接面板时可以使用的最旧 TLS 版本。修改后对新连接立即生效，已经建立的连接不受影响。如果改完后打不开面板，在服务器上运行：sudo cairn security defaults tls_min_version",
+        "options": {
+          "1": {
+            "2": "TLS 1.2 和 1.3",
+            "3": "只用 TLS 1.3"
+          }
+        },
+        "optionWarnings": {
+          "1": {
+            "3": "很旧的浏览器，以及一些脚本、监控工具和程序库不支持 TLS 1.3，将无法连接面板。"
+          }
+        }
       }
     },
     "range": "范围：{min} 至 {max}。",
@@ -140,6 +155,12 @@
       "seen": "面板看到你的地址是 {address}。",
       "via": "经由可信代理 {peer} 转发。",
       "untrusted": "你的请求经过了一个不在列表里的代理（{peer}）：在添加之前，面板把它后面的所有客户端都当作 {peer}，登录限制和日志里都是如此。"
+    },
+    "tls": {
+      "connection": "当前页面连接面板使用的是 TLS {version}。",
+      "cutOff": "这个浏览器用的是 TLS {version}：保存后它将无法访问面板。请换用支持 TLS 1.3 的浏览器，或在服务器上运行 sudo cairn security defaults tls_min_version 改回。",
+      "cutOffProxy": "这个连接来自面板前面的受信任代理，它用 TLS {version} 连接面板：保存后这个代理将连不上面板。请先让代理改用 TLS 1.3，或在服务器上运行 sudo cairn security defaults tls_min_version 改回。",
+      "connectionProxy": "面板前面的受信任代理用 TLS {version} 连接面板（不是你浏览器使用的版本）。"
     }
   },
   "recoveryCodes": {
@@ -275,7 +296,8 @@
       "open": "面板对所有主机开放",
       "sources": "面板只允许 {sources}",
       "closed": "面板已对外关闭"
-    }
+    },
+    "panelLocal": "面板只监听本机（见下方“只监听本机”）：除本服务器外，任何主机都连不到它的端口，与这里的设置无关。当前设置（{state}）会保留，面板恢复监听所有地址后重新生效。"
   },
   "panelMoved": {
     "title": "面板已改端口",
@@ -395,5 +417,56 @@
     "changeUrl": "修改地址",
     "showUrl": "显示地址",
     "useOfficial": "改用官方服务"
+  },
+  "panelListen": {
+    "title": "只监听本机",
+    "intro": "面板可以只监听服务器自身（127.0.0.1 和 ::1），这样其他主机根本连不到它的端口，你需要从自己的电脑通过 SSH 隧道访问。和在防火墙里关闭面板访问不同，这不依赖防火墙。",
+    "scopeAll": "所有地址",
+    "scopeLocal": "仅本机",
+    "allNow": "面板监听服务器的所有地址，端口 {port}。",
+    "localNow": "面板只监听 127.0.0.1 和 ::1，端口 {port}：其他主机连不到它。",
+    "howAll": "切换之前，先在自己的电脑上用下面的命令建立隧道，在另一个标签页里通过隧道打开下面的地址并登录。确认要在那个标签页里进行。",
+    "howLocal": "通过 SSH 隧道访问面板：在自己的电脑上运行下面的命令并保持连接，然后打开下面的地址。",
+    "commandLabel": "隧道命令（在你的电脑上运行）",
+    "commandHint": "把 USER 换成你的 SSH 用户名。服务器地址就是这个浏览器现在使用的地址。",
+    "addressLabel": "通过隧道打开的地址",
+    "entryNote": "入口地址按主机名记录：在服务器地址上打开过入口的浏览器，需要在 localhost 上再打开一次入口地址，并重新登录。",
+    "certNote": "确认切换后，面板的自签名证书会为 localhost、127.0.0.1 和 ::1 重新签发（浏览器会再提示一次）；改回监听所有地址时，再按原来的名称重新签发。Let's Encrypt 证书或上传的证书不会改动，它们不包含 localhost，浏览器会提示名称不符。",
+    "wayBack": "如果无法再建立隧道，在服务器上运行：sudo cairn panel-listen all",
+    "ready": "隧道已经建立，并且我已在另一个标签页里通过隧道登录。我会在 {minutes} 分钟内在那里确认，否则会自动改回。",
+    "toLocal": "只监听本机",
+    "toLocalTitle": "改为只监听本机？",
+    "toLocalText": "通过隧道确认之后，其他主机将连不到面板。确认之前面板仍按原来的方式监听；{minutes} 分钟内没有确认会自动改回。你的隧道命令：",
+    "toAll": "恢复监听所有地址",
+    "toAllTitle": "恢复监听所有地址？",
+    "toAllText": "面板将重新监听服务器的所有地址，防火墙按“面板访问”的设置放行端口 {port}。请在 {minutes} 分钟内从你的电脑直接用服务器地址打开面板（不经过隧道）并登录确认，否则会自动改回。如果防火墙的“面板访问”是关闭的，或者限定的地址里没有你的地址，就无法确认：这时请在服务器控制台上运行 sudo cairn panel-listen all。",
+    "pendingLocal": "正在改为只监听本机",
+    "pendingAll": "正在恢复监听所有地址",
+    "step": {
+      "applied": "已切换",
+      "tunnel": "通过隧道确认",
+      "outside": "从外部确认",
+      "kept": "已保留"
+    },
+    "until": "如不确认，将在 {time}（{seconds} 秒后）改回",
+    "confirmHere": "这个页面是通过新的方式打开的：点击确认以保留这次切换。",
+    "waitTunnel": "请通过隧道打开 {address}，登录后在那里的这个页面上确认。当前页面不是通过隧道打开的，不能确认。",
+    "waitOutside": "请从你的电脑直接用服务器地址（端口 {port}）打开面板，不要经过隧道，登录后在那里确认。当前页面是通过隧道打开的，不能确认。",
+    "confirm": "确认",
+    "confirmedLocal": "面板现在只监听本机，正在重启；请保持隧道连接。",
+    "confirmedAll": "面板已恢复监听所有地址，正在重启。",
+    "rolledBackLocal": "上一次改为只监听本机时，没有及时通过隧道确认，已经改回。",
+    "rolledBackAll": "上一次恢复监听所有地址时，没有及时从外部确认，已经改回。",
+    "portPending": "面板端口的修改正在等待确认，完成后再切换监听方式。",
+    "copy": "复制",
+    "sshOnly": "这种模式下，SSH 是进入面板的唯一途径。保持它畅通的办法：你确认切换时所用 SSH 会话的来源地址会加入入侵防御的“永不封禁”列表（以后可以自己删除）；有到面板的隧道连着时，隧道的来源地址在 SSH 上不会被封禁。会让隧道来源地址连不上 SSH 的防火墙修改会被拒绝。在服务器控制台上，sudo cairn panel-listen all、sudo cairn-helper firewall ssh-open 和 sudo cairn guard unban --all 始终可用。",
+    "neverBlocked": "为隧道永不封禁的地址：{addresses}",
+    "tunnelsNow": "当前到面板的 SSH 隧道来自：{addresses}",
+    "restartNeeded": "面板服务还没有按这项设置监听（切换后的重启没有完成），其他主机可能仍能访问它。请在服务器上运行：sudo systemctl restart cairn-web",
+    "specificTitle": "面板只监听一个地址（{addresses}），没有监听 127.0.0.1：切换之前无法测试隧道。",
+    "specificText": "切换后，面板会在 {minutes} 分钟内同时监听 127.0.0.1：请在这段时间里建立隧道、通过隧道打开下面的地址、登录并确认。也可以先建立 SSH 会话，在服务器控制台上运行：sudo cairn panel-listen local",
+    "readySpecific": "我已知晓：建立隧道、通过隧道登录和确认，必须在 {minutes} 分钟内完成，否则会自动改回。",
+    "serverHint": "这个页面不是用服务器自己的地址打开的（经由 localhost 或代理）：请把 SERVER 换成服务器的地址。",
+    "waitPoll": "这个卡片每隔几秒检查一次：通过隧道打开的标签页会自动出现确认按钮。"
   }
 }

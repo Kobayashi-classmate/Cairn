@@ -113,7 +113,10 @@
       "security": "更改了安全设置",
       "branding": "修改了面板外观",
       "branding_logo": "上传了面板 Logo",
-      "branding_logo_reset": "恢复了面板的默认 Logo"
+      "branding_logo_reset": "恢复了面板的默认 Logo",
+      "panel_listen": "切换面板的监听方式",
+      "panel_listen_confirm": "确认面板监听方式的切换",
+      "panel_listen_rollback": "面板监听方式的切换没有及时确认，已经改回"
     },
     "notify": {
       "channel_create": "添加了通知渠道 {name}",
@@ -487,6 +490,18 @@
       "basic_auth": {
         "enable": "为面板的 Basic Auth 验证设置了用户名和密码",
         "disable": "关闭了面板的 Basic Auth 验证"
+      },
+      "panel_listen": {
+        "local": "把面板改为只监听本机",
+        "all": "把面板改为监听所有地址"
+      },
+      "panel_listen_confirm": {
+        "local": "确认：面板只监听本机",
+        "all": "确认：面板监听所有地址"
+      },
+      "panel_listen_rollback": {
+        "all": "面板已恢复监听所有地址：改为只监听本机后没有及时确认",
+        "local": "面板已恢复只监听本机：改为监听所有地址后没有及时确认"
       }
     },
     "cert": {

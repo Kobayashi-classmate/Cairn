@@ -26,6 +26,10 @@ const (
 	OpUnban  = "unban"
 	OpBan    = "ban"
 	OpExempt = "exempt"
+	// OpExemptSSH keeps an address able to reach the SSH ports for a
+	// while (Engine.ExemptSSH): the client of an SSH tunnel to a panel
+	// that listens on this machine only.
+	OpExemptSSH = "exempt_ssh"
 	// OpReload reads the configuration file again.
 	OpReload = "reload"
 )
@@ -207,6 +211,11 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		return Response{Bans: []Ban{b}}
 	case OpExempt:
 		if err := s.Engine.Exempt(ctx, req.Address, seconds); err != nil {
+			return refusal(err)
+		}
+		return Response{}
+	case OpExemptSSH:
+		if err := s.Engine.ExemptSSH(ctx, req.Address, seconds); err != nil {
 			return refusal(err)
 		}
 		return Response{}

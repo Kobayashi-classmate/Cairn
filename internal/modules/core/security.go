@@ -19,6 +19,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/events"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/modutil"
 	"github.com/Kobayashi-classmate/Cairn/internal/secset"
+	"github.com/Kobayashi-classmate/Cairn/internal/tlsutil"
 )
 
 // Security returns the registry of the panel's security settings.
@@ -142,8 +143,19 @@ type securityResponse struct {
 	// settings as they are now: the address the panel uses for the
 	// caller, the connection's peer, whether a trusted proxy named the
 	// address, and whether the request carries forwarding headers that
-	// were not used (a proxy in front that is not on the list).
-	Client api.Client `json:"client"`
+	// were not used (a proxy in front that is not on the list); and the
+	// TLS version of the connection.
+	Client securityClientInfo `json:"client"`
+}
+
+// securityClientInfo is the request's client and its connection's TLS
+// version ("1.2", "1.3"; "" for another or none): what the page shows
+// next to security.tls_min_version, to warn before a minimum cuts this
+// browser off. Behind a proxy, it is the proxy's connection, the one the
+// minimum applies to.
+type securityClientInfo struct {
+	api.Client
+	TLS string `json:"tls"`
 }
 
 // securityBody sets security settings by key; null puts one back to its
@@ -169,7 +181,11 @@ func (m *Module) securityItems(r *http.Request) securityResponse {
 		}
 		out = append(out, v)
 	}
-	return securityResponse{Items: out, Client: m.securityClient(r)}
+	info := securityClientInfo{Client: m.securityClient(r)}
+	if r.TLS != nil {
+		info.TLS = tlsutil.VersionName(r.TLS.Version)
+	}
+	return securityResponse{Items: out, Client: info}
 }
 
 func (m *Module) getSecurity(w http.ResponseWriter, r *http.Request) error {

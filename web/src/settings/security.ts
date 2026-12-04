@@ -46,6 +46,8 @@ export interface SecurityClient {
   peer: string
   viaProxy: boolean
   forwarded: boolean
+  /** The TLS version of the request's connection ("1.2", "1.3"; absent from older servers). */
+  tls?: string
 }
 
 /** The settings, in the order the page shows them. */

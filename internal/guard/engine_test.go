@@ -383,6 +383,62 @@ func TestExempt(t *testing.T) {
 	}
 }
 
+// The client of an SSH tunnel to a panel that listens on this machine
+// only: its SSH failures do not count, it is listed, its panel failures
+// count as anyone's; loopback is not exempted, and the time is bounded.
+func TestExemptSSH(t *testing.T) {
+	te := newTestEngine(t, testConfig(), "")
+	ctx := context.Background()
+	te.fail("203.0.113.7", 4)
+	if err := te.ExemptSSH(ctx, "203.0.113.7", 30*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if ttl := te.fw.sets["exemptssh 203.0.113.7/32"]; ttl != 30*time.Minute {
+		t.Errorf("exempt time = %v", ttl)
+	}
+	te.fail("203.0.113.7", 10)
+	if got := te.bans(); len(got) != 0 {
+		t.Fatalf("a tunnel's client was banned for its SSH failures: %v", got)
+	}
+	if st := te.Status(ctx, 0); !slices.Equal(st.ExemptSSH, []string{"203.0.113.7/32"}) || len(st.Exempt) != 0 {
+		t.Fatalf("status %v %v", st.ExemptSSH, st.Exempt)
+	}
+	te.panelFail("203.0.113.7", 5)
+	if got := te.bans(); len(got) != 1 {
+		t.Fatalf("panel failures of a tunnel's client: %v", got)
+	}
+	// Over: SSH failures count again.
+	te.now = te.now.Add(31 * time.Minute)
+	te.Tick(ctx)
+	te.fail("203.0.113.7", 5)
+	if got := te.bans(); len(got) != 2 {
+		t.Fatalf("bans after the exemption = %v", got)
+	}
+	if err := te.ExemptSSH(ctx, "127.0.0.1", time.Hour); err != nil || te.fw.sets["exemptssh 127.0.0.1/32"] != 0 {
+		t.Errorf("exempting loopback: %v", err)
+	}
+	if err := te.ExemptSSH(ctx, "203.0.113.7", time.Second); !errors.Is(err, ErrDuration) {
+		t.Errorf("a second's exemption: %v", err)
+	}
+}
+
+// The tunnels' clients pass for the SSH ports only, before any drop.
+func TestRenderExemptSSH(t *testing.T) {
+	out := Render(TableSpec{SSHPorts: []int{22, 2222}, PanelPorts: []int{8443}})
+	for _, want := range []string{"tcp dport { 22, 2222 } ip saddr @exemptssh4 return", "tcp dport { 22, 2222 } ip6 saddr & ffff:ffff:ffff:ffff:: @exemptssh6 return",
+		"set exemptssh4 {", "set exemptssh6 {"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if i, j := strings.Index(out, "@exemptssh4 return"), strings.Index(out, "@all4 counter drop"); i < 0 || j < 0 || i > j {
+		t.Errorf("the SSH exemption is not before the drops:\n%s", out)
+	}
+	if out := Render(TableSpec{PanelPorts: []int{8443}}); strings.Contains(out, "@exemptssh4 return") {
+		t.Errorf("SSH exemption rules without SSH ports:\n%s", out)
+	}
+}
+
 func TestEscalationAndExpiry(t *testing.T) {
 	te := newTestEngine(t, testConfig(), "")
 	ctx := context.Background()

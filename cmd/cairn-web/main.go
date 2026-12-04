@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"database/sql"
 	"errors"
 	"flag"
@@ -104,6 +103,14 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// Reached through an SSH tunnel, the panel's address is localhost: its
+	// self-signed certificate follows the scope in force (a switch only
+	// counts once confirmed, which restarts this process).
+	if changed, err := tlsHolder.FollowListenScope(cfg.Server.Scope() == config.ListenScopeLocal); err != nil {
+		log.Warn("the self-signed certificate was not made for where the panel listens", "scope", cfg.Server.Scope(), "err", err)
+	} else if changed {
+		log.Info("made a new self-signed certificate for where the panel listens", "scope", cfg.Server.Scope())
+	}
 	box, err := secrets.LoadOrCreate(cfg.Paths.DataDir)
 	if err != nil {
 		return err
@@ -187,7 +194,13 @@ func run(cfgPath string, log *slog.Logger) error {
 	// Intrusion prevention: watches the guard, and keeps the address of an
 	// administrator at work out of its bans (through the authenticator and
 	// after a sign-in, below).
-	guardMod := &guardmod.Module{Helper: helper, DB: db, Events: bus, Log: log, Modules: registry}
+	// Reached through SSH tunnels (scope local, or a switch to it waiting;
+	// a switch restarts this process), every administrator is 127.0.0.1:
+	// the address throttle leaves loopback alone, and intrusion prevention
+	// exempts the tunnels' clients from the SSH bans instead of the
+	// administrator's address from the panel's.
+	core.SetTunnelScope(cfg.Server.Scope() == config.ListenScopeLocal || cfg.Server.ListenPending == config.ListenScopeLocal)
+	guardMod := &guardmod.Module{Helper: helper, DB: db, Events: bus, Log: log, Modules: registry, TunnelScope: core.TunnelScope}
 
 	// Messages start with the panel's title; the notifier sends nothing
 	// before it runs, and queued events wait in the outbox.
@@ -273,8 +286,10 @@ func run(cfgPath string, log *slog.Logger) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ConnContext:       api.ConnContext,
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: tlsHolder.GetCertificate},
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		// The lowest TLS version is a security setting, read at every
+		// handshake.
+		TLSConfig: panelTLS(tlsHolder.GetCertificate, func() string { return settings.Security().String(secset.TLSMinVersion) }),
+		ErrorLog:  slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		// "OPTIONS *" goes to the gate like every other request, not to
 		// net/http's own answer (200, no body), which a Go server alone
 		// gives.
@@ -295,15 +310,21 @@ func run(cfgPath string, log *slog.Logger) error {
 		_ = srv.Shutdown(shutdown)
 	}()
 
-	// As ListenAndServeTLS, but a connection that does not start with a
-	// TLS handshake (plain HTTP to this port) is closed without net/http's
-	// own 400.
-	ln, err := net.Listen("tcp", cfg.Server.Listen)
+	// As ListenAndServeTLS, on every address the listen scope gives.
+	listeners, err := listenPanel(cfg.Server, log)
 	if err != nil {
 		return err
 	}
-	log.Info("cairn-web listening", "addr", cfg.Server.Listen, "version", buildinfo.Version)
-	err = srv.ServeTLS(tlsutil.HandshakeOnly(ln), "", "")
+	addrs := make([]string, len(listeners))
+	netAddrs := make([]net.Addr, len(listeners))
+	for i, ln := range listeners {
+		addrs[i], netAddrs[i] = ln.Addr().String(), ln.Addr()
+	}
+	// What the status and the check-up report: these listeners, not the
+	// configuration.
+	coreMod.SetListening(netAddrs)
+	log.Info("cairn-web listening", "addr", addrs, "scope", cfg.Server.Scope(), "pending", cfg.Server.ListenPending, "version", buildinfo.Version)
+	err = serveTLS(srv, listeners)
 	if errors.Is(err, http.ErrServerClosed) {
 		<-stopped
 		return nil

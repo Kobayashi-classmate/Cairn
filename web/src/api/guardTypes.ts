@@ -105,6 +105,11 @@ export interface GuardView extends GuardSettings {
   peer?: string
   /** Bans made since midnight (the server's time). */
   today: number
+  /**
+   * The panel is reached through SSH tunnels (it listens on this machine
+   * only): SSH is the only way in (absent from older servers).
+   */
+  tunnelScope?: boolean
 }
 
 export interface GuardUnbanRequest {

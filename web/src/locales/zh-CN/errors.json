@@ -434,14 +434,17 @@
       "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则：{rules}",
       "panel_elsewhere": "有不是面板创建的规则放行了面板端口，在这里限制不会生效。请先删除这些规则：{rules}",
       "panel_self_block": "你的地址 {address} 将无法再访问面板。请先把它加进允许的地址或受信任的地址，或者在服务器本机上（经 SSH 隧道）做这项修改。",
-      "docker_not_published": "{container} 没有把端口 {port}/{protocol} 发布到其他主机能访问的地址上。"
+      "docker_not_published": "{container} 没有把端口 {port}/{protocol} 发布到其他主机能访问的地址上。",
+      "ssh_tunnel_block": "面板是通过来自 {address} 的 SSH 会话访问的：这项修改会让这个地址连不上 SSH，面板将无法打开。请保留对 {address} 的放行，或先让面板监听所有地址。",
+      "ssh_local_closed": "面板只监听本机，需要通过 SSH 访问：关闭 SSH 访问将无法再进入面板。请先把面板改为监听所有地址（设置 › 面板，或 sudo cairn panel-listen all）。"
     },
     "guard": {
       "self_ban": "这是你自己的地址（{address}），封禁它会把你自己挡在外面。",
       "allow_exists": "{address} 已经在名单中。",
       "allow_not_found": "{address} 不在名单中（或已被移除）。",
       "allow_full": "永不封禁名单已满（{max} 条）。",
-      "failed": "入侵防御无法应用这项修改：{detail}"
+      "failed": "入侵防御无法应用这项修改：{detail}",
+      "tunnel_ban": "{address} 是到面板的 SSH 隧道的来源地址：封禁它会切断面板。"
     },
     "panel": {
       "port_invalid": "端口 {port} 不能用作面板端口。",
@@ -449,7 +452,8 @@
       "port_no_free": "{min} 到 {max} 之间已经没有空闲端口，请自己填写一个。",
       "port_elsewhere": "只能从新地址（端口 {port}）确认这次修改。",
       "logo_too_large": "Logo 文件超过 {max}。",
-      "logo_too_big": "Logo 为 {width} × {height} 像素，最大只能是 {maxSide} × {maxSide}。"
+      "logo_too_big": "Logo 为 {width} × {height} 像素，最大只能是 {maxSide} × {maxSide}。",
+      "listen_restart_failed": "切换已保留，但面板服务没能重启（{detail}），仍按原来的方式监听。请在服务器上运行：sudo systemctl restart cairn-web"
     },
     "ssh": {
       "config_invalid": "SSH 配置无效：{output}",
@@ -750,7 +754,9 @@
     "ssh_elsewhere": "有不是面板添加的规则在放行 SSH，在这里限制不会生效。请先删掉这些规则。",
     "panel_elsewhere": "有不是面板创建的规则放行了面板端口，在这里限制不会生效。请先删除这些规则。",
     "panel_self_block": "你自己的地址将无法再访问面板。",
-    "docker_not_published": "这个容器没有把该端口发布到其他主机能访问的地址上。"
+    "docker_not_published": "这个容器没有把该端口发布到其他主机能访问的地址上。",
+    "ssh_tunnel_block": "面板是通过 SSH 会话访问的，这项修改会让该会话的来源地址连不上 SSH。",
+    "ssh_local_closed": "面板只监听本机：不能关闭 SSH 访问。"
   },
   "panel": {
     "port_invalid": "这个端口不能用作面板端口。",
@@ -772,7 +778,13 @@
     },
     "logo_not_image": "Logo 必须是 PNG 或 JPEG 图片。",
     "logo_too_large": "Logo 文件太大。",
-    "logo_too_big": "Logo 的宽度或高度超出限制。"
+    "logo_too_big": "Logo 的宽度或高度超出限制。",
+    "listen_current": "面板已经是这种监听方式。",
+    "listen_pending": "面板监听方式的切换正在等待确认，请等确认或改回之后再试。",
+    "listen_no_pending": "没有需要确认的监听方式切换（可能已经确认过，或已经改回）。",
+    "listen_not_tunnel": "只能通过 SSH 隧道确认：请通过隧道（不要经过反向代理）打开 localhost 地址，在那里确认。",
+    "listen_not_outside": "只能从其他主机确认：请直接用服务器地址打开面板（不要经过隧道），在那里确认。",
+    "listen_restart_failed": "切换已保留，但面板服务没能重启。"
   },
   "ssh": {
     "not_installed": "未安装 SSH 服务器。",
@@ -835,7 +847,8 @@
     "allow_exists": "此地址已在名单里。",
     "allow_not_found": "此地址不在名单里（或已被删除）。",
     "allow_full": "永不封禁的名单已满。",
-    "failed": "入侵防御无法应用这项修改。"
+    "failed": "入侵防御无法应用这项修改。",
+    "tunnel_ban": "这个地址承载着到面板的 SSH 隧道，不能封禁。"
   },
   "settings": {
     "security_invalid": "安全设置的取值不符合要求。"

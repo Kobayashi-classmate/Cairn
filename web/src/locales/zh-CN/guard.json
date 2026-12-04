@@ -174,7 +174,8 @@
       "install": "安装程序",
       "panel": "面板",
       "cli": "命令行",
-      "firewall": "防火墙（信任地址）"
+      "firewall": "防火墙（信任地址）",
+      "tunnel": "SSH 隧道"
     },
     "firewallHint": "防火墙的信任地址，请在防火墙中修改。",
     "firewallLink": "防火墙地址规则",
@@ -216,5 +217,6 @@
     "ssh": "已封禁：SSH",
     "panel": "已封禁：面板",
     "all": "已封禁：所有端口"
-  }
+  },
+  "tunnelScope": "面板只监听本机，通过 SSH 隧道访问，因此 SSH 是唯一的入口。有到面板的隧道连着时，隧道的来源地址在 SSH 上不会被封禁；确认切换时所用的地址永不封禁（来源：SSH 隧道）。如果被挡在外面，在服务器控制台上运行：sudo cairn guard unban --all 或 sudo cairn panel-listen all。"
 }

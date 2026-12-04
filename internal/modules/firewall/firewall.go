@@ -184,7 +184,7 @@ func helperError(err error) error {
 	case helperapi.CodeFirewallNotFound:
 		return api.NewError(http.StatusNotFound, he.Code, he.Params)
 	case "validation.invalid", helperapi.CodeFirewallDenyNeedsSrc, helperapi.CodeFirewallOverlap, helperapi.CodeFirewallSelfBlock,
-		helperapi.CodeFirewallPanelSelf:
+		helperapi.CodeFirewallPanelSelf, helperapi.CodeFirewallSSHTunnel, helperapi.CodeFirewallSSHLocalClosed:
 		return api.NewError(http.StatusBadRequest, he.Code, he.Params)
 	}
 	return api.NewError(http.StatusConflict, he.Code, he.Params)

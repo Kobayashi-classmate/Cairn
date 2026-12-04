@@ -111,6 +111,15 @@ type PanelPort struct {
 type panelPortState struct {
 	Pending      *panelPortPending            `json:"pending,omitempty"`
 	LastRollback *helperapi.PanelPortRollback `json:"lastRollback,omitempty"`
+	// Listen is a switch of the listen scope waiting for confirmation
+	// (panellisten.go); it and Pending never wait at the same time.
+	Listen             *panelListenPending            `json:"listen,omitempty"`
+	LastListenRollback *helperapi.PanelListenRollback `json:"lastListenRollback,omitempty"`
+	// ListenRestart is a restart of cairn-web owed since a switch of the
+	// listen scope was made (confirmed, or from the console): written
+	// before the restart is tried, cleared once cairn-web is seen
+	// listening per the new scope (settleRestart).
+	ListenRestart *panelListenRestart `json:"listenRestart,omitempty"`
 }
 
 // panelPortPending is a move waiting for its confirmation.
@@ -128,11 +137,15 @@ type panelPortPending struct {
 
 // panelRestart restarts cairn-web without waiting for it (tests replace
 // it). The request that moved the panel is still being answered: systemd
-// stops cairn-web gracefully, which lets it finish.
+// stops cairn-web gracefully, which lets it finish. Without systemd it
+// restarts nothing and says so with errPanelNoSystemd: a move of the port
+// goes on as before (whoever runs cairn-web by hand restarts it), a
+// switch of where the panel listens takes it for a failure, never for
+// success (panellisten.go).
 var panelRestart = func(ctx context.Context, log io.Writer) error {
 	if !systemdRunning() {
 		_, _ = fmt.Fprintf(log, "No systemd: %s is not restarted; restart it for it to listen on the new port.\n", panelUnit)
-		return nil
+		return errPanelNoSystemd
 	}
 	ctx, cancel := detached(ctx, fwCommandLimit)
 	defer cancel()
@@ -342,6 +355,9 @@ func (p *PanelPort) set(ctx context.Context, c helperapi.Caller, q helperapi.Pan
 	if st.Pending != nil {
 		return helperapi.PanelPortChange{}, &helperapi.Error{Code: helperapi.CodePanelPortPending, Params: map[string]any{"id": st.Pending.ID}}
 	}
+	if st.Listen != nil {
+		return helperapi.PanelPortChange{}, &helperapi.Error{Code: helperapi.CodePanelListenPending, Params: map[string]any{"id": st.Listen.ID}}
+	}
 	cfg, host, old, err := p.configured()
 	if err != nil {
 		return helperapi.PanelPortChange{}, err
@@ -383,7 +399,7 @@ func (p *PanelPort) set(ctx context.Context, c helperapi.Caller, q helperapi.Pan
 		p.follow(ctx, log)
 		return helperapi.PanelPortChange{}, errors.Join(err, serr)
 	}
-	if err := panelRestart(ctx, log); err != nil {
+	if err := panelRestart(ctx, log); err != nil && !errors.Is(err, errPanelNoSystemd) {
 		// cairn-web was not restarted and still listens on the old port:
 		// the old port goes back into the configuration at once.
 		cfg.Server.Listen = pending.OldListen
@@ -501,7 +517,8 @@ func (p *PanelPort) confirm(ctx context.Context, _ helperapi.Caller, q helperapi
 }
 
 // Rollback puts the panel back on its old port when the move tx was not
-// confirmed in time. It is what the move's timer runs: the timer is started
+// confirmed in time, or back to its old listen scope for a switch of it
+// (panellisten.go). It is what the move's timer runs: the timer is started
 // before the move is applied, so it fires that much early and waits for the
 // rest once; a rollback that fails is tried again a few times, and stays
 // pending for the next start of the helper when it keeps failing.
@@ -536,6 +553,9 @@ func (p *PanelPort) rollback(ctx context.Context, tx string, mayWait bool) (time
 	if err != nil {
 		return 0, err
 	}
+	if helperapi.ValidPanelListenTxID(tx) {
+		return p.rollbackListen(ctx, st, tx, mayWait)
+	}
 	pending := st.Pending
 	if pending == nil || pending.ID != tx {
 		return 0, nil // confirmed meanwhile
@@ -560,7 +580,7 @@ func (p *PanelPort) rollback(ctx context.Context, tx string, mayWait bool) (time
 	// cairn-web may listen on the new port (also when an earlier try put
 	// the old one back into the configuration and failed after that): it
 	// is restarted every time, and the move stays pending until it was.
-	if err := panelRestart(ctx, log); err != nil {
+	if err := panelRestart(ctx, log); err != nil && !errors.Is(err, errPanelNoSystemd) {
 		return 0, err
 	}
 	st.Pending = nil
@@ -590,19 +610,33 @@ func (p *PanelPort) Recover(ctx context.Context) error {
 		return err
 	}
 	st, err := p.load()
-	if err != nil || st.Pending == nil {
+	if err == nil && st.Pending == nil && st.Listen == nil {
+		err = p.dropStaleListen(ctx, p.logWriter())
+	}
+	if err != nil || st.Pending == nil && st.Listen == nil {
 		unlock()
+		if err == nil {
+			// A restart of cairn-web owed after a switch of where it
+			// listens is tried again.
+			p.retryRestart(ctx)
+		}
 		return err
 	}
-	tx := st.Pending.ID
-	left := time.Unix(st.Pending.Expires, 0).Sub(p.clock())
-	if !st.Pending.Applying && left > 0 {
+	// A move of the port, or a switch of the listen scope: never both.
+	tx, expires, applying := "", int64(0), false
+	if st.Pending != nil {
+		tx, expires, applying = st.Pending.ID, st.Pending.Expires, st.Pending.Applying
+	} else {
+		tx, expires, applying = st.Listen.ID, st.Listen.Expires, st.Listen.Applying
+	}
+	left := time.Unix(expires, 0).Sub(p.clock())
+	if !applying && left > 0 {
 		if !p.scheduled(ctx, tx) {
 			// Never longer than a move waits: the clock may have been set
 			// since.
 			err = p.schedule(ctx, tx, min(left, panelPortWait))
 			if p.Log != nil {
-				p.Log.Warn("a move of the panel's port was left pending without its rollback timer; the timer is started again",
+				p.Log.Warn("a change of where the panel listens was left pending without its rollback timer; the timer is started again",
 					"tx", tx, "seconds", int(left/time.Second), "err", err)
 			}
 		}
@@ -610,8 +644,8 @@ func (p *PanelPort) Recover(ctx context.Context) error {
 		return err
 	}
 	if p.Log != nil {
-		p.Log.Warn("a move of the panel's port was left pending past its time; rolling it back", "tx", tx,
-			"interrupted", st.Pending.Applying)
+		p.Log.Warn("a change of where the panel listens was left pending past its time; rolling it back", "tx", tx,
+			"interrupted", applying)
 	}
 	unlock()
 	return p.Rollback(ctx, tx)
@@ -633,9 +667,13 @@ func (p *PanelPort) schedule(ctx context.Context, tx string, delay time.Duration
 	ctx, cancel := detached(ctx, fwCommandLimit)
 	defer cancel()
 	seconds := max(int((delay+time.Second-1)/time.Second), 1)
-	_, err := queryCommand(ctx, "systemd-run", "--unit="+panelPortUnit+tx, "--description=Cairn: put the panel back on its old port",
+	description, command := "--description=Cairn: put the panel back on its old port", "port-rollback"
+	if helperapi.ValidPanelListenTxID(tx) {
+		description, command = "--description=Cairn: put back where the panel listens", "listen-rollback"
+	}
+	_, err := queryCommand(ctx, "systemd-run", "--unit="+panelPortUnit+tx, description,
 		"--on-active="+strconv.Itoa(seconds), "--timer-property=AccuracySec=1s",
-		"--property=CollectMode=inactive-or-failed", "--property=Type=oneshot", p.Executable, "panel", "port-rollback", tx)
+		"--property=CollectMode=inactive-or-failed", "--property=Type=oneshot", p.Executable, "panel", command, tx)
 	if err != nil {
 		return fmt.Errorf("start the rollback timer: %w", err)
 	}

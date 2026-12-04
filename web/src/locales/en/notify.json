@@ -85,7 +85,9 @@
       "test": "Test message",
       "job_failed": "Task failed",
       "panel_port": "Panel moved to another port",
-      "panel_port_rolled_back": "Panel moved back to its old port"
+      "panel_port_rolled_back": "Panel moved back to its old port",
+      "panel_listen": "Where the panel listens changed",
+      "panel_listen_rolled_back": "Switch of where the panel listens went back"
     },
     "cloud": {
       "announcement": "Official message"

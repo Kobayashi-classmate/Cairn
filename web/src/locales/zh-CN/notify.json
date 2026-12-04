@@ -85,7 +85,9 @@
       "test": "测试消息",
       "job_failed": "任务失败",
       "panel_port": "面板已改端口",
-      "panel_port_rolled_back": "面板已退回原端口"
+      "panel_port_rolled_back": "面板已退回原端口",
+      "panel_listen": "面板监听方式已改变",
+      "panel_listen_rolled_back": "面板监听方式已改回"
     },
     "cloud": {
       "announcement": "官方消息"

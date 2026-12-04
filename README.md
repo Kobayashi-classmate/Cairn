@@ -92,6 +92,7 @@ Lost access? On the server's console:
 | The panel or SSH behind the firewall | `sudo cairn-helper firewall panel-open`, `sudo cairn-helper firewall ssh-open` |
 | Your address, blocked by intrusion prevention (SSH or the panel stopped answering from your network after failed sign-ins); from the console or another network | `sudo cairn guard unban --all` (or `sudo cairn guard off`) |
 | A security setting locks you out or was set wrong | `sudo cairn security defaults` |
+| The panel listens on this machine only and you cannot open a tunnel | `sudo cairn panel-listen all` |
 
 `cairn -h` lists every command, and `cairn <command> -h` its flags.
 

@@ -292,7 +292,124 @@ const DefaultCloudURL = "https://github.com/Kobayashi-classmate/Cairn/releases/d
 // Server configures the HTTPS listener.
 type Server struct {
 	// Listen is host:port; the installer picks a random port in 20000-60000.
+	// It is where the panel listens in ListenScopeAll, and is never
+	// rewritten by a change of the scope: switching back to all restores
+	// exactly this address, a specific IP included.
 	Listen string `toml:"listen"`
+	// ListenScope is where the panel listens: ListenScopeAll (the default,
+	// written as no key at all) on Listen, or ListenScopeLocal on the
+	// loopback addresses only (127.0.0.1 and ::1, Listen's port), reached
+	// through an SSH tunnel. A version without it ignores the key and
+	// listens on Listen.
+	ListenScope string `toml:"listen_scope,omitempty"`
+	// ListenPending is the scope a switch of it waits for confirmation to
+	// (internal/helper: panellisten.go); empty when none waits. While it
+	// waits, the panel listens as both scopes say (ListenAddresses).
+	ListenPending string `toml:"listen_pending,omitempty"`
+}
+
+// Listen scopes (Server.ListenScope).
+const (
+	ListenScopeAll   = "all"
+	ListenScopeLocal = "local"
+)
+
+// ValidListenScope reports whether s is a listen scope.
+func ValidListenScope(s string) bool { return s == ListenScopeAll || s == ListenScopeLocal }
+
+// Scope is the scope in force: ListenScopeLocal or ListenScopeAll.
+func (s Server) Scope() string {
+	if s.ListenScope == ListenScopeLocal {
+		return ListenScopeLocal
+	}
+	return ListenScopeAll
+}
+
+// LocalOnly reports whether the panel listens on the loopback addresses
+// alone: scope local, and no switch waiting (during a switch the outside
+// address is served as well).
+func (s Server) LocalOnly() bool { return s.Scope() == ListenScopeLocal && s.ListenPending == "" }
+
+// Port is the port of Listen ("" when it has none).
+func (s Server) Port() string {
+	_, port, err := net.SplitHostPort(s.Listen)
+	if err != nil {
+		return ""
+	}
+	return port
+}
+
+// ListenAddress is one address the panel listens on. A Required one that
+// cannot be listened on stops cairn-web; the others are logged and left
+// out (::1 on a host without IPv6).
+type ListenAddress struct {
+	Addr     string
+	Required bool
+}
+
+// The loopback addresses of scope local.
+const (
+	LoopbackV4 = "127.0.0.1"
+	LoopbackV6 = "::1"
+)
+
+// ListenAddresses are the addresses cairn-web listens on: Listen in
+// scope all; 127.0.0.1 and ::1 on Listen's port in scope local; while a
+// switch waits, both, so that the panel stays where it was and is reached
+// where it goes. A wildcard Listen ("", 0.0.0.0, ::) covers the loopback
+// addresses itself (Go listens on both families for it), and binding them
+// beside it would fail: they are added only beside a specific address.
+func (s Server) ListenAddresses() []ListenAddress {
+	host, port, err := net.SplitHostPort(s.Listen)
+	if err != nil {
+		return nil
+	}
+	loopback := []ListenAddress{
+		{Addr: net.JoinHostPort(LoopbackV4, port), Required: true},
+		{Addr: net.JoinHostPort(LoopbackV6, port)},
+	}
+	if s.LocalOnly() {
+		return loopback
+	}
+	out := []ListenAddress{{Addr: s.Listen, Required: true}}
+	if s.Scope() == ListenScopeAll && s.ListenPending == "" {
+		return out
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		return out
+	}
+	// Beside a specific address the loopback ones are extra: should one
+	// not be possible, the panel still listens where it did.
+	for _, l := range loopback {
+		if lh, _, _ := net.SplitHostPort(l.Addr); net.ParseIP(lh).Equal(net.ParseIP(host)) {
+			continue
+		}
+		out = append(out, ListenAddress{Addr: l.Addr})
+	}
+	return out
+}
+
+// LoopbackAddress is where a program on this machine reaches cairn-web:
+// 127.0.0.1 on the panel's port whenever the panel listens there (scope
+// local, a switch waiting, or a wildcard Listen; ::1 for a Listen of
+// "::" as before), or Listen itself when it is a specific address and
+// the scope is all. "" when Listen has no port.
+func (s Server) LoopbackAddress() string {
+	host, port, err := net.SplitHostPort(s.Listen)
+	if err != nil {
+		return ""
+	}
+	ip := net.ParseIP(host)
+	switch {
+	case s.Scope() == ListenScopeLocal || s.ListenPending != "":
+		host = LoopbackV4
+	case host == "" || ip != nil && ip.IsUnspecified():
+		host = LoopbackV4
+		if ip != nil && ip.To4() == nil {
+			host = LoopbackV6
+		}
+	}
+	return net.JoinHostPort(host, port)
 }
 
 // UI holds presentation defaults.
@@ -357,6 +474,12 @@ func (c Config) Validate() error {
 	if _, _, err := net.SplitHostPort(c.Server.Listen); err != nil {
 		return fmt.Errorf("config: server.listen %q: %w", c.Server.Listen, err)
 	}
+	if s := c.Server.ListenScope; s != "" && !ValidListenScope(s) {
+		return fmt.Errorf("config: server.listen_scope %q must be all or local", s)
+	}
+	if p := c.Server.ListenPending; p != "" && (!ValidListenScope(p) || p == c.Server.Scope()) {
+		return fmt.Errorf("config: server.listen_pending %q must be the scope other than listen_scope", p)
+	}
 	if !i18n.IsSupported(c.UI.DefaultLocale) {
 		return fmt.Errorf("config: ui.default_locale %q is not supported", c.UI.DefaultLocale)
 	}
@@ -399,6 +522,11 @@ func Save(path string, c Config, mode fs.FileMode, uid, gid int) error {
 	}
 	if c.Cloud.Channel == ChannelAuto {
 		c.Cloud.Channel = ""
+	}
+	// Scope all, the default, is no key: the file looks as before the
+	// scope existed.
+	if c.Server.ListenScope == ListenScopeAll {
+		c.Server.ListenScope = ""
 	}
 	body, err := toml.Marshal(c)
 	if err != nil {

@@ -144,6 +144,11 @@ export interface FirewallView {
   panelPort: number
   /** The ports the panel's rule covers: two while a move of the panel waits for confirmation. */
   panelPorts: number[]
+  /**
+   * The panel listens on this machine only: no rule lets its port in, and
+   * panelAccess does not apply (it is kept for when it listens outside again).
+   */
+  panelLocal?: boolean
   rules: FirewallRule[]
   addresses: FirewallAddress[]
   forwards: FirewallForward[]

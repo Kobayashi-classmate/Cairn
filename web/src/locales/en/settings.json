@@ -92,6 +92,21 @@
           "cf-connecting-ip": "CF-Connecting-IP is believed whenever a request comes from a listed proxy. Cloudflare overwrites it, so keep it only when Cloudflare connects to the panel directly and only Cloudflare’s ranges are listed. With nginx or another proxy between Cloudflare and the panel, choose X-Forwarded-For and list both.",
           "true-client-ip": "True-Client-IP is believed whenever a request comes from a listed proxy. Keep it only if that proxy or CDN always sets it itself, overwriting the client’s; otherwise any client can choose its address. X-Forwarded-For is the safe choice."
         }
+      },
+      "tls_min_version": {
+        "label": "Lowest TLS version",
+        "hint": "The oldest TLS version a browser or program may use to connect to the panel. A change applies to new connections at once; connections already open stay up. If the panel cannot be reached after a change, run on the server: sudo cairn security defaults tls_min_version",
+        "options": {
+          "1": {
+            "2": "TLS 1.2 and 1.3",
+            "3": "TLS 1.3 only"
+          }
+        },
+        "optionWarnings": {
+          "1": {
+            "3": "Very old browsers and some scripts, monitoring tools and libraries cannot use TLS 1.3: they can no longer connect to the panel."
+          }
+        }
       }
     },
     "range": "From {min} to {max}.",
@@ -140,6 +155,12 @@
       "seen": "The panel sees your address as {address}.",
       "via": "It came from the trusted proxy {peer}.",
       "untrusted": "Your request came through a proxy ({peer}) that is not on the list: until it is, every client behind it looks like {peer} to the panel, in sign-in limits and in the logs."
+    },
+    "tls": {
+      "connection": "This page reached the panel over TLS {version}.",
+      "cutOff": "This browser connects with TLS {version}: once saved, it can no longer reach the panel. Use a browser that supports TLS 1.3, or undo the change on the server with: sudo cairn security defaults tls_min_version",
+      "cutOffProxy": "This connection comes from a trusted proxy in front of the panel, which connects with TLS {version}: once saved, that proxy can no longer reach the panel. Set the proxy to use TLS 1.3 first, or undo the change on the server with: sudo cairn security defaults tls_min_version",
+      "connectionProxy": "The trusted proxy in front of the panel connects to it over TLS {version} (not your browser's version)."
     }
   },
   "recoveryCodes": {
@@ -275,7 +296,8 @@
       "open": "Panel open to every host",
       "sources": "Panel limited to {sources}",
       "closed": "Panel closed to other hosts"
-    }
+    },
+    "panelLocal": "The panel listens on this machine only (Listen on this machine only, below): no host other than this server can reach its port, whatever is set here. The setting ({state}) is kept and applies again once the panel listens on all addresses."
   },
   "panelMoved": {
     "title": "The panel moved",
@@ -395,5 +417,56 @@
     "changeUrl": "Change address",
     "showUrl": "Show address",
     "useOfficial": "Use the official service"
+  },
+  "panelListen": {
+    "title": "Listen on this machine only",
+    "intro": "The panel can listen on this server itself only (127.0.0.1 and ::1), so that its port does not exist for other hosts at all. You then reach it through an SSH tunnel from your computer. Unlike closing panel access in the firewall, this does not depend on the firewall.",
+    "scopeAll": "All addresses",
+    "scopeLocal": "This machine only",
+    "allNow": "The panel listens on all addresses of the server, port {port}.",
+    "localNow": "The panel listens on 127.0.0.1 and ::1 only, port {port}: other hosts cannot reach it.",
+    "howAll": "Before you switch, open the tunnel on your computer with the command below, open the address below through it in another tab and sign in there. The confirmation is made from that tab.",
+    "howLocal": "Reach the panel through an SSH tunnel: run the command below on your computer and keep it open, then open the address below.",
+    "commandLabel": "Tunnel command (on your computer)",
+    "commandHint": "Replace USER with your SSH user name. The server is the address this browser uses now.",
+    "addressLabel": "Address to open through the tunnel",
+    "entryNote": "The entry address is remembered per host name: a browser that opened it at the server's address has to open it once more on localhost, and sign in there again.",
+    "certNote": "When the switch is confirmed, the panel's self-signed certificate is made anew for localhost, 127.0.0.1 and ::1 (the browser warns once more), and made for its previous name again when the panel listens on all addresses again. A certificate from Let's Encrypt or one uploaded is left as it is: it does not name localhost, so the browser warns about the name.",
+    "wayBack": "If you can no longer open the tunnel, run on the server: sudo cairn panel-listen all",
+    "ready": "The tunnel is open, and I signed in through it in another tab. I confirm the switch there within {minutes} minutes, or it goes back by itself.",
+    "toLocal": "Listen on this machine only",
+    "toLocalTitle": "Listen on this machine only?",
+    "toLocalText": "Other hosts will no longer reach the panel once you confirm the switch through the tunnel. Until then the panel also listens as before; without the confirmation within {minutes} minutes it goes back by itself. Your tunnel:",
+    "toAll": "Listen on all addresses again",
+    "toAllTitle": "Listen on all addresses again?",
+    "toAllText": "The panel will listen on all addresses of the server again; the firewall lets port {port} in as far as panel access allows. Confirm the switch within {minutes} minutes by opening the panel at the server's address from your computer (not through the tunnel) and signing in there, or it goes back by itself. That cannot work while panel access in the firewall is closed, or limited to addresses yours is not among: then switch on the server's console with sudo cairn panel-listen all.",
+    "pendingLocal": "Switching to this machine only",
+    "pendingAll": "Switching back to all addresses",
+    "step": {
+      "applied": "Switched",
+      "tunnel": "Confirm through the tunnel",
+      "outside": "Confirm from outside",
+      "kept": "Kept"
+    },
+    "until": "Goes back at {time} ({seconds} s) unless confirmed",
+    "confirmHere": "This page came through the new way in: confirm to keep the switch.",
+    "waitTunnel": "Open {address} through the tunnel, sign in there and confirm the switch on this page there. This page cannot confirm it: it did not come through the tunnel.",
+    "waitOutside": "Open the panel at the server's address on port {port} from your computer, not through the tunnel, sign in there and confirm the switch. This page cannot confirm it: it came through the tunnel.",
+    "confirm": "Confirm",
+    "confirmedLocal": "The panel listens on this machine only now. It restarts; keep the tunnel open.",
+    "confirmedAll": "The panel listens on all addresses again. It restarts.",
+    "rolledBackLocal": "The last switch to this machine only was not confirmed through the tunnel in time and went back.",
+    "rolledBackAll": "The last switch back to all addresses was not confirmed from outside in time and went back.",
+    "portPending": "A move of the panel's port waits for its confirmation: switch where the panel listens once it is done.",
+    "copy": "Copy",
+    "sshOnly": "In this mode SSH is the only way to the panel. What keeps it open: the address of the SSH session you confirm the switch through goes on intrusion prevention's never-block list (you may remove it later), and while a tunnel to the panel is open, the addresses it comes from are not blocked on SSH. Firewall changes that would keep a tunnel's address from SSH are refused. From the server's console, sudo cairn panel-listen all, sudo cairn-helper firewall ssh-open and sudo cairn guard unban --all always work.",
+    "neverBlocked": "Never blocked for the tunnel: {addresses}",
+    "tunnelsNow": "SSH tunnels to the panel now come from: {addresses}",
+    "restartNeeded": "The panel's service does not listen as this setting says yet (its restart after the switch did not happen): it may still be reachable from other hosts. Restart it on the server with: sudo systemctl restart cairn-web",
+    "specificTitle": "The panel listens on one address only ({addresses}), not on 127.0.0.1: a tunnel cannot be tested before the switch.",
+    "specificText": "After you switch, the panel also listens on 127.0.0.1 for {minutes} minutes: open the tunnel, open the address below through it, sign in there and confirm within that time. Or switch from the server's console after opening your SSH session: sudo cairn panel-listen local",
+    "readySpecific": "I have read this: the tunnel, the sign-in through it and the confirmation must fit in {minutes} minutes, or the switch goes back by itself.",
+    "serverHint": "This page is not open at the server's own address (it came through localhost or a proxy): replace SERVER with an address of the server.",
+    "waitPoll": "This card checks every few seconds: a tab opened through the tunnel shows the Confirm button by itself."
   }
 }

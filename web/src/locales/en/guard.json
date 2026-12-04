@@ -174,7 +174,8 @@
       "install": "Installer",
       "panel": "Panel",
       "cli": "Command line",
-      "firewall": "Firewall (trusted)"
+      "firewall": "Firewall (trusted)",
+      "tunnel": "SSH tunnel"
     },
     "firewallHint": "A trusted address of the firewall: change it there.",
     "firewallLink": "Firewall address rules",
@@ -216,5 +217,6 @@
     "ssh": "Blocked: SSH",
     "panel": "Blocked: panel",
     "all": "Blocked: every port"
-  }
+  },
+  "tunnelScope": "The panel listens on this machine only and is reached through SSH tunnels, so SSH is the only way in. While a tunnel to the panel is open, the addresses it comes from are not blocked on SSH, and the address a switch was confirmed through is never blocked (origin: SSH tunnel). If you are locked out, on the server's console: sudo cairn guard unban --all or sudo cairn panel-listen all."
 }

@@ -85,6 +85,14 @@ const (
 	// CodeFirewallPanelSelf: with panel access limited this way, the
 	// caller's own address ("address") could no longer reach the panel.
 	CodeFirewallPanelSelf = "firewall.panel_self_block"
+	// CodeFirewallSSHTunnel: the panel listens on this machine only and is
+	// reached through an SSH session from "address", which the change
+	// would keep from SSH.
+	CodeFirewallSSHTunnel = "firewall.ssh_tunnel_block"
+	// CodeFirewallSSHLocalClosed: the panel listens on this machine only,
+	// no SSH tunnel to it was found, and SSH access would be closed: the
+	// panel could not be reached at all.
+	CodeFirewallSSHLocalClosed = "firewall.ssh_local_closed"
 )
 
 // Limits.
@@ -234,6 +242,10 @@ type FirewallStatus struct {
 	// while a change of the panel's port waits for confirmation, the one
 	// it moves from as well.
 	PanelPorts []int `json:"panelPorts"`
+	// PanelLocal: the panel listens on this machine only, so no rule lets
+	// its ports in and PanelAccess does not apply (it is kept for when the
+	// panel listens outside again).
+	PanelLocal bool `json:"panelLocal"`
 	// DockerGuard is the guard of the ports containers publish
 	// (firewall_docker.go).
 	DockerGuard FirewallDockerGuard `json:"dockerGuard"`

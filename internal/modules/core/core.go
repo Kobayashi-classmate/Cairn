@@ -109,6 +109,8 @@ type Module struct {
 
 	// router knows which routes take tickets (set by Routes).
 	router *api.Router
+	// listening is what this process listens on (SetListening).
+	listening atomic.Pointer[Listening]
 }
 
 // ID implements module.Module.
@@ -218,6 +220,7 @@ func (m *Module) Routes(r *api.Router) {
 	r.Handle("PUT /api/v1/modules/{id}", m.setModule, api.Require(authz.SettingsManage), api.StepUp(),
 		settingsDoc("Turn an optional module on or off"), api.Body(moduleRequest{}), api.Returns(200, moduleResponse{}))
 	m.panelPortRoutes(r)
+	m.panelListenRoutes(r)
 }
 
 // loginResponse documents both shapes of a successful POST /auth/login.
@@ -284,15 +287,15 @@ func Authenticator(db *sql.DB, lifetimes func() auth.Lifetimes) api.Authenticato
 // address are throttled like failed sign-ins.
 func tokenPrincipal(r *http.Request, db *sql.DB) (*api.Principal, error) {
 	ctx := r.Context()
-	key := auth.IPKey(api.ClientIP(r))
-	if wait, err := auth.LockedFor(ctx, db, key); err != nil {
+	keys := addressKeys(r)
+	if wait, err := auth.LockedFor(ctx, db, keys...); err != nil {
 		return nil, err
 	} else if wait > 0 {
 		return nil, modutil.RateLimited(wait)
 	}
 	t, u, err := auth.LookupToken(ctx, db, api.BearerToken(r), api.ClientIP(r))
 	if errors.Is(err, auth.ErrTokenInvalid) {
-		if err := auth.RecordFailure(ctx, db, key); err != nil {
+		if err := auth.RecordFailure(ctx, db, keys...); err != nil {
 			return nil, err
 		}
 		return nil, modutil.MapError(err, nil)
@@ -437,7 +440,7 @@ func (m *Module) knownDevice(r *http.Request, username string) (bool, error) {
 // and the username unless this browser signed in as it before (a known
 // device), whose owner others must not be able to lock out.
 func (m *Module) signInKeys(r *http.Request, username string) ([]string, error) {
-	keys := []string{auth.IPKey(api.ClientIP(r))}
+	keys := addressKeys(r)
 	known, err := m.knownDevice(r, username)
 	if err != nil {
 		return nil, err
@@ -593,8 +596,8 @@ func (m *Module) setup(w http.ResponseWriter, r *http.Request) error {
 	}
 	// Tokens are tried like passwords: counted per address, and each wrong
 	// one audited without the rest of what was sent.
-	key := auth.IPKey(api.ClientIP(r))
-	if err := m.attempt(r, key); err != nil {
+	keys := addressKeys(r)
+	if err := m.attempt(r, keys...); err != nil {
 		return err
 	}
 	u, err := auth.CompleteSetup(r.Context(), m.DB, req.Token, req.Username, req.Password, req.Locale)
@@ -609,7 +612,7 @@ func (m *Module) setup(w http.ResponseWriter, r *http.Request) error {
 	}
 	r, cancel := finish(r)
 	defer cancel()
-	if err := auth.ResetFailures(r.Context(), m.DB, key); err != nil {
+	if err := auth.ResetFailures(r.Context(), m.DB, keys...); err != nil {
 		return err
 	}
 	m.audit(r, modutil.Actor{UserID: u.ID, Username: u.Username}, "auth.setup", "ok", nil)
@@ -647,7 +650,7 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) error {
 	// A name no account can have is wrong credentials like any other, but
 	// gets no throttle key of its own: anyone could make up any number of
 	// them, of any size.
-	keys := []string{auth.IPKey(api.ClientIP(r))}
+	keys := addressKeys(r)
 	if auth.ValidateUsername(req.Username) == nil {
 		var err error
 		if keys, err = m.signInKeys(r, req.Username); err != nil {

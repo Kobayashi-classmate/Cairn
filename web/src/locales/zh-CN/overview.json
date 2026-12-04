@@ -74,7 +74,8 @@
       "guard_on": "端口 {port}：只有面板能接收它的连接",
       "guard_off": "端口 {port}：面板重启期间，其他站点的代码可能抢占它",
       "guard_restart": "端口 {port}：面板重启后才受保护",
-      "guard_nft_missing": "端口 {port}：保护它需要 nft 命令（nftables 软件包）"
+      "guard_nft_missing": "端口 {port}：保护它需要 nft 命令（nftables 软件包）",
+      "listen_restart": "面板的监听方式已切换，但面板服务没有重启：它的监听范围可能比设置的更宽"
     },
     "auth": {
       "totp_on": "你的账号已开启",

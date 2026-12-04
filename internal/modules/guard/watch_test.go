@@ -37,6 +37,7 @@ type fakeHelper struct {
 	histories []int
 	exempts   []helperapi.GuardExemptRequest
 	callers   []helperapi.Caller
+	tunnels   []helperapi.GuardExemptTunnelsRequest
 }
 
 func (f *fakeHelper) Call(_ context.Context, action string, c helperapi.Caller, req, resp any) error {
@@ -67,6 +68,9 @@ func (f *fakeHelper) Call(_ context.Context, action string, c helperapi.Caller, 
 	case helperapi.ActionGuardExempt:
 		f.exempts = append(f.exempts, req.(helperapi.GuardExemptRequest))
 		f.callers = append(f.callers, c)
+		return f.exemptErr
+	case helperapi.ActionGuardExemptTunnels:
+		f.tunnels = append(f.tunnels, req.(helperapi.GuardExemptTunnelsRequest))
 		return f.exemptErr
 	}
 	return nil
@@ -397,6 +401,46 @@ func authenticatorOf(p *api.Principal) api.Authenticator {
 // Requests of an administrator at a browser exempt their address, once a
 // minute per address (an IPv6 /64 counts as one), only while the guard is
 // on, never for other roles, API tokens or loopback.
+// Reached through SSH tunnels (every administrator is 127.0.0.1), an
+// administrator's request asks the helper to exempt the tunnels' clients
+// from the SSH bans, naming no address, at most once a minute; the panel
+// exemption is not asked for. Others than administrators ask nothing.
+func TestTunnelExemption(t *testing.T) {
+	g := newRig(t)
+	tunnels := true
+	g.m.TunnelScope = func() bool { return tunnels }
+	admin := &api.Principal{UserID: 1, Username: "root", Role: "admin", SessionID: "s1", Source: "web"}
+	call := func(p *api.Principal) {
+		t.Helper()
+		if _, err := g.m.Authenticator(authenticatorOf(p))(adminRequest("127.0.0.1:41000")); err != nil {
+			t.Fatal(err)
+		}
+		g.m.exempting.Wait()
+	}
+	g.h.set(running(0, nil, nil))
+	g.m.Check(context.Background())
+	call(admin)
+	call(admin)
+	call(&api.Principal{UserID: 2, Username: "op", Role: "operator", SessionID: "s2"})
+	if len(g.h.tunnels) != 1 || g.h.tunnels[0].Seconds != int(ExemptFor/time.Second) || len(g.h.exempted()) != 0 {
+		t.Fatalf("tunnels %v, exempted %v", g.h.tunnels, g.h.exempted())
+	}
+	g.clock.add(exemptEvery)
+	call(admin)
+	if len(g.h.tunnels) != 2 {
+		t.Fatalf("after a minute: %v", g.h.tunnels)
+	}
+	// Outside that scope: the administrator's own address, as before.
+	tunnels = false
+	if _, err := g.m.Authenticator(authenticatorOf(admin))(adminRequest("198.51.100.4:5000")); err != nil {
+		t.Fatal(err)
+	}
+	g.m.exempting.Wait()
+	if len(g.h.tunnels) != 2 || fmt.Sprint(g.h.exempted()) != "[198.51.100.4]" {
+		t.Fatalf("scope all: %v %v", g.h.tunnels, g.h.exempted())
+	}
+}
+
 func TestAdministratorExemption(t *testing.T) {
 	g := newRig(t)
 	admin := &api.Principal{UserID: 1, Username: "root", Role: "admin", SessionID: "s1", Source: "web"}

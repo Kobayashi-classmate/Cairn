@@ -184,6 +184,7 @@ func run(cfgPath, account string, log *slog.Logger) error {
 	helper.RegisterFirewall(reg, ops, e.firewall)
 	helper.RegisterSSH(reg, ops, e.ssh)
 	helper.RegisterPanelPort(reg, e.panel)
+	helper.RegisterPanelListen(reg, e.panel)
 	helper.RegisterHost(reg, ops, e.host)
 	helper.RegisterDocker(reg, ops, e.docker)
 	helper.RegisterDockerFirewall(reg, e.dockerFirewall)
@@ -291,6 +292,7 @@ func newEngines(cfgPath string, cfg config.Config, manager string, log *slog.Log
 	e.panel = &helper.PanelPort{ConfigPath: cfgPath, StateDir: stateDir, Firewall: e.firewall, Sites: e.sites,
 		Executable: e.firewall.Executable, Log: log}
 	e.firewall.PanelPorts, e.sites.PanelPorts = e.panel.Ports, e.panel.Ports
+	e.firewall.PanelLocal, e.firewall.PanelTunnels = e.panel.LocalOnly, e.panel.TunnelClients
 	// Intrusion prevention follows the firewall's trusted addresses, the
 	// SSH ports and the panel's, also from the processes of the timers.
 	e.guard = &helper.Guard{StateDir: stateDir, Firewall: e.firewall, Log: log}
@@ -342,13 +344,18 @@ func runSSH(args []string, log *slog.Logger) error {
 	return e.ssh.FinishPort(context.Background(), os.Stdout, true)
 }
 
-// runPanel is what the timer of a move of the panel's port runs:
+// runPanel is what the timer of a move of the panel's port, or of a switch
+// of where it listens, runs:
 //
-//	cairn-helper panel port-rollback <tx>   (put the panel back on its old
-//	                                        port unless the move was confirmed)
+//	cairn-helper panel port-rollback <tx>     (put the panel back on its old
+//	                                          port unless the move was confirmed)
+//	cairn-helper panel listen-rollback <tx>   (put back where the panel listens
+//	                                          unless the switch was confirmed)
 func runPanel(args []string, log *slog.Logger) error {
-	if os.Geteuid() != 0 || len(args) != 2 || args[0] != "port-rollback" || !helperapi.ValidPanelPortTxID(args[1]) {
-		return errors.New("usage (as root): cairn-helper panel port-rollback <tx>")
+	port := len(args) == 2 && args[0] == "port-rollback" && helperapi.ValidPanelPortTxID(args[1])
+	listen := len(args) == 2 && args[0] == "listen-rollback" && helperapi.ValidPanelListenTxID(args[1])
+	if os.Geteuid() != 0 || !port && !listen {
+		return errors.New("usage (as root): cairn-helper panel port-rollback|listen-rollback <tx>")
 	}
 	cfg, err := config.Load(config.DefaultPath)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

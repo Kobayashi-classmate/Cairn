@@ -27,7 +27,12 @@ import (
 // exempt set (an administrator at work in the panel) passes on to the
 // firewall for the panel's ports only, whatever it is banned in, and
 // stays banned everywhere else (a NAT address or a /64 it shares with
-// others is no way past the SSH bans); then the bans. IPv6 is banned by
+// others is no way past the SSH bans); an address in the exemptssh set
+// passes on for the SSH ports only: while the panel listens on this
+// machine only, its administrators reach it through SSH tunnels, so the
+// lock-out protection sits on SSH, for the tunnels' clients alone (the
+// cost: such an address is not blocked on SSH while it carries a tunnel,
+// accepted in that mode only); then the bans. IPv6 is banned by
 // /64: the rules mask the source and the sets hold network addresses,
 // which keeps them plain hash sets whose elements can carry a timeout
 // each.
@@ -36,6 +41,10 @@ const (
 
 	setExempt = "exempt"
 	setAllow  = "allow"
+	// setExemptSSH holds the clients of SSH tunnels to a panel that
+	// listens on this machine only (Engine.ExemptSSH): they reach the SSH
+	// ports whatever they are banned in.
+	setExemptSSH = "exemptssh"
 
 	// setSize bounds each set; a full set refuses new elements.
 	setSize = 65536
@@ -48,7 +57,7 @@ const (
 )
 
 // timedSets are the sets whose elements expire.
-var timedSets = []string{setExempt, SetAll, SourceSSH, SourcePanel}
+var timedSets = []string{setExempt, setExemptSSH, SetAll, SourceSSH, SourcePanel}
 
 // Element is an address in a timed set and how long it stays.
 type Element struct {
@@ -150,6 +159,13 @@ func Render(spec TableSpec) string {
 		ports := portSet(spec.PanelPorts)
 		b.WriteString("\t\ttcp dport " + ports + " ip saddr @" + setExempt + "4 return\n")
 		b.WriteString("\t\ttcp dport " + ports + " ip6 saddr & " + mask64 + " @" + setExempt + "6 return\n")
+	}
+	// The clients of SSH tunnels to a panel that listens on this machine
+	// only reach SSH, the only way to the panel then.
+	if len(spec.SSHPorts) > 0 {
+		ports := portSet(spec.SSHPorts)
+		b.WriteString("\t\ttcp dport " + ports + " ip saddr @" + setExemptSSH + "4 return\n")
+		b.WriteString("\t\ttcp dport " + ports + " ip6 saddr & " + mask64 + " @" + setExemptSSH + "6 return\n")
 	}
 	b.WriteString("\t\tip saddr @" + SetAll + "4 counter drop\n\t\tip6 saddr & " + mask64 + " @" + SetAll + "6 counter drop\n")
 	for _, svc := range []struct {

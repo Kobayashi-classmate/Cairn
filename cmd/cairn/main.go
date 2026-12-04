@@ -48,6 +48,9 @@ Commands:
                     behind the entry path (status, the default), or stop asking them (off)
   guard             intrusion prevention: show whether it is on and the addresses it bans (status,
                     the default), lift bans (unban ADDRESS, unban --all) or switch it off (off)
+  panel-listen      show where the panel listens (no argument), or switch it at once, without the
+                    panel's confirmation: all (every address, as installed) or local (this machine
+                    only, reached through an SSH tunnel)
   security          list the security settings (list, the default), or put them back to their
                     defaults (defaults [NAME...]: all, or the settings named) when a value keeps you out
 
@@ -164,6 +167,25 @@ func main() {
 				os.Exit(2)
 			}
 			err = app.guard(cmd)
+		}
+	case "panel-listen":
+		// The scope comes first: cairn panel-listen [all|local] [flags].
+		scope := ""
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			scope, args = args[0], args[1:]
+		}
+		if scope != "" && !helperapi.ValidPanelListenScope(scope) {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		var fset *flag.FlagSet
+		app, err = newCLI("panel-listen", args, func(f *flag.FlagSet) { fset = f })
+		if err == nil {
+			if fset.NArg() > 0 {
+				fmt.Fprint(os.Stderr, usage)
+				os.Exit(2)
+			}
+			err = app.panelListen(scope)
 		}
 	case "security":
 		// The action comes first, then for defaults the settings:
@@ -331,11 +353,15 @@ func (c *cli) setupLink() error {
 }
 
 // panelBases are the panel's addresses on this machine, "https://host:port":
-// each local address when it listens on all of them.
+// each local address when it listens on all of them; localhost when it
+// listens on this machine only (reached through an SSH tunnel).
 func (c *cli) panelBases() ([]string, error) {
 	host, port, err := net.SplitHostPort(c.cfg.Server.Listen)
 	if err != nil {
 		return nil, err
+	}
+	if c.cfg.Server.LocalOnly() {
+		return []string{"https://" + net.JoinHostPort(tlsutil.LocalName, port)}, nil
 	}
 	var hosts []string
 	if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
@@ -355,8 +381,13 @@ func (c *cli) panelBases() ([]string, error) {
 	return bases, nil
 }
 
-// printPanelURLs prints the panel's addresses with the entry path.
+// printPanelURLs prints the panel's addresses with the entry path; for a
+// panel that listens on this machine only, the tunnel to open and the
+// address to open through it.
 func (c *cli) printPanelURLs() error {
+	if c.cfg.Server.LocalOnly() {
+		return c.printTunnel()
+	}
 	bases, err := c.panelBases()
 	if err != nil {
 		return err

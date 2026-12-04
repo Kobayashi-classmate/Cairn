@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -115,8 +114,8 @@ type panelProbe struct {
 func newPanelProbe(cfg config.Config) *panelProbe {
 	return &panelProbe{
 		helper: helperapi.NewClient(cfg.Paths.HelperSocket),
-		meta:   metaURL(cfg.Server.Listen),
-		entry:  entryURL(cfg.Server.Listen, cfg.Security.Entry),
+		meta:   metaURL(cfg.Server),
+		entry:  entryURL(cfg.Server, cfg.Security.Entry),
 		web: &http.Client{Timeout: probeTimeout, Transport: &http.Transport{
 			// The panel itself, never through a proxy.
 			Proxy:             nil,
@@ -130,24 +129,21 @@ func newPanelProbe(cfg config.Config) *panelProbe {
 	}
 }
 
-// metaURL is where cairn-web answers on this machine for listen.
-func metaURL(listen string) string {
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil {
+// metaURL is where cairn-web answers on this machine for its listen
+// address and scope (config.Server.LoopbackAddress): 127.0.0.1 while it
+// listens on this machine only or a switch of that waits, the listen
+// address itself when it is a specific one.
+func metaURL(s config.Server) string {
+	addr := s.LoopbackAddress()
+	if addr == "" {
 		return ""
 	}
-	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-		host = "127.0.0.1"
-		if ip != nil && ip.To4() == nil {
-			host = "::1"
-		}
-	}
-	return "https://" + net.JoinHostPort(host, port) + "/api/v1/meta"
+	return "https://" + addr + "/api/v1/meta"
 }
 
 // entryURL is the panel's entry path on this machine, "" without one.
-func entryURL(listen, entry string) string {
-	meta := metaURL(listen)
+func entryURL(s config.Server, entry string) string {
+	meta := metaURL(s)
 	if entry == "" || meta == "" {
 		return ""
 	}

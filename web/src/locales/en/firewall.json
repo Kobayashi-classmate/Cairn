@@ -318,5 +318,6 @@
       "limited": "Rules let only some sources reach it; trusted addresses reach it too.",
       "closed": "No rule lets other hosts reach it: only trusted addresses can."
     }
-  }
+  },
+  "panelLocal": "The panel ({ports}) listens on this machine only: the firewall opens nothing for it, and panel access does not apply until it listens on all addresses again."
 }

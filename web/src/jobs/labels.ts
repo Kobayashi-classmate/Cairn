@@ -31,6 +31,11 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
     case 'settings.entry':
     case 'settings.basic_auth':
       return typeof params.enabled === 'boolean' ? (params.enabled ? 'enable' : 'disable') : null
+    case 'settings.panel_listen':
+    case 'settings.panel_listen_confirm':
+    case 'settings.panel_listen_rollback':
+      // Where the panel listens (switched to, or went back to).
+      return params.scope === 'all' || params.scope === 'local' ? params.scope : null
     case 'db.dump':
       // Redis snapshots have no database.
       return typeof params.database === 'string' && params.database !== '' ? 'database' : null

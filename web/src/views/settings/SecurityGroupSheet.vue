@@ -16,10 +16,12 @@ import {
   serverFieldErrors,
   type SecurityDraft,
   type SecurityFieldError,
+  type SecurityClient,
   type SecurityGroup,
   type SecuritySetting,
   type SecuritySettingsView,
 } from '@/settings/security'
+import { tlsCutsOff } from '@/settings/tlsVersion'
 import { securityTexts } from '@/settings/securityTexts'
 import SecuritySettingField from './SecuritySettingField.vue'
 
@@ -33,6 +35,8 @@ const props = defineProps<{
   group: SecurityGroup | null
   /** Every setting, for naming the other one of a conflict. */
   items: readonly SecuritySetting[]
+  /** Where the page's request came from, its TLS version among it. */
+  client?: SecurityClient | null
 }>()
 const emit = defineEmits<{ saved: [view: SecuritySettingsView] }>()
 
@@ -59,6 +63,10 @@ watch(open, (value) => {
 })
 
 const pending = computed(() => buildChanges(groupItems.value, drafts.value))
+/** A lowest TLS version chosen above this browser's own: it is cut off once saved. */
+const tlsCutOff = computed(() =>
+  groupItems.value.some((item) => tlsCutsOff(item.name, drafts.value[item.key]?.option, props.client?.tls)),
+)
 const dirty = computed(() => Object.keys(pending.value.changes).length > 0 || Object.keys(pending.value.errors).length > 0)
 
 function message(key: string, refused: SecurityFieldError): string {
@@ -127,6 +135,9 @@ async function submit() {
         @update:draft="setDraft(item.key, $event)"
       />
     </template>
+    <Notice v-if="tlsCutOff" tone="destructive" data-tls-cut-off>
+      {{ t(client?.viaProxy ? 'settings.security.tls.cutOffProxy' : 'settings.security.tls.cutOff', { version: client?.tls ?? '' }) }}
+    </Notice>
     <Notice v-if="note" :tone="group?.group === 'proxy' ? 'warning' : 'info'">{{ note }}</Notice>
     <Notice v-if="error" tone="destructive">{{ errorMessage(error) }}</Notice>
   </FormSheet>

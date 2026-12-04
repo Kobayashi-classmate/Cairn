@@ -113,7 +113,10 @@
       "security": "Changed security settings",
       "branding": "Changed the panel's branding",
       "branding_logo": "Uploaded a logo for the panel",
-      "branding_logo_reset": "Went back to the panel's default logo"
+      "branding_logo_reset": "Went back to the panel's default logo",
+      "panel_listen": "Switched where the panel listens",
+      "panel_listen_confirm": "Confirmed a switch of where the panel listens",
+      "panel_listen_rollback": "A switch of where the panel listens went back: it was not confirmed in time"
     },
     "notify": {
       "channel_create": "Added notification channel {name}",
@@ -487,6 +490,18 @@
       "basic_auth": {
         "enable": "Set a user name and password for the panel's Basic Auth",
         "disable": "Turned off the panel's Basic Auth"
+      },
+      "panel_listen": {
+        "local": "Switched the panel to listen on this machine only",
+        "all": "Switched the panel to listen on all addresses"
+      },
+      "panel_listen_confirm": {
+        "local": "Confirmed: the panel listens on this machine only",
+        "all": "Confirmed: the panel listens on all addresses"
+      },
+      "panel_listen_rollback": {
+        "all": "The panel listens on all addresses again: the switch to this machine only was not confirmed in time",
+        "local": "The panel listens on this machine only again: the switch to all addresses was not confirmed in time"
       }
     },
     "cert": {

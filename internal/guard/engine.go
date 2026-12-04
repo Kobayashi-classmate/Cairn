@@ -58,6 +58,10 @@ type Status struct {
 	// Exempt lists the addresses currently exempt: they reach the panel's
 	// ports whatever they are banned in.
 	Exempt []string `json:"exempt"`
+	// ExemptSSH lists the addresses that reach the SSH ports whatever
+	// they are banned in: the clients of SSH tunnels to a panel that
+	// listens on this machine only (ExemptSSH).
+	ExemptSSH []string `json:"exemptSsh"`
 	// Tracked counts the addresses with failures in their window.
 	Tracked int `json:"tracked"`
 }
@@ -71,9 +75,11 @@ type Engine struct {
 	tr     *tracker
 	st     state
 	exempt map[netip.Prefix]time.Time
-	fw     Firewall
-	now    func() time.Time
-	log    *slog.Logger
+	// exemptSSH is ExemptSSH's: until when each address reaches SSH.
+	exemptSSH map[netip.Prefix]time.Time
+	fw        Firewall
+	now       func() time.Time
+	log       *slog.Logger
 	// statePath is where the state is saved ("" in tests: nowhere).
 	statePath string
 	dirty     bool
@@ -89,7 +95,7 @@ type Engine struct {
 // NewEngine makes an engine that is off until SetConfig.
 func NewEngine(fw Firewall, rules Rules, statePath string, log *slog.Logger) *Engine {
 	e := &Engine{rules: rules, tr: newTracker(trackerMax), fw: fw, now: time.Now, log: log, statePath: statePath, saveEvery: saveInterval,
-		st: state{Offences: map[string]offence{}}, exempt: map[netip.Prefix]time.Time{}}
+		st: state{Offences: map[string]offence{}}, exempt: map[netip.Prefix]time.Time{}, exemptSSH: map[netip.Prefix]time.Time{}}
 	if statePath != "" {
 		st, err := loadState(statePath)
 		if err != nil {
@@ -116,6 +122,11 @@ func (e *Engine) spec(now time.Time) TableSpec {
 	for key, until := range e.exempt {
 		if ttl := until.Sub(now); ttl > 0 {
 			spec.Elements[setExempt] = append(spec.Elements[setExempt], Element{key, ttl})
+		}
+	}
+	for key, until := range e.exemptSSH {
+		if ttl := until.Sub(now); ttl > 0 {
+			spec.Elements[setExemptSSH] = append(spec.Elements[setExemptSSH], Element{key, ttl})
 		}
 	}
 	return spec
@@ -186,6 +197,7 @@ func (e *Engine) SetConfig(ctx context.Context, cfg Config) error {
 		e.end(now, EndUnbanned, func(Ban) bool { return true })
 		e.tr = newTracker(trackerMax)
 		clear(e.exempt)
+		clear(e.exemptSSH)
 	} else {
 		e.end(now, EndAllowed, func(b Ban) bool {
 			key, err := netip.ParsePrefix(b.Key)
@@ -253,6 +265,12 @@ func (e *Engine) Handle(ctx context.Context, entry Entry) {
 	// see Render). Its SSH failures count as anyone's: the exemption may
 	// cover a NAT address or a /64 others share.
 	if ev.Source == SourcePanel && e.exempt[key].After(now) {
+		return
+	}
+	// The client of an SSH tunnel to a panel that listens on this machine
+	// only reaches SSH whatever happens (ExemptSSH): its SSH failures do
+	// not count either.
+	if ev.Source == SourceSSH && e.exemptSSH[key].After(now) {
 		return
 	}
 	if ev.Time.Unix() <= e.st.Offences[offenceKey(ev.Source, key.String())].LastStart {
@@ -351,6 +369,11 @@ func (e *Engine) expire(now time.Time) {
 			delete(e.exempt, key)
 		}
 	}
+	for key, until := range e.exemptSSH {
+		if !until.After(now) {
+			delete(e.exemptSSH, key)
+		}
+	}
 }
 
 // Tick does the periodic work: expiry, and making the table what the
@@ -424,6 +447,13 @@ func (e *Engine) Status(ctx context.Context, history int) Status {
 		}
 	}
 	slices.Sort(s.Exempt)
+	s.ExemptSSH = []string{}
+	for key, until := range e.exemptSSH {
+		if until.After(now) {
+			s.ExemptSSH = append(s.ExemptSSH, key.String())
+		}
+	}
+	slices.Sort(s.ExemptSSH)
 	return s
 }
 
@@ -549,5 +579,37 @@ func (e *Engine) Exempt(ctx context.Context, address string, d time.Duration) er
 	}
 	e.exempt[key] = e.now().Add(d)
 	e.tr.reset(trackKey{SourcePanel, key})
+	return nil
+}
+
+// ExemptSSH keeps address able to reach the SSH ports for d, whatever it
+// is banned in, and keeps its failed SSH sign-ins from counting: the
+// client of an SSH tunnel to a panel that listens on this machine only,
+// for which SSH is the only way to the panel. The root helper asks it only
+// for addresses it read from such tunnels itself, and only in that mode;
+// the cost, that the address is not blocked on SSH meanwhile, is accepted
+// there alone. Its other ports stay banned. With the guard off it does
+// nothing.
+func (e *Engine) ExemptSSH(ctx context.Context, address string, d time.Duration) error {
+	a, err := netip.ParseAddr(address)
+	if err != nil {
+		return ErrAddress
+	}
+	if d < MinExempt || d > MaxExempt {
+		return ErrDuration
+	}
+	a = a.WithZone("").Unmap()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.cfg.Enabled || !Bannable(a) {
+		return nil
+	}
+	key := KeyOf(a)
+	if err := e.fw.Put(ctx, setExemptSSH, key, d); err != nil {
+		e.stale = true
+		return fmt.Errorf("guard: exempt %s from SSH bans: %w", key, err)
+	}
+	e.exemptSSH[key] = e.now().Add(d)
+	e.tr.reset(trackKey{SourceSSH, key})
 	return nil
 }

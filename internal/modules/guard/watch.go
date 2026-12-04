@@ -374,6 +374,10 @@ func (m *Module) exempt(r *http.Request, username string) {
 	if !m.on.Load() || !m.enabled() {
 		return
 	}
+	if m.TunnelScope != nil && m.TunnelScope() {
+		m.exemptTunnels(username)
+		return
+	}
 	a, err := netip.ParseAddr(api.ClientIP(r))
 	if err != nil {
 		return
@@ -415,6 +419,38 @@ func (m *Module) exempt(r *http.Request, username string) {
 		defer cancel()
 		if err := m.Helper.Call(ctx, helperapi.ActionGuardExempt, caller, req, nil); err != nil {
 			m.exemptFailed(a, err)
+		}
+	}()
+}
+
+// exemptTunnels is the exemption while the panel is reached through SSH
+// tunnels. The administrator's address is 127.0.0.1 then, and the panel
+// exemption would be useless anyway: nothing outside reaches the panel's
+// port. The SSH tunnel is the way to the panel in this mode, so the
+// lock-out protection sits on SSH: the helper keeps the clients of the
+// SSH connections that carry a tunnel to the panel able to reach the SSH
+// ports for ExemptFor. It reads those addresses itself: this process
+// names none, so it cannot exempt anyone else. The cost, that such an
+// address is not blocked on SSH while an administrator works through a
+// tunnel from it, is accepted in this mode only. At most once a minute.
+func (m *Module) exemptTunnels(username string) {
+	now := m.now()
+	m.exemptMu.Lock()
+	if last := m.tunnelsExempted; !last.IsZero() && now.Sub(last) < exemptEvery && !now.Before(last) {
+		m.exemptMu.Unlock()
+		return
+	}
+	m.tunnelsExempted = now
+	m.exemptMu.Unlock()
+	caller := helperapi.Caller{Username: username, Source: "web"}
+	req := helperapi.GuardExemptTunnelsRequest{Seconds: int(ExemptFor / time.Second)}
+	m.exempting.Add(1)
+	go func() {
+		defer m.exempting.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), exemptTimeout)
+		defer cancel()
+		if err := m.Helper.Call(ctx, helperapi.ActionGuardExemptTunnels, caller, req, nil); err != nil {
+			m.exemptFailed(netip.IPv4Unspecified(), err)
 		}
 	}()
 }

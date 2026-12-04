@@ -29,8 +29,10 @@
 # unit, shells that ignore the hang-up, a site owner kept off TCP ports)
 # and scheduled tasks (a site owner's, a URL task's log without the query);
 # who may reach the panel (limited in the firewall like SSH, rolled back
-# unless confirmed, opened from the console) and a move of the panel to
-# another port (confirmed from the new address, or back on the old port).
+# unless confirmed, opened from the console), a move of the panel to
+# another port (confirmed from the new address, or back on the old port),
+# and the panel listening on this machine only (confirmed through an SSH
+# tunnel, or back; back from the console).
 #
 #   security.sh          the checks; the panel stays installed, with two
 #                        listeners (8081 allowed, 8083 not) for run.sh to
@@ -1721,6 +1723,185 @@ code=$(api -o /dev/null -w '%{http_code}' -X DELETE "$base/api/v1/notify/channel
 netns_down
 undo=""
 step "panel port: moved to $rp (random, in 30000-39999; both ports let through and guarded while it waited, a helper restart kept it), confirmed from another host over the new port: $first closed; moved to $rp2 and not confirmed: back on $rp after 2 minutes ($rp2 closed); notified and audited; back on $first"
+
+# Listening on this machine only (S6): switched from another host's
+# browser; while it waits the panel still answers outside and on loopback,
+# the page there counts down, and a confirmation from there is refused;
+# not confirmed: back after 2 minutes, reachable from outside again.
+# Switched again, confirmed through a real SSH tunnel from the other host
+# (signed in through it before the switch, as the page asks): the port is
+# gone from outside, the firewall no longer lets it in, the self-signed
+# certificate names localhost, the update's health check still passes,
+# cairn panel-url prints the tunnel. cairn panel-listen all puts back the
+# listen address and the certificate exactly as they were.
+t10=$(date +%s)
+listen_line=$(grep -E '^[[:space:]]*listen[[:space:]]*=' /etc/cairn/config.toml)
+cert_names() { timeout 30 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 -noout -subject -ext subjectAltName 2>/dev/null | tr -d ' ' | tr '\n' ' '; }
+cert_before=$(cert_names)
+r=$(api -X POST "$base/api/v1/notify/channels" -d '{"type":"webhook","name":"vm receiver (listen)","locale":"en","enabled":true,"events":["system."],"minLevel":"info","config":{"url":"http://127.0.0.1:8095/"}}')
+listenchannel=$(printf '%s' "$r" | json 'd["channel"]["id"]') || fail "notification channel for system.: $r"
+netns_up
+ip netns exec cairn-probe ip link set lo up
+rm -f /root/tunnelkey /root/tunnelkey.pub
+ssh-keygen -q -t ed25519 -N '' -C vm-tunnel -f /root/tunnelkey
+cp /home/tester/.ssh/authorized_keys /root/authorized_keys.before-tunnel
+cat /root/tunnelkey.pub >>/home/tester/.ssh/authorized_keys
+undo="pkill -f 'vm-tunnel-$port' || true; cp /root/authorized_keys.before-tunnel /home/tester/.ssh/authorized_keys; cairn panel-listen all -lang en || true; netns_down"
+# out_req URL curl-args...: a browser on the other host at the server's
+# address, with a session of its own.
+ojar=/root/jar-listen-outside
+rm -f "$ojar" "$ojar.key"
+out_req() {
+	[ -z "$entry" ] || grep -qs cairn_entry "$ojar" ||
+		ip netns exec cairn-probe curl -sk -m 10 -c "$ojar" -b "$ojar" -o /dev/null "https://10.99.0.1:$port/$entry" || true
+	ip netns exec cairn-probe curl -sk -m 60 -c "$ojar" -b "$ojar" -H "X-Cairn-Session: $(skey "$ojar")" \
+		-H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@"
+}
+# tun_req PATH curl-args...: the same person's other tab, through the SSH
+# tunnel at https://localhost:PORT (the entry opened again there: its
+# cookie belongs to the host name).
+tjar=/root/jar-listen-tunnel
+rm -f "$tjar" "$tjar.key"
+tun_req() {
+	local path=$1
+	shift
+	[ -z "$entry" ] || grep -qs cairn_entry "$tjar" ||
+		ip netns exec cairn-probe curl -sk -m 10 --resolve "localhost:$port:127.0.0.1" -c "$tjar" -b "$tjar" -o /dev/null "https://localhost:$port/$entry" || true
+	ip netns exec cairn-probe curl -sk -m 60 --resolve "localhost:$port:127.0.0.1" -c "$tjar" -b "$tjar" -H "X-Cairn-Session: $(skey "$tjar")" \
+		-H 'X-Cairn-Request: 1' -H 'Content-Type: application/json' "$@" "https://localhost:$port$path"
+}
+out="https://10.99.0.1:$port"
+out_req -X POST "$out/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key "$ojar" | grep_q '"username":"admin"' ||
+	fail "sign-in from the other host"
+out_req -X POST "$out/api/v1/auth/elevate" -d "{\"password\":\"$pw\"}" | grep_q '"elevatedUntil"' || fail "step-up from the other host"
+out_req "$out/api/v1/settings/panel-listen" | json "d['scope'] == 'all' and d['pending'] is None and d['connection']['outside'] and not d['connection']['tunnel']" |
+	grep_q True || fail "the status from the other host: $(out_req "$out/api/v1/settings/panel-listen")"
+
+# Not confirmed.
+r=$(out_req -X PUT "$out/api/v1/settings/panel-listen" -d '{"scope":"local"}')
+sw=$(printf '%s' "$r" | json 'd["id"]') || fail "switching to local: $r"
+answers "$port"
+grep_q '^listen_pending = "local"' /etc/cairn/config.toml || fail "the configuration while the switch waits: $(grep listen /etc/cairn/config.toml)"
+[ "$(grep -E '^[[:space:]]*listen[[:space:]]*=' /etc/cairn/config.toml)" = "$listen_line" ] || fail "the listen address changed: $(grep listen /etc/cairn/config.toml)"
+for _ in $(seq 30); do [ "$(panel_from 10.99.0.2)" != 000 ] && break; sleep 1; done
+[ "$(panel_from 10.99.0.2)" != 000 ] || fail "the panel from outside while the switch waits"
+lets_through "$port" || fail "the firewall while the switch waits: $(rules)"
+out_req "$out/api/v1/settings/panel-listen" | json "d['pending']['id'] == '$sw' and d['pending']['to'] == 'local' and 60 < d['pending']['expires'] - $(date +%s) <= 120" |
+	grep_q True || fail "the countdown: $(out_req "$out/api/v1/settings/panel-listen")"
+systemctl list-timers --all | grep_q "cairn-panel-port-$sw" || fail "no rollback timer for the switch"
+out_req -X POST "$out/api/v1/settings/panel-listen/confirm" -d "{\"id\":\"$sw\"}" | grep_q '"panel.listen_not_tunnel"' ||
+	fail "confirmed from outside: $(out_req "$out/api/v1/settings/panel-listen")"
+# A move of the port waits behind it.
+r=$(api -X PUT "$base/api/v1/settings/panel-port" -d '{"port":31999}')
+printf '%s' "$r" | grep_q '"panel.listen_pending"' || fail "a port move while the switch waits: $r"
+t11=$(date +%s)
+for _ in $(seq 200); do
+	grep_q '^listen_pending' /etc/cairn/config.toml || break
+	sleep 1
+done
+answers "$port"
+[ $(($(date +%s) - t11)) -ge 90 ] || fail "back after $(($(date +%s) - t11)) s already"
+! grep_q '^listen_scope\|^listen_pending' /etc/cairn/config.toml || fail "after the rollback: $(grep listen /etc/cairn/config.toml)"
+for _ in $(seq 30); do [ "$(panel_from 10.99.0.2)" != 000 ] && break; sleep 1; done
+[ "$(panel_from 10.99.0.2)" != 000 ] || fail "the panel from outside after the rollback"
+api "$base/api/v1/settings/panel-listen" | json "d['pending'] is None and d['lastRollback']['id'] == '$sw' and d['scope'] == 'all'" | grep_q True ||
+	fail "after the rollback: $(api "$base/api/v1/settings/panel-listen")"
+notified system.panel_listen_rolled_back 90 || { cat "$hooklog" >&2; fail "no system.panel_listen_rolled_back notification"; }
+
+# Confirmed through the tunnel, opened and signed in before the switch.
+ip netns exec cairn-probe ssh -i /root/tunnelkey -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+	-o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o "SetEnv=CAIRN_VM=vm-tunnel-$port" \
+	-N -L "127.0.0.1:$port:127.0.0.1:$port" tester@10.99.0.1 >/root/tunnel.log 2>&1 &
+tunnel=$!
+for _ in $(seq 30); do
+	[ "$(ip netns exec cairn-probe curl -sk -m 3 --resolve "localhost:$port:127.0.0.1" -o /dev/null -w '%{http_code}' "https://localhost:$port/api/v1/meta" || true)" != 000 ] && break
+	sleep 1
+done
+kill -0 "$tunnel" 2>/dev/null || fail "the tunnel: $(cat /root/tunnel.log)"
+tun_req /api/v1/auth/login -X POST -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key "$tjar" | grep_q '"username":"admin"' ||
+	fail "sign-in through the tunnel"
+tun_req /api/v1/settings/panel-listen | json "d['connection']['tunnel'] and not d['connection']['outside']" | grep_q True ||
+	fail "the status through the tunnel: $(tun_req /api/v1/settings/panel-listen)"
+out_req -X POST "$out/api/v1/auth/elevate" -d "{\"password\":\"$pw\"}" | grep_q '"elevatedUntil"' || fail "step-up from the other host"
+r=$(out_req -X PUT "$out/api/v1/settings/panel-listen" -d '{"scope":"local"}')
+sw2=$(printf '%s' "$r" | json 'd["id"]') || fail "switching to local again: $r"
+answers "$port"
+for _ in $(seq 30); do
+	tun_req /api/v1/settings/panel-listen | json "(d.get('pending') or {}).get('id') == '$sw2'" 2>/dev/null | grep_q True && break
+	sleep 1
+done
+# Through a reverse proxy on this host every request comes from loopback:
+# one with forwarding headers does not count as the tunnel.
+tun_req /api/v1/settings/panel-listen/confirm -X POST -H 'X-Forwarded-For: 203.0.113.9' -d "{\"id\":\"$sw2\"}" | grep_q '"panel.listen_not_tunnel"' ||
+	fail "confirmed with a forwarding header"
+r=$(tun_req /api/v1/settings/panel-listen/confirm -X POST -d "{\"id\":\"$sw2\"}")
+[ "$r" = '{}' ] || fail "confirming through the tunnel: $r"
+for _ in $(seq 60); do
+	grep_q '^listen_scope = "local"' /etc/cairn/config.toml && ! grep_q '^listen_pending' /etc/cairn/config.toml &&
+		! ss -Htln | awk '{print $4}' | grep -v -E '^(127\.0\.0\.1|\[::1\]):' | grep_q ":$port\$" && break
+	sleep 1
+done
+answers "$port"
+grep_q '^listen_scope = "local"' /etc/cairn/config.toml || fail "the configuration after the confirmation: $(grep listen /etc/cairn/config.toml)"
+[ "$(grep -E '^[[:space:]]*listen[[:space:]]*=' /etc/cairn/config.toml)" = "$listen_line" ] || fail "the listen address changed: $(grep listen /etc/cairn/config.toml)"
+lsn=$(ss -Htln | awk '{print $4}' | grep ":$port\$" | sort | tr '\n' ' ')
+case "$lsn" in "127.0.0.1:$port [::1]:$port " | "127.0.0.1:$port ") ;; *) fail "listening on $lsn" ;; esac
+[ "$(panel_from 10.99.0.2)" = 000 ] || fail "the panel answers outside after the confirmation"
+for _ in $(seq 30); do lets_through "$port" || break; sleep 1; done
+! lets_through "$port" || fail "the firewall still lets $port in: $(rules)"
+api "$base/api/v1/firewall" | json 'd["panelLocal"]' | grep_q True || fail "the firewall page: $(api "$base/api/v1/firewall" | json 'd.get("panelLocal")')"
+if nft list table inet cairn_appguard >/dev/null 2>&1; then
+	nft list chain inet cairn_appguard input | grep -E "dport $port jump panel" >/dev/null ||
+		fail "the port guard let go of $port: $(nft list chain inet cairn_appguard input)"
+fi
+cert=$(cert_names)
+case "$cert" in *"CN=localhost"*"DNS:localhost"*"IPAddress:127.0.0.1"*"IPAddress:0:0:0:0:0:0:0:1"*) ;; *) fail "the certificate for the tunnel: $cert" ;; esac
+tun_req /api/v1/settings/panel-listen | json "d['scope'] == 'local' and d['pending'] is None" | grep_q True ||
+	fail "through the tunnel after the confirmation: $(tun_req /api/v1/settings/panel-listen)"
+# The update's health check, as the helper makes it, over the loopback.
+rm -f /root/probe-jar
+if [ -n "$entry" ]; then
+	r=$(curl -sk -c /root/probe-jar -o /dev/null -w '%{http_code}' "https://127.0.0.1:$port/$entry" || true)
+	[ "$r" = 303 ] || fail "the health check's entry in local scope: $r"
+fi
+r=$(curl -sk -b /root/probe-jar -o /root/listen-meta.out -w '%{http_code}' "https://127.0.0.1:$port/api/v1/meta" || true)
+[ "$r" = 200 ] && grep_q '"version":"' /root/listen-meta.out || fail "the health check's metadata in local scope: $r"
+notified system.panel_listen 60 || { cat "$hooklog" >&2; fail "no system.panel_listen notification"; }
+# SSH is the only way in now: closing SSH access from the tunnel is
+# refused, naming the tunnel's address (10.99.0.2); the cairn-web process
+# says it listens on loopback only.
+tun_req /api/v1/auth/elevate -X POST -d "{\"password\":\"$pw\"}" | grep_q '"elevatedUntil"' || fail "step-up through the tunnel"
+r=$(tun_req /api/v1/firewall/ssh-access -X PUT -d '{"mode":"closed"}')
+printf '%s' "$r" | grep_q '"firewall.ssh_tunnel_block"' && printf '%s' "$r" | grep_q '10.99.0.2' || fail "closing SSH through the tunnel: $r"
+tun_req /api/v1/settings/panel-listen | json "d['effective']['localOnly'] and not d['restartNeeded'] and '10.99.0.2' in d['tunnels']" | grep_q True ||
+	fail "the effective listeners: $(tun_req /api/v1/settings/panel-listen)"
+api "$base/api/v1/audit?action=settings.panel_listen_confirm&since=$t10&limit=10" | json '[e["params"]["scope"] for e in d["entries"]]' | grep_q "'local'" ||
+	fail "audit of the confirmation: $(api "$base/api/v1/audit?action=settings.panel_listen_confirm&limit=10")"
+cairn panel-url -lang en >/root/panel-url.txt 2>&1 || fail "cairn panel-url: $(cat /root/panel-url.txt)"
+grep_q -F "https://localhost:$port/$entry" /root/panel-url.txt && grep_q -F "ssh -N -L $port:127.0.0.1:$port" /root/panel-url.txt ||
+	fail "cairn panel-url in local scope: $(cat /root/panel-url.txt)"
+cairn panel-listen -lang en >/root/panel-listen.txt 2>&1 && grep_q "this machine only" /root/panel-listen.txt ||
+	fail "cairn panel-listen: $(cat /root/panel-listen.txt)"
+
+# Back from the console, at once.
+cairn panel-listen all -lang en >/root/panel-listen.txt 2>&1 || fail "cairn panel-listen all: $(cat /root/panel-listen.txt)"
+answers "$port"
+! grep_q '^listen_scope\|^listen_pending' /etc/cairn/config.toml || fail "after panel-listen all: $(grep listen /etc/cairn/config.toml)"
+[ "$(grep -E '^[[:space:]]*listen[[:space:]]*=' /etc/cairn/config.toml)" = "$listen_line" ] || fail "the listen address after panel-listen all: $(grep listen /etc/cairn/config.toml)"
+for _ in $(seq 30); do [ "$(panel_from 10.99.0.2)" != 000 ] && lets_through "$port" && break; sleep 1; done
+[ "$(panel_from 10.99.0.2)" != 000 ] || fail "the panel from outside after panel-listen all"
+lets_through "$port" || fail "the firewall after panel-listen all: $(rules)"
+[ "$(cert_names)" = "$cert_before" ] || fail "the certificate after panel-listen all: $(cert_names), before: $cert_before"
+api "$base/api/v1/audit?action=settings.panel_listen&since=$t10&limit=10" | json '[e["source"] for e in d["entries"] if e["params"].get("scope") == "all"]' |
+	grep_q "'cli'" || fail "audit of cairn panel-listen all: $(api "$base/api/v1/audit?action=settings.panel_listen&limit=10")"
+kill "$tunnel" 2>/dev/null || true
+cp /root/authorized_keys.before-tunnel /home/tester/.ssh/authorized_keys
+rm -f /root/tunnelkey /root/tunnelkey.pub /root/authorized_keys.before-tunnel
+code=$(api -o /dev/null -w '%{http_code}' -X DELETE "$base/api/v1/notify/channels/$listenchannel")
+[ "$code" = 204 ] || fail "deleting the notification channel for the listen switch: $code"
+netns_down
+undo=""
+step "listen on this machine only: switched from another host (still served outside and on loopback, the port let in, a countdown, refused from outside, a port move refused), not confirmed: back after 2 minutes; switched again and confirmed through an SSH tunnel from the other host (not with a forwarding header): only 127.0.0.1/::1 listen, closed from outside and in the firewall, guarded, the certificate for localhost, the health check passes, notified and audited, cairn panel-url prints the tunnel; cairn panel-listen all: the listen address and the certificate as before"
 
 run_job PUT /api/v1/ssh/settings '{"passwordAuthentication":false,"permitRootLogin":"no"}' "ssh settings"
 sshd -T | grep_q '^passwordauthentication no$' || fail "password login still on"

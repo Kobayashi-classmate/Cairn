@@ -207,7 +207,10 @@ const timeLeft = computed(() => (remaining.value / CONFIRM_SECONDS) * 100)
 
         <StatusDot :tone="state.tone" class="text-detail" wrap>{{ state.text }}</StatusDot>
 
-        <Notice v-if="!firewallOn && view.panelAccess.mode !== 'open'" tone="info">
+        <Notice v-if="view.panelLocal" tone="info" data-panel-local>
+          {{ t('settings.panelAccess.panelLocal', { state: stateOf(view.panelAccess).text }) }}
+        </Notice>
+        <Notice v-else-if="!firewallOn && view.panelAccess.mode !== 'open'" tone="info">
           {{ t('settings.panelAccess.firewallOffKept', { state: stateOf(view.panelAccess).text }) }}
         </Notice>
         <Notice v-else-if="!firewallOn" tone="info">

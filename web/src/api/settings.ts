@@ -2,6 +2,7 @@
 //
 // Panel-wide settings: `settings.read` to view, `settings.manage` to change.
 import type { SecurityChanges, SecuritySettingsView } from '@/settings/security'
+import type { ListenPending, ListenScope, ListenStatus } from '@/settings/panelListen'
 import { useSessionStore } from '@/stores/session'
 import { api } from './client'
 import type { ServerCardFields } from './session'
@@ -186,6 +187,25 @@ export function movePanel(port: number): Promise<PanelMove> {
 /** Confirms a move from the new address; needs no session, only the move's token. */
 export function confirmPanelMove(id: string, token: string): Promise<void> {
   return api.post<void>('/settings/panel-port/confirm', { id, token })
+}
+
+/** Where the panel listens, a switch that waits, and how this page reached it (`settings.read`). */
+export function fetchPanelListen(): Promise<ListenStatus> {
+  return api.get<ListenStatus>('/settings/panel-listen')
+}
+
+/**
+ * Switches where the panel listens (`settings.manage`, step-up, browser
+ * sessions). It listens per both until the switch is confirmed over the new
+ * way in (confirmPanelListen), or goes back after PANEL_MOVE_SECONDS.
+ */
+export function switchPanelListen(scope: ListenScope): Promise<ListenPending> {
+  return api.put<ListenPending>('/settings/panel-listen', { scope })
+}
+
+/** Confirms a switch: through the tunnel for local, from another host for all. */
+export function confirmPanelListen(id: string): Promise<void> {
+  return api.post<void>('/settings/panel-listen/confirm', { id })
 }
 
 /** The panel's secret entry path and how long a browser keeps access through it. */

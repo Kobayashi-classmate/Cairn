@@ -98,7 +98,7 @@ export function checkStatusLabel(status: OverviewCheck['status']): string {
 export function findingLocation(check: OverviewCheck, navRoutes: ReadonlySet<string>): RouteLocationRaw | null {
   if (check.code.startsWith('auth.')) return { name: 'settings-security' }
   // The entry address is set where the panel's own settings are.
-  if (check.code === 'panel.entry_off') return { name: 'settings-panel' }
+  if (check.code === 'panel.entry_off' || check.code === 'panel.listen_restart') return { name: 'settings-panel' }
   // Intrusion prevention is a tab of the firewall page.
   if (check.code.startsWith('guard.')) return navRoutes.has('firewall') ? { name: 'firewall', query: { tab: 'guard' } } : null
   if (!check.route) return null

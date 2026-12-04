@@ -75,8 +75,21 @@ func PanelDefs() []Def {
 		// Trusted proxies: none, and the header unused.
 		{Key: TrustedProxies, Kind: KindList, Group: GroupProxy, Default: "", Item: ProxyNetwork, MaxItems: MaxTrustedProxies},
 		{Key: ClientIPHeader, Kind: KindEnum, Group: GroupProxy, Default: ClientIPHeaders[0], Options: ClientIPHeaders},
+		// TLS 1.2 and up, as cairn-web accepted before the setting.
+		{Key: TLSMinVersion, Kind: KindEnum, Group: GroupAccess, Default: TLSMinVersions[0], Options: TLSMinVersions},
 	}
 }
+
+// The lowest TLS version the panel accepts (cmd/cairn-web: read for every
+// handshake through tlsutil.WithMinVersion). Neither option can lock the
+// administrator out for good: a browser that only speaks 1.2 is cut off
+// by 1.3, and cairn security defaults tls_min_version on the console
+// brings it back.
+const TLSMinVersion = "security.tls_min_version"
+
+// TLSMinVersions are the options of TLSMinVersion (tlsutil.MinVersion12
+// and MinVersion13), the default first.
+var TLSMinVersions = []string{"1.2", "1.3"}
 
 // PanelRules are the conditions between the panel's settings.
 func PanelRules() []Rule {

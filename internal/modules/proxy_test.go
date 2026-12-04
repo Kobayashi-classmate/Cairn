@@ -186,13 +186,13 @@ func TestTrustedProxiesSettingAPI(t *testing.T) {
 		t.Fatalf("item %s, want %s", raw, want)
 	}
 	client := func(r reply) string { b, _ := json.Marshal(r.body["client"]); return string(b) }
-	if got := client(r); got != `{"address":"127.0.0.1","forwarded":false,"peer":"127.0.0.1","viaProxy":false}` {
+	if got := client(r); got != `{"address":"127.0.0.1","forwarded":false,"peer":"127.0.0.1","tls":"1.3","viaProxy":false}` {
 		t.Fatalf("client %s", got)
 	}
 	// Forwarding headers from a peer that is not trusted: the page hints
 	// at a proxy that is not on the list; the address stays the peer.
 	r = admin.expect(admin.do("GET", "/api/v1/settings/security", nil, xff, "203.0.113.9"), 200, "")
-	if got := client(r); got != `{"address":"127.0.0.1","forwarded":true,"peer":"127.0.0.1","viaProxy":false}` {
+	if got := client(r); got != `{"address":"127.0.0.1","forwarded":true,"peer":"127.0.0.1","tls":"1.3","viaProxy":false}` {
 		t.Fatalf("client %s", got)
 	}
 
@@ -244,7 +244,7 @@ func TestTrustedProxiesSettingAPI(t *testing.T) {
 	if v, _ := json.Marshal(securityItem(t, r, secset.TrustedProxies)["value"]); string(v) != `["127.0.0.1","10.0.0.0/8","2001:db8::/32"]` {
 		t.Fatalf("stored %s", v)
 	}
-	if got := client(r); got != `{"address":"203.0.113.9","forwarded":false,"peer":"127.0.0.1","viaProxy":true}` {
+	if got := client(r); got != `{"address":"203.0.113.9","forwarded":false,"peer":"127.0.0.1","tls":"1.3","viaProxy":true}` {
 		t.Fatalf("client after the change %s", got)
 	}
 	log := securityAudit(t, e)
@@ -260,7 +260,7 @@ func TestTrustedProxiesSettingAPI(t *testing.T) {
 	// settings it made (X-Real-IP).
 	r = admin.expect(admin.do("PUT", "/api/v1/settings/security", map[string]any{"values": map[string]any{secset.ClientIPHeader: "x-real-ip"}},
 		xff, "203.0.113.10", "X-Real-IP", "203.0.113.11"), 200, "")
-	if got := client(r); got != `{"address":"203.0.113.11","forwarded":false,"peer":"127.0.0.1","viaProxy":true}` {
+	if got := client(r); got != `{"address":"203.0.113.11","forwarded":false,"peer":"127.0.0.1","tls":"1.3","viaProxy":true}` {
 		t.Fatalf("client %s", got)
 	}
 	if a := auditAddresses(t, e, "settings.security"); a[len(a)-1] != "203.0.113.10" {
@@ -273,7 +273,7 @@ func TestTrustedProxiesSettingAPI(t *testing.T) {
 	if it := securityItem(t, r, secset.TrustedProxies); it["changed"] != false || len(it["value"].([]any)) != 0 {
 		t.Fatalf("reset %v", it)
 	}
-	if got := client(r); got != `{"address":"127.0.0.1","forwarded":true,"peer":"127.0.0.1","viaProxy":false}` {
+	if got := client(r); got != `{"address":"127.0.0.1","forwarded":true,"peer":"127.0.0.1","tls":"1.3","viaProxy":false}` {
 		t.Fatalf("client after the reset %s", got)
 	}
 	log = securityAudit(t, e)

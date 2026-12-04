@@ -177,6 +177,14 @@ function askResetGroup(group: SecurityGroup) {
           {{ t('settings.security.change') }}
         </Button>
       </template>
+      <p
+        v-if="group.group === 'access' && client?.tls"
+        class="m-0 px-4 pt-3 text-detail text-muted-foreground md:px-[18px]"
+        role="status"
+        data-tls-connection
+      >
+        {{ t(client.viaProxy ? 'settings.security.tls.connectionProxy' : 'settings.security.tls.connection', { version: client.tls }) }}
+      </p>
       <div v-if="warnings(group).length > 0" class="flex flex-col gap-2 px-4 pt-3 md:px-[18px]" data-option-warnings>
         <Notice v-for="text in warnings(group)" :key="text" tone="warning">{{ text }}</Notice>
       </div>
@@ -230,5 +238,5 @@ function askResetGroup(group: SecurityGroup) {
     </Card>
   </template>
 
-  <SecurityGroupSheet v-model:open="sheetOpen" :group="sheetGroup" :items="items ?? []" @saved="applied" />
+  <SecurityGroupSheet v-model:open="sheetOpen" :group="sheetGroup" :items="items ?? []" :client="client" @saved="applied" />
 </template>

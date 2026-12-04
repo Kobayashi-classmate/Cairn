@@ -438,7 +438,15 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
               </RouterLink>
             </template>
           </Notice>
-          <Notice v-if="view.enabled && view.panelAccess.mode !== 'open'" tone="info">
+          <Notice v-if="view.panelLocal" tone="info" data-panel-local>
+            {{ t('firewall.panelLocal', { ports: panelPortList }) }}
+            <template #action>
+              <RouterLink :to="{ name: 'settings-panel' }" class="underline underline-offset-2 hover:no-underline">
+                {{ t('firewall.panelAccessLink') }}
+              </RouterLink>
+            </template>
+          </Notice>
+          <Notice v-else-if="view.enabled && view.panelAccess.mode !== 'open'" tone="info">
             {{
               view.panelAccess.mode === 'closed'
                 ? t('firewall.panelClosed', { ports: panelPortList })

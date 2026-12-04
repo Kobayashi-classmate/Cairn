@@ -54,7 +54,18 @@ type Firewall struct {
 	// panel's ports at the moment instead (see PanelPort.Ports).
 	PanelPort  int
 	PanelPorts func() []int
-	Executable string
+	// PanelLocal reports whether the panel listens on this machine only
+	// (PanelPort.LocalOnly; nil: never): nothing outside reaches its port
+	// then, and no rule lets it in. Panel access stays as it was set, for
+	// when the panel listens outside again.
+	PanelLocal func() bool
+	// PanelTunnels gives the client addresses of the SSH connections that
+	// carry a tunnel to the panel, and whether the panel is reached that
+	// way (PanelPort.TunnelClients; nil: never). Then every change is also
+	// checked against those addresses (tunnelsKeepSSH): the caller's own
+	// address is 127.0.0.1 and proves nothing.
+	PanelTunnels func() ([]netip.Addr, bool)
+	Executable   string
 	// Root prefixes system paths (tests).
 	Root string
 	Log  *slog.Logger
@@ -367,6 +378,9 @@ func (f *Firewall) panelPorts() []int {
 	return nil
 }
 
+// panelLocal reports whether the panel listens on this machine only.
+func (f *Firewall) panelLocal() bool { return f.PanelLocal != nil && f.PanelLocal() }
+
 // panelPort is the port cairn-web listens on (0: unknown).
 func (f *Firewall) panelPort() int {
 	if ports := f.panelPorts(); len(ports) > 0 {
@@ -523,14 +537,16 @@ func portStrings(ports []int) []string {
 // lets in. While access to either is closed there is no rule for it at all,
 // and the firewall's default (deny) holds for its ports as for any port
 // nothing opens: only this host (loopback) and trusted addresses reach
-// them, and connections already made stay up.
+// them, and connections already made stay up. Nor is there a rule for the
+// panel while it listens on this machine only: its port is not open to
+// other hosts at all, whoever panel access lets in.
 func (f *Firewall) protected(ssh []int, access helperapi.FirewallSSHAccess, panel helperapi.FirewallPanelAccess) []helperapi.FirewallRule {
 	var rules []helperapi.FirewallRule
 	if len(ssh) > 0 && access.Mode != helperapi.SSHAccessClosed {
 		rules = append(rules, helperapi.FirewallRule{ID: helperapi.OwnerSSH, Action: helperapi.FirewallAllow, Protocol: helperapi.ProtoTCP,
 			Ports: portStrings(ssh), Sources: slices.Clone(access.Sources), Owner: helperapi.OwnerSSH})
 	}
-	if ports := f.panelPorts(); len(ports) > 0 && panel.Mode != helperapi.SSHAccessClosed {
+	if ports := f.panelPorts(); len(ports) > 0 && panel.Mode != helperapi.SSHAccessClosed && !f.panelLocal() {
 		rules = append(rules, helperapi.FirewallRule{ID: helperapi.OwnerPanel, Action: helperapi.FirewallAllow, Protocol: helperapi.ProtoTCP,
 			Ports: portStrings(ports), Sources: slices.Clone(panel.Sources), Owner: helperapi.OwnerPanel})
 	}
@@ -669,6 +685,13 @@ func (f *Firewall) checkFor(cfg fwConfig, c helperapi.Caller, ssh, panel []int) 
 		}
 		if peerOK && sourcesContain(r, peer) && coversAny(r, panel) {
 			return fwErr(helperapi.CodeFirewallSelfBlock, map[string]any{"address": c.Connection()})
+		}
+	}
+	// Reached through SSH tunnels, the panel is as reachable as SSH is
+	// from their clients.
+	if f.PanelTunnels != nil {
+		if clients, local := f.PanelTunnels(); local {
+			return tunnelsKeepSSH(cfg, clients, ssh)
 		}
 	}
 	return nil
@@ -1502,6 +1525,7 @@ func (f *Firewall) Status(ctx context.Context) helperapi.FirewallStatus {
 	st.Conflict = sys.conflict
 	st.SSHAccess, st.PanelAccess = cfg.sshAccess(), cfg.panelAccess()
 	st.PanelPorts = append([]int{}, f.panelPorts()...)
+	st.PanelLocal = f.panelLocal()
 	st.Rules = append(append(st.Rules, f.protected(ssh.ports, st.SSHAccess, st.PanelAccess)...), cfg.Rules...)
 	st.Addresses = append(st.Addresses, cfg.Addresses...)
 	st.Forwards = append([]helperapi.FirewallForward{}, cfg.Forwards...)

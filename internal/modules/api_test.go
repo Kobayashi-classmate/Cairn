@@ -384,6 +384,8 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	srv.Listener = tlsutil.HandshakeOnly(srv.Listener)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
+	// As cmd/cairn-web does once its listeners are open.
+	coreMod.SetListening([]net.Addr{srv.Listener.Addr()})
 	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, tls: tlsHolder, sites: sitesMod,
 		files: filesMod, terminal: termMod, docker: dockerMod, cron: cronMod, backups: backupsMod, firewall: firewallMod, ssh: sshMod, dataDir: dataDir, modules: registry, jobs: jobManager,
 		resolver: resolver, coreLog: coreLog, gate: gate, settings: settings}

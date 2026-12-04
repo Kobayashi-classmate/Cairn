@@ -800,8 +800,19 @@ func TestMetaURL(t *testing.T) {
 		"[2001:db8::1]:443": "https://[2001:db8::1]:443/api/v1/meta",
 		"no port":           "",
 	} {
-		if got := metaURL(listen); got != want {
+		if got := metaURL(config.Server{Listen: listen}); got != want {
 			t.Errorf("%s: %q, want %q", listen, got, want)
+		}
+	}
+	// Listening on this machine only, or switching to or from it, the
+	// panel is asked on 127.0.0.1, whatever the listen address.
+	for _, s := range []config.Server{
+		{Listen: "192.0.2.10:28443", ListenScope: "local"},
+		{Listen: "192.0.2.10:28443", ListenPending: "local"},
+		{Listen: "[::]:28443", ListenScope: "local", ListenPending: "all"},
+	} {
+		if got := metaURL(s); got != "https://127.0.0.1:28443/api/v1/meta" {
+			t.Errorf("%+v: %q", s, got)
 		}
 	}
 }

@@ -38,7 +38,7 @@ type basicAuthBody struct {
 // success clears the address's count. The user name is compared in
 // constant time, after the password was hashed whatever it is.
 func (m *Module) CheckBasic(r *http.Request, user, password string, want entry.Basic) bool {
-	keys := []string{auth.IPKey(api.ClientIP(r))}
+	keys := addressKeys(r)
 	if err := m.signInAttempt(r, user, keys...); err != nil {
 		var ae *api.Error
 		if !errors.As(err, &ae) {

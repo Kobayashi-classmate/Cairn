@@ -74,7 +74,8 @@
       "guard_on": "Port {port}: only the panel can take its connections",
       "guard_off": "Port {port}: while the panel restarts, other sites' code could take it",
       "guard_restart": "Port {port}: protected once the panel restarts",
-      "guard_nft_missing": "Port {port}: protecting it needs the nft command (package nftables)"
+      "guard_nft_missing": "Port {port}: protecting it needs the nft command (package nftables)",
+      "listen_restart": "Where the panel listens is switched, but the panel's service has not restarted: it may listen wider than the setting says"
     },
     "auth": {
       "totp_on": "On for your account",

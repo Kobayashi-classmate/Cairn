@@ -92,6 +92,7 @@ curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0
 | 被防火墙挡在外面的面板或 SSH | `sudo cairn-helper firewall panel-open`、`sudo cairn-helper firewall ssh-open` |
 | 被入侵防御封禁的自己的地址（登录失败后，从你的网络连不上 SSH 或面板）；在控制台或从别的网络操作 | `sudo cairn guard unban --all`（或 `sudo cairn guard off`） |
 | 某项安全设置让你无法进入面板，或设置错了 | `sudo cairn security defaults` |
+| 面板只监听本机，而你无法建立隧道 | `sudo cairn panel-listen all` |
 
 `cairn -h` 列出所有命令，`cairn <命令> -h` 列出该命令的参数。
 

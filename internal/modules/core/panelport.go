@@ -181,13 +181,14 @@ func (m *Module) confirmPanelPort(w http.ResponseWriter, r *http.Request) error 
 	return api.WriteJSON(w, http.StatusOK, struct{}{})
 }
 
-// RunPanelPort reports moves of the panel that were rolled back, until ctx
-// ends.
+// RunPanelPort reports moves of the panel and switches of where it listens
+// that were rolled back, until ctx ends.
 func (m *Module) RunPanelPort(ctx context.Context) {
 	t := time.NewTicker(panelPortCheckEvery)
 	defer t.Stop()
 	for {
 		m.CheckPanelPort(ctx)
+		m.CheckPanelListen(ctx)
 		select {
 		case <-ctx.Done():
 			return

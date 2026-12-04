@@ -432,6 +432,7 @@ const showBan = ref(false)
 
       <Notice v-if="health === 'down'" tone="destructive" data-guard-down>{{ t('guard.down', { why: downWhy }) }}</Notice>
       <Notice v-if="view.enabled && !view.systemd" tone="warning">{{ t('guard.noSystemd') }}</Notice>
+      <Notice v-if="view.tunnelScope" tone="warning" data-guard-tunnel>{{ t('guard.tunnelScope') }}</Notice>
 
       <div class="grid gap-4 lg:grid-cols-2">
         <Card

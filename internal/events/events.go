@@ -118,13 +118,19 @@ const (
 	// was not confirmed in time and the panel went back to its old port.
 	SystemPanelPort           = "system.panel_port"
 	SystemPanelPortRolledBack = "system.panel_port_rolled_back"
+	// SystemPanelListen: where the panel listens was switched (all its
+	// addresses, or this machine only) and the switch was confirmed;
+	// SystemPanelListenRolledBack: a switch was not confirmed in time and
+	// went back.
+	SystemPanelListen           = "system.panel_listen"
+	SystemPanelListenRolledBack = "system.panel_listen_rolled_back"
 )
 
 // Types lists every event type; each has a notification text.
 var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityLoginNewNetwork, SecurityTOTPDisabled, SecurityEntryChanged, SecurityBasicAuthChanged, SecuritySettingsChanged, SecurityBan, SecurityBanRepeat, SecurityGuardDown, SecurityGuardUp, SecurityGuardReset, UsersChange, SystemTest, CloudAnnouncement,
 	CertRenewFailed, CertExpiring, AppUnhealthy, CronFailed, BackupFailed, JobFailed, SSHLogin, FirewallRolledBack,
 	FirewallRollbackFailed, FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened, FirewallPanelClosed, FirewallPanelLimited,
-	FirewallPanelOpened, SystemPanelPort, SystemPanelPortRolledBack}
+	FirewallPanelOpened, SystemPanelPort, SystemPanelPortRolledBack, SystemPanelListen, SystemPanelListenRolledBack}
 
 // Categories are the prefixes a notification channel can subscribe to.
 var Categories = []string{"security.", "users.", "system.", "cloud.", "cert.", "app.", "cron.", "backup.", "ssh.", "firewall."}

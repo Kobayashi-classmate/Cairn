@@ -116,7 +116,7 @@ func TestEntryURL(t *testing.T) {
 		{"0.0.0.0:28443", "", ""},
 		{"no port", "abcdefghjkmn", ""},
 	} {
-		if got := entryURL(c.listen, c.entry); got != c.want {
+		if got := entryURL(config.Server{Listen: c.listen}, c.entry); got != c.want {
 			t.Errorf("%s %q: %q, want %q", c.listen, c.entry, got, c.want)
 		}
 	}

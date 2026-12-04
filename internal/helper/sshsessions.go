@@ -88,8 +88,11 @@ type sshConn struct {
 	peer      netip.AddrPort
 	// procs are the connection's sshd processes: its own and its children.
 	procs []sshProcRef
-	// locals are the local ends of the TCP connections they hold.
-	locals []netip.AddrPort
+	// locals are the local ends of the TCP connections they hold, and
+	// remotes the other ends (a forwarded connection to the panel has
+	// the panel's port there).
+	locals  []netip.AddrPort
+	remotes []netip.AddrPort
 }
 
 // sshProcRef is a process as it was found: its pid and start time.
@@ -267,6 +270,7 @@ func scanSSH(root string) sshScan {
 		for _, inode := range held {
 			if l, ok := locals[inode]; ok {
 				c.locals = append(c.locals, l)
+				c.remotes = append(c.remotes, established[inode])
 			}
 		}
 		scan.conns = append(scan.conns, c)

@@ -43,8 +43,9 @@ func TestNFTLive(t *testing.T) {
 		SSHPorts: []int{22, 2222}, PanelPorts: []int{8443},
 		Allow: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("10.1.0.0/16"), netip.MustParsePrefix("2001:db8:9::1/128")},
 		Elements: map[string][]Element{
-			SourceSSH: {{v4, time.Hour}, {v6, 30 * time.Minute}},
-			setExempt: {{netip.MustParsePrefix("198.51.100.1/32"), time.Minute}},
+			SourceSSH:    {{v4, time.Hour}, {v6, 30 * time.Minute}},
+			setExempt:    {{netip.MustParsePrefix("198.51.100.1/32"), time.Minute}},
+			setExemptSSH: {{netip.MustParsePrefix("198.51.100.2/32"), time.Minute}},
 		},
 	}
 	// Twice: the second load replaces the first.
@@ -59,7 +60,10 @@ func TestNFTLive(t *testing.T) {
 	out := list()
 	for _, want := range []string{"203.0.113.7 timeout 1h", "2001:db8:1:2:: timeout 30m", "198.51.100.1 timeout 1m", "hook prerouting priority -350",
 		// The exempt addresses pass for the panel's port only.
-		"tcp dport 8443 ip saddr @exempt4 return", "tcp dport 8443 ip6 saddr & ffff:ffff:ffff:ffff:: == @exempt6 return"} {
+		"tcp dport 8443 ip saddr @exempt4 return", "tcp dport 8443 ip6 saddr & ffff:ffff:ffff:ffff:: == @exempt6 return",
+		// The tunnels' clients pass for the SSH ports only.
+		"198.51.100.2 timeout 1m", "tcp dport { 22, 2222 } ip saddr @exemptssh4 return",
+		"tcp dport { 22, 2222 } ip6 saddr & ffff:ffff:ffff:ffff:: == @exemptssh6 return"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the loaded table lacks %q:\n%s", want, out)
 		}

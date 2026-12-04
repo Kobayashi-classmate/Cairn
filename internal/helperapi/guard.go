@@ -26,7 +26,47 @@ const (
 	ActionGuardUnban       = "guard.unban"        // synchronous: one ban, or every ban
 	ActionGuardBan         = "guard.ban"          // synchronous: ban an address by hand
 	ActionGuardExempt      = "guard.exempt"       // synchronous: keep an address able to reach the panel for a while
+	// ActionGuardExemptTunnels keeps the clients of the SSH tunnels to the
+	// panel able to reach SSH for a while; only while the panel listens on
+	// this machine only (GuardExemptTunnelsRequest).
+	ActionGuardExemptTunnels = "guard.exempt_tunnels" // synchronous
 )
+
+// GuardOriginTunnel: an entry of the guard's own list the helper added
+// when a switch of the panel to this machine only was confirmed through an
+// SSH tunnel: the address that tunnel came from (GuardAllow.Origin).
+// Switching the panel back to all addresses removes such entries.
+const GuardOriginTunnel = "tunnel"
+
+// CodeGuardTunnelBan: the address is where an SSH tunnel to the panel
+// comes from while the panel listens on this machine only: banning it
+// would cut the panel off ("address").
+const CodeGuardTunnelBan = "guard.tunnel_ban"
+
+// GuardExemptTunnelsRequest has the helper keep the client addresses of
+// the SSH connections that carry a tunnel to the panel able to reach the
+// SSH ports for Seconds, whatever they are banned in. The web process asks
+// it on an administrator's requests while the panel listens on this
+// machine only, instead of the panel exemption (GuardExemptRequest),
+// which is useless then: nothing outside reaches the panel's port. It
+// names no address: the helper reads the tunnels' clients itself, so the
+// web process cannot exempt anyone else.
+type GuardExemptTunnelsRequest struct {
+	Seconds int `json:"seconds"`
+}
+
+// Validate implements the helper's request validation hook.
+func (r GuardExemptTunnelsRequest) Validate() error {
+	if d := time.Duration(r.Seconds) * time.Second; d < guard.MinExempt || d > guard.MaxExempt {
+		return guardRange("seconds", int(guard.MinExempt/time.Second), int(guard.MaxExempt/time.Second))
+	}
+	return nil
+}
+
+// GuardExemptTunnels answers it: the addresses exempt now.
+type GuardExemptTunnels struct {
+	Addresses []string `json:"addresses"`
+}
 
 // Guard error codes.
 const (

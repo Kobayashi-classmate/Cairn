@@ -65,6 +65,11 @@ type Module struct {
 	Modules *module.Registry
 	// Now is the clock (nil: time.Now); tests set it.
 	Now func() time.Time
+	// TunnelScope reports whether the panel is reached through SSH
+	// tunnels (core.TunnelScope; nil: never). Then the administrator's
+	// exemption covers the tunnels' clients on the SSH ports instead of
+	// the administrator's address on the panel's (exemptTunnels).
+	TunnelScope func() bool
 
 	// on caches whether the guard is switched on, from the last check:
 	// the exemption asks it on every request of an administrator.
@@ -86,6 +91,8 @@ type Module struct {
 	exemptWarned time.Time
 	// exempting counts exemptions under way (tests wait for them).
 	exempting sync.WaitGroup
+	// tunnelsExempted is when the tunnels' clients were last exempted.
+	tunnelsExempted time.Time
 }
 
 // ID implements module.Module.
@@ -130,6 +137,10 @@ type View struct {
 	Peer     string `json:"peer,omitempty"`
 	// Today counts the bans made since midnight (the server's time).
 	Today int `json:"today"`
+	// TunnelScope: the panel is reached through SSH tunnels (it listens on
+	// this machine only, or a switch to that waits): SSH is the only way
+	// in, its clients are exempt from the SSH bans while a tunnel is open.
+	TunnelScope bool `json:"tunnelScope"`
 }
 
 // DaemonView is the daemon's state (guard.Status) as a caller sees it.
@@ -143,8 +154,12 @@ type DaemonView struct {
 	Bans    []guard.Ban `json:"bans"`
 	// Exempt lists the addresses that reach the panel's ports whatever
 	// they are banned in (administrators at work in the panel).
-	Exempt  *[]string `json:"exempt,omitempty"`
-	Tracked int       `json:"tracked"`
+	Exempt *[]string `json:"exempt,omitempty"`
+	// ExemptSSH lists the clients of SSH tunnels to a panel that listens
+	// on this machine only, which reach the SSH ports whatever they are
+	// banned in (only for guard.manage).
+	ExemptSSH *[]string `json:"exemptSsh,omitempty"`
+	Tracked   int       `json:"tracked"`
 }
 
 // HistoryView is the list of ended bans, newest first (without the user
@@ -208,7 +223,8 @@ func helperError(err error) error {
 		return err
 	}
 	switch he.Code {
-	case "validation.invalid", helperapi.CodeGuardAddress, helperapi.CodeGuardDuration, helperapi.CodeGuardSelfBan:
+	case "validation.invalid", helperapi.CodeGuardAddress, helperapi.CodeGuardDuration, helperapi.CodeGuardSelfBan,
+		helperapi.CodeGuardTunnelBan:
 		return api.NewError(http.StatusBadRequest, he.Code, he.Params)
 	case helperapi.CodeGuardNotBanned, helperapi.CodeGuardAllowNotFound:
 		return api.NewError(http.StatusNotFound, he.Code, he.Params)
@@ -263,6 +279,8 @@ func daemonView(d *guard.Status, full bool) *DaemonView {
 	}
 	exempt := append([]string{}, d.Exempt...)
 	v.Exempt = &exempt
+	exemptSSH := append([]string{}, d.ExemptSSH...)
+	v.ExemptSSH = &exemptSSH
 	return v
 }
 
@@ -298,7 +316,8 @@ func (m *Module) view(r *http.Request) (View, error) {
 	normalize(&st)
 	full := manages(r)
 	// The ended bans have a route of their own.
-	v := View{GuardStatus: st, Daemon: daemonView(st.Daemon, full), ClientIP: api.ClientIP(r), Today: bansToday(st.Daemon, m.now())}
+	v := View{GuardStatus: st, Daemon: daemonView(st.Daemon, full), ClientIP: api.ClientIP(r), Today: bansToday(st.Daemon, m.now()),
+		TunnelScope: m.TunnelScope != nil && m.TunnelScope()}
 	v.GuardStatus.Daemon = nil
 	if full {
 		_, v.Peer = modutil.Addresses(r)

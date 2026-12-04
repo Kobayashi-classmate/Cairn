@@ -93,6 +93,7 @@ func RegisterGuard(r *Registry, g *Guard) {
 	Register(r, helperapi.ActionGuardUnban, g.unban)
 	Register(r, helperapi.ActionGuardBan, g.ban)
 	Register(r, helperapi.ActionGuardExempt, g.exempt)
+	Register(r, helperapi.ActionGuardExemptTunnels, g.exemptTunnels)
 }
 
 func guardErr(code string, params map[string]any) error {
@@ -645,6 +646,11 @@ func (g *Guard) ban(ctx context.Context, c helperapi.Caller, q helperapi.GuardBa
 		if sameHost(own, a) {
 			return helperapi.GuardBans{}, guardErr(helperapi.CodeGuardSelfBan, map[string]any{"address": own})
 		}
+	}
+	// Nor, while the panel is reached through SSH tunnels, where they come
+	// from (the caller is 127.0.0.1 then).
+	if err := g.checkTunnelBan(a); err != nil {
+		return helperapi.GuardBans{}, err
 	}
 	if on, err := g.enabled(); err != nil {
 		return helperapi.GuardBans{}, err

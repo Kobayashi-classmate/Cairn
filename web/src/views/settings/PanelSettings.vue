@@ -20,6 +20,7 @@ import BrandingSettings from './BrandingSettings.vue'
 import DownloadPolicySettings from './DownloadPolicySettings.vue'
 import PanelAccessSettings from './PanelAccessSettings.vue'
 import PanelCertSettings from './PanelCertSettings.vue'
+import PanelListenSettings from './PanelListenSettings.vue'
 import PanelPortSettings from './PanelPortSettings.vue'
 import PanelEntrySettings from './PanelEntrySettings.vue'
 import SettingRow from './SettingRow.vue'
@@ -113,6 +114,7 @@ async function changeLocale(value: string) {
   <BrandingSettings />
   <StepUpSettings />
   <PanelPortSettings />
+  <PanelListenSettings />
   <PanelAccessSettings v-if="showPanelAccess" />
   <PanelEntrySettings v-if="canManage" />
   <BasicAuthSettings v-if="canManage" />

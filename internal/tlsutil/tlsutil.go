@@ -241,7 +241,9 @@ func selfSignedFiles(dir string) (certFile, keyFile string) {
 // versions had) are their business; the fixed set would tell this panel's
 // certificates apart. Nothing on this machine needs them either: the
 // update's health check does not verify the certificate it gets over the
-// loopback (internal/helper: panelProbe).
+// loopback (internal/helper: panelProbe). The one exception is the name
+// LocalName, the access address of a panel reached through an SSH tunnel,
+// which covers the loopback addresses as well (local.go).
 func newSelfSigned(dir, name, fallback string, log *slog.Logger) (*x509.Certificate, error) {
 	certFile, keyFile := selfSignedFiles(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -269,6 +271,11 @@ func newSelfSigned(dir, name, fallback string, log *slog.Logger) (*x509.Certific
 		BasicConstraintsValid: true,
 	}
 	addSAN(tmpl, cn)
+	if strings.EqualFold(cn, LocalName) {
+		// The access address of a panel reached through an SSH tunnel
+		// (FollowListenScope): the browser may open either form.
+		tmpl.IPAddresses = append(tmpl.IPAddresses, net.IPv4(127, 0, 0, 1), net.IPv6loopback)
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		return nil, err
