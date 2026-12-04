@@ -250,16 +250,22 @@ func TestLoadIgnoresBadRows(t *testing.T) {
 		t.Errorf("another owner's row after a reset: %q %v", v, ok)
 	}
 
-	// Values that fit one by one but not together: all defaults.
-	if _, err := db.Exec(`INSERT INTO kv(key, value) VALUES('security.wait', '600'), ('security.cap', '60')`); err != nil {
+	// Values that fit one by one but not together: the two the rule names
+	// go back to their defaults; a setting the rule does not name keeps
+	// its stored value.
+	if _, err := db.Exec(`INSERT INTO kv(key, value) VALUES('security.wait', '600'), ('security.cap', '60'), ('security.count', '9')
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
 		t.Fatal(err)
 	}
 	r = testRegistry(t)
-	if ignored, err := r.Load(ctx, db); err != nil || len(ignored) == 0 {
+	if ignored, err := r.Load(ctx, db); err != nil || !slices.Equal(ignored, []string{"security.cap", "security.wait"}) {
 		t.Fatalf("conflicting rows: ignored = %v, %v", ignored, err)
 	}
 	if r.Duration("security.wait") != time.Minute || r.Duration("security.cap") != time.Hour {
 		t.Fatal("conflicting stored values were used")
+	}
+	if r.Int("security.count") != 9 {
+		t.Fatalf("an unrelated setting lost its stored value: %d", r.Int("security.count"))
 	}
 }
 
@@ -383,9 +389,10 @@ func TestPanelRules(t *testing.T) {
 	if _, err := r.Apply(ctx, db, map[string]*string{SessionIdle: ptr("86400"), SessionAbsolute: ptr("86400")}); err != nil {
 		t.Errorf("both at once: %v", err)
 	}
-	// No value locks an administrator out for want of time to undo it.
+	// No value locks an administrator out for want of time to undo it (a
+	// short sign-in wait locks out less, not more).
 	for _, d := range PanelDefs() {
-		if d.Kind == KindDuration && d.Min < 60 {
+		if d.Kind == KindDuration && d.Group != GroupSignIn && d.Min < 60 {
 			t.Errorf("%s may be set to %d seconds", d.Key, d.Min)
 		}
 	}

@@ -27,7 +27,8 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request) error {
 
 // Summarize implements module.Summarizer: whether the caller's own account
 // has two-step sign-in; for those who may read the system's state, whether
-// the port guard keeps other code off the panel's port; and for those who
+// the port guard keeps other code off the panel's port; for those who may
+// read the settings, the security check-up's summary; and for those who
 // may change the settings, a notice while the panel has no entry path.
 func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (module.Summary, error) {
 	p, _ := api.PrincipalFrom(r.Context())
@@ -45,6 +46,11 @@ func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (mo
 		if m.PanelListenRestartNeeded(r.Context()) {
 			sum.Checks = append(sum.Checks, module.Check{Code: "panel.listen_restart", Status: module.StatusWarn})
 		}
+	}
+	// The security check-up in one line: how many of its findings need
+	// attention, linking to it.
+	if can(authz.SettingsRead) {
+		sum.Checks = append(sum.Checks, m.checkupCheck(r, can))
 	}
 	if can(authz.SettingsManage) {
 		if n, ok := m.entryNotice(); ok {

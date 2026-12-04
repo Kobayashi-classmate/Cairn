@@ -21,7 +21,10 @@
     "totp_not_pending": "Setting up two-factor authentication took too long. Start again.",
     "totp_already_enabled": "Two-factor authentication is already turned on.",
     "token_invalid": "The API token is invalid, has expired, or is not allowed from this address.",
-    "busy": "Too many password checks are running at once. Try again in a moment."
+    "busy": "Too many password checks are running at once. Try again in a moment.",
+    "second_factor_required": "This panel requires two-step verification for your account. Set it up before you continue.",
+    "second_factor_enforced": "This panel requires two-step verification for your account, so it cannot be turned off. An administrator can reset it for you.",
+    "token_idle": "The API token went unused for more than {days} days and was stopped. Its owner can take it back into use on the API tokens page."
   },
   "setup": {
     "invalid_token": "The setup token is invalid or has expired. Use the latest setup link printed on the server.",
@@ -125,7 +128,8 @@
       "entry": "{field} must be 6 to 64 characters: letters, digits, “-” and “_”.",
       "entry_reserved": "{field} is the name of a panel page; choose another.",
       "compose_project": "{field} must be 1 to 63 lower-case letters, digits, “-” and “_”, starting with a letter or digit.",
-      "text": "{field} must be text without NUL characters."
+      "text": "{field} must be text without NUL characters.",
+      "max_days": "{field}: a new token has to expire within {max} days."
     }
   },
   "locale": {

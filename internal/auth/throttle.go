@@ -14,7 +14,8 @@ import (
 // Login throttling. Each key counts consecutive failures; after a number
 // of free ones the key waits, starting at a base and doubling per further
 // failure up to a maximum. Counters live in the database, so restarting the
-// panel does not reset them. The keys:
+// panel does not reset them. The numbers are the panel's security settings
+// (Throttle); with the defaults, the keys are:
 //
 //   - IPKey: every credential check from an address (sign-in, API tokens):
 //     a lock of a minute, up to an hour. IPv6 addresses count per /64, the
@@ -27,13 +28,40 @@ import (
 //     in from before keeps getting in.
 //   - SessionKey: re-entering the password in a signed-in session (step-up,
 //     password change): a lock like an address's, of that session only.
-const (
-	freeFailures = 5
-	baseLock     = time.Minute
-	maxLock      = time.Hour
-	userBackoff  = time.Minute
-	maxBackoff   = 15 * time.Minute
-)
+
+// Throttle are the numbers of login throttling: Free failures in a row
+// pass, then a key waits Base, doubling per further failure, up to
+// MaxAddress (addresses and sessions) or MaxUser (user names). The
+// panel takes them from its security settings (core.Settings.Throttle).
+// A number that is not positive stands for DefaultThrottle's (Normalized):
+// a field left out fails closed, never open.
+type Throttle struct {
+	Free                      int
+	Base, MaxAddress, MaxUser time.Duration
+}
+
+// DefaultThrottle is what login throttling did before its numbers were
+// settings, and what the settings start with.
+var DefaultThrottle = Throttle{Free: 5, Base: time.Minute, MaxAddress: time.Hour, MaxUser: 15 * time.Minute}
+
+// Normalized replaces every number that is not positive with
+// DefaultThrottle's.
+func (t Throttle) Normalized() Throttle {
+	d := DefaultThrottle
+	if t.Free <= 0 {
+		t.Free = d.Free
+	}
+	if t.Base <= 0 {
+		t.Base = d.Base
+	}
+	if t.MaxAddress <= 0 {
+		t.MaxAddress = d.MaxAddress
+	}
+	if t.MaxUser <= 0 {
+		t.MaxUser = d.MaxUser
+	}
+	return t
+}
 
 // IPKey, UserKey and SessionKey build throttle keys.
 func UserKey(name string) string  { return "user:" + name }
@@ -55,15 +83,16 @@ func IPKey(addr string) string {
 }
 
 // lockAfter is how long key waits after its failures-th failure in a row.
-func lockAfter(key string, failures int) time.Duration {
-	if failures < freeFailures {
+func (t Throttle) lockAfter(key string, failures int) time.Duration {
+	t = t.Normalized()
+	if failures < t.Free {
 		return 0
 	}
-	base, most := baseLock, maxLock
+	most := t.MaxAddress
 	if strings.HasPrefix(key, "user:") {
-		base, most = userBackoff, maxBackoff
+		most = t.MaxUser
 	}
-	return min(base<<min(failures-freeFailures, 12), most)
+	return min(t.Base<<min(failures-t.Free, 12), most)
 }
 
 // LockedFor returns how long the longest lock among keys still lasts.
@@ -86,8 +115,8 @@ func LockedFor(ctx context.Context, q queryer, keys ...string) (time.Duration, e
 	return longest, nil
 }
 
-// RecordFailure counts a failure for each key and applies locks.
-func RecordFailure(ctx context.Context, q queryer, keys ...string) error {
+// RecordFailure counts a failure for each key and applies locks by t.
+func RecordFailure(ctx context.Context, q queryer, t Throttle, keys ...string) error {
 	now := time.Now()
 	for _, k := range keys {
 		var failures int
@@ -97,7 +126,7 @@ func RecordFailure(ctx context.Context, q queryer, keys ...string) error {
 		}
 		failures++
 		var until int64
-		if lock := lockAfter(k, failures); lock > 0 {
+		if lock := t.lockAfter(k, failures); lock > 0 {
 			until = now.Add(lock).Unix()
 		}
 		if _, err := q.ExecContext(ctx,
@@ -117,8 +146,8 @@ func RecordFailure(ctx context.Context, q queryer, keys ...string) error {
 // reaching its limit locks now. Checking and counting in one transaction
 // keeps concurrent attempts from all passing a check before any of them is
 // counted. A success clears the counts (ResetFailures); a failure needs
-// nothing more.
-func Attempt(ctx context.Context, db *sql.DB, keys ...string) (time.Duration, error) {
+// nothing more. Locks follow t.
+func Attempt(ctx context.Context, db *sql.DB, t Throttle, keys ...string) (time.Duration, error) {
 	tx, err := db.BeginTx(ctx, nil) // BEGIN IMMEDIATE (see store.Open): attempts are serialized
 	if err != nil {
 		return 0, err
@@ -127,7 +156,7 @@ func Attempt(ctx context.Context, db *sql.DB, keys ...string) (time.Duration, er
 	if wait, err := LockedFor(ctx, tx, keys...); err != nil || wait > 0 {
 		return wait, err
 	}
-	if err := RecordFailure(ctx, tx, keys...); err != nil {
+	if err := RecordFailure(ctx, tx, t, keys...); err != nil {
 		return 0, err
 	}
 	return 0, tx.Commit()

@@ -3,7 +3,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isStepUpRequired } from '@/api/client'
-import { createToken, type CreatedToken } from '@/api/tokens'
+import { createToken, NO_TOKEN_POLICY, type CreatedToken, type TokenPolicy } from '@/api/tokens'
 import FormField from '@/components/common/FormField.vue'
 import FormSheet from '@/components/common/FormSheet.vue'
 import Notice from '@/components/common/Notice.vue'
@@ -16,21 +16,22 @@ import { permissionLabel, type Permission } from '@/auth/permissions'
 import { isIpOrCidr, textLength } from '@/forms/rules'
 import { errorMessage, validationMessage } from '@/i18n/errors'
 import { useSessionStore } from '@/stores/session'
+import { expiryChoices, preselectedExpiry } from '@/tokens/policy'
 
 // Creating an API token (form sheet, re-authentication). The secret is
-// handed to the parent, which shows it once.
+// handed to the parent, which shows it once. The lifetimes offered follow
+// the panel's token policy (its longest lifetime and the one preselected).
 const open = defineModel<boolean>('open', { required: true })
+const props = withDefaults(defineProps<{ policy?: TokenPolicy }>(), { policy: () => NO_TOKEN_POLICY })
 const emit = defineEmits<{ created: [token: CreatedToken] }>()
 
-/** Offered lifetimes in days; 0 means the token never expires. */
-const EXPIRY_DAYS = [7, 30, 90, 365, 0] as const
 const NAME_MAX = 64
 const IPS_MAX = 20
 
 const { t } = useI18n()
 const session = useSessionStore()
 
-const form = reactive({ name: '', permissions: [] as Permission[], expires: '30', allowedIps: [] as string[] })
+const form = reactive({ name: '', permissions: [] as Permission[], expires: String(preselectedExpiry(props.policy)), allowedIps: [] as string[] })
 const errors = ref<{ name?: string; permissions?: string; allowedIps?: string }>({})
 const submitting = ref(false)
 const error = ref<unknown>(null)
@@ -38,7 +39,7 @@ const ipInput = ref<InstanceType<typeof TagInput> | null>(null)
 
 watch(open, (value) => {
   if (!value) return
-  Object.assign(form, { name: '', permissions: [], expires: '30', allowedIps: [] })
+  Object.assign(form, { name: '', permissions: [], expires: String(preselectedExpiry(props.policy)), allowedIps: [] })
   errors.value = {}
   error.value = null
 })
@@ -47,7 +48,7 @@ watch(open, (value) => {
 const grantable = computed(() => session.permissions)
 
 const expiryOptions = computed<SelectOption[]>(() =>
-  EXPIRY_DAYS.map((days) => ({
+  expiryChoices(props.policy).map((days) => ({
     value: String(days),
     label: days === 0 ? t('tokens.expiry.never') : t('tokens.expiry.days', { count: days }, days),
   })),

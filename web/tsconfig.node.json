@@ -16,5 +16,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["vite.config.ts", "src/**/*.test.ts", "src/settings/security.ts", "src/settings/panelListen.ts", "src/settings/tlsVersion.ts", "src/api/gateAnswers.ts", "src/certs/selfSigned.ts", "src/api/guardTypes.ts", "src/views/firewall/guard.ts"]
+  "include": ["vite.config.ts", "src/**/*.test.ts", "src/settings/security.ts", "src/settings/panelListen.ts", "src/settings/tlsVersion.ts", "src/api/gateAnswers.ts", "src/certs/selfSigned.ts", "src/api/guardTypes.ts", "src/views/firewall/guard.ts", "src/auth/secondFactor.ts", "src/tokens/policy.ts", "src/settings/checkup.ts"]
 }

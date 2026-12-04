@@ -96,7 +96,8 @@ func TestDockerContainersAPI(t *testing.T) {
 	spec := map[string]any{"image": "nginx:1.30", "name": "web2", "env": []string{"TZ=UTC", "DB_PASSWORD=hunter2-secret"},
 		"ports":  []map[string]any{{"hostIp": "127.0.0.1", "hostPort": 8080, "containerPort": 80, "protocol": "tcp"}, {"hostPort": 8443, "containerPort": 443, "protocol": "tcp", "open": true}},
 		"mounts": []map[string]any{{"type": "volume", "source": "data", "target": "/data"}}, "restart": "unless-stopped", "memory": 256 << 20, "cpus": 0.5,
-		"labels": map[string]string{"team": "web"}, "start": true}
+		"labels": map[string]string{"team": "web"}, "start": true,
+		"command": []string{"redis-server", "--requirepass", "hunter2-cmd", "--port", "6379", "--db-password=hunter2-flag", "API_TOKEN=hunter2-env"}}
 	for _, c := range []*client{op, aud} {
 		c.expect(c.do("POST", "/api/v1/docker/containers", spec), 403, "auth.forbidden")
 		c.expect(c.do("POST", "/api/v1/docker/containers/web/rename", map[string]any{"name": "front"}), 403, "auth.forbidden")
@@ -122,13 +123,14 @@ func TestDockerContainersAPI(t *testing.T) {
 	}
 	got := dockerAudit(t, e, "docker.container.create")
 	if len(got) != 1 || !strings.Contains(got[0], `"env":["TZ","DB_PASSWORD"]`) || !strings.Contains(got[0], `"open":["8443:443/tcp"]`) ||
-		!strings.Contains(got[0], `"127.0.0.1:8080:80/tcp"`) || !strings.Contains(got[0], `"labels":["team"]`) {
+		!strings.Contains(got[0], `"127.0.0.1:8080:80/tcp"`) || !strings.Contains(got[0], `"labels":["team"]`) ||
+		!strings.Contains(got[0], `"command":["redis-server","--requirepass","[redacted]","--port","6379","--db-password=[redacted]","API_TOKEN=[redacted]"]`) {
 		t.Fatalf("create audit: %v", got)
 	}
 	var leaks int
 	_ = e.db.QueryRow(`SELECT (SELECT count(*) FROM audit_log WHERE params LIKE '%hunter2%') + (SELECT count(*) FROM jobs WHERE params LIKE '%hunter2%')`).Scan(&leaks)
 	if leaks != 0 {
-		t.Fatal("an environment variable's value reached the audit log or the jobs")
+		t.Fatal("an environment variable's value or a secret of the command reached the audit log or the jobs")
 	}
 
 	admin.expect(admin.do("POST", "/api/v1/docker/containers/web/rename", map[string]any{"name": "bad name"}), 400, "validation.invalid")

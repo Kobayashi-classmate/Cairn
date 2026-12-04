@@ -145,13 +145,15 @@ func run(cfgPath string, log *slog.Logger) error {
 	// The panel's settings come first: the security settings among them
 	// give the session lifetimes every module that checks sessions uses.
 	settings := core.NewSettings(cfg.UI.DefaultLocale)
-	if err := settings.LoadStepUp(ctx, db); err != nil {
-		return err
-	}
 	if err := settings.LoadBranding(ctx, db, filepath.Join(cfg.Paths.DataDir, "branding"), log); err != nil {
 		return err
 	}
 	if err := settings.LoadSecurity(ctx, db, log); err != nil {
+		return err
+	}
+	// The accounts follow the two-step sign-in requirement as it is now,
+	// and whenever it changes.
+	if err := settings.FollowSecondFactor(ctx, db, log); err != nil {
 		return err
 	}
 	// What cairn security defaults changed in the database reaches the
@@ -169,9 +171,9 @@ func run(cfgPath string, log *slog.Logger) error {
 	go certsMod.Run(ctx)
 	filesMod := &files.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log, DataDir: cfg.Paths.DataDir}
 	go filesMod.Run(ctx)
-	termMod := &terminal.Module{Helper: helper, DB: db, Log: log, Lifetimes: settings.Lifetimes}
+	termMod := &terminal.Module{Helper: helper, DB: db, Log: log, Lifetimes: settings.Lifetimes, Blocked: settings.SecondFactorBlocked(db)}
 	go termMod.Run(ctx)
-	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log, Lifetimes: settings.Lifetimes}
+	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log, Lifetimes: settings.Lifetimes, Blocked: settings.SecondFactorBlocked(db)}
 	go dockerMod.Run(ctx)
 	cronMod := &cron.Module{Jobs: jobManager, Helper: helper, DB: db, Events: bus, Log: log}
 	if err := cronMod.Recover(ctx); err != nil {
@@ -206,7 +208,7 @@ func run(cfgPath string, log *slog.Logger) error {
 	// before it runs, and queued events wait in the outbox.
 	notifier.Panel = func() string { return settings.Branding().Title }
 	go notifier.Run(ctx)
-	authenticate := core.Authenticator(db, settings.Lifetimes)
+	authenticate := core.Authenticator(db, settings)
 	// The secret entry path: without it, only API tokens get past the
 	// gate; behind it, Basic Auth when it is on. The gate follows the
 	// config file, so that cairn reset-entry, cairn entry-hours and cairn
@@ -229,7 +231,7 @@ func run(cfgPath string, log *slog.Logger) error {
 	// off; the router asks the cached switch on every step-up route.
 	router.SetStepUpRequired(settings.StepUpRequired)
 	coreMod := &core.Module{DB: db, Settings: settings, Helper: helper, Box: box, Events: bus, Log: log, Modules: registry, Entry: gate,
-		SignedIn: guardMod.SignedIn}
+		SignedIn: guardMod.SignedIn, TLS: tlsHolder}
 	// Basic Auth's credentials are checked like a sign-in: throttled,
 	// logged for fail2ban, counted toward lockout notices.
 	gate.SetBasicCheck(coreMod.CheckBasic)
@@ -255,7 +257,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		sshMod,
 		&host.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log},
 		&jobcenter.Module{Jobs: jobManager, DB: db, Log: log},
-		&users.Module{DB: db, Events: bus, Log: log, Revokers: []users.Revoker{termMod, dockerMod}},
+		&users.Module{DB: db, Events: bus, Log: log, Revokers: []users.Revoker{termMod, dockerMod}, Accounts: settings.Accounts},
 		&auditlog.Module{DB: db},
 		&notifications.Module{DB: db, Store: notifyStore, Notifier: notifier, Log: log},
 		cloudMod,

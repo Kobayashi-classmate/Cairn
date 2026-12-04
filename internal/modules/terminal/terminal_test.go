@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -107,5 +108,54 @@ func TestUnitRuntime(t *testing.T) {
 	}
 	if got := h.UnitRuntime(ctx, "nope"); got != 2*time.Hour {
 		t.Fatalf("an unknown session: %v", got)
+	}
+}
+
+// A terminal whose account became blocked by the two-step verification
+// requirement (past its grace period) ends at the next sweep, though its
+// browser session lives on; others stay.
+func TestSweepEndsBlockedAccounts(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(filepath.Join(t.TempDir(), "cairn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	lt := auth.Lifetimes{Idle: 2 * time.Hour, Absolute: 12 * time.Hour, StepUp: 10 * time.Minute}
+	blocked := map[int64]bool{}
+	h := &Hub{DB: db, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Lifetimes: func() auth.Lifetimes { return lt }, MaxPerUser: 4,
+		Blocked: func(_ context.Context, id int64) bool { return blocked[id] }}
+	open := func(name string) int64 {
+		t.Helper()
+		u, err := auth.CreateUser(ctx, db, name, "a long enough password", "", "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, _, err := auth.CreateSession(ctx, db, lt, u.ID, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+		if _, err := h.Open(u.ID, auth.SessionID(token), func() (Terminal, error) { return Terminal{File: r}, nil }); err != nil {
+			t.Fatal(err)
+		}
+		return u.ID
+	}
+	a, b := open("alice"), open("bob")
+	h.Sweep(ctx)
+	if len(h.List(a)) != 1 || len(h.List(b)) != 1 {
+		t.Fatal("a sweep ended live terminals")
+	}
+	blocked[a] = true
+	h.Sweep(ctx)
+	if len(h.List(a)) != 0 || len(h.List(b)) != 1 {
+		t.Fatalf("after the sweep: alice %d, bob %d terminals", len(h.List(a)), len(h.List(b)))
 	}
 }

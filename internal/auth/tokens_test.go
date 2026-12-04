@@ -41,17 +41,17 @@ func TestTokenLifecycle(t *testing.T) {
 		t.Fatal("raw token stored")
 	}
 
-	if _, _, err := LookupToken(ctx, db, token, "198.51.100.1"); !errors.Is(err, ErrTokenInvalid) {
+	if _, _, err := LookupToken(ctx, db, token, "198.51.100.1", TokenPolicy{}); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatalf("address outside the allow-list accepted: %v", err)
 	}
-	tok, owner, err := LookupToken(ctx, db, token, "203.0.113.77")
+	tok, owner, err := LookupToken(ctx, db, token, "203.0.113.77", TokenPolicy{})
 	if err != nil || owner.ID != u.ID || tok.Permissions[0] != "system.read" {
 		t.Fatalf("lookup: %+v %v", tok, err)
 	}
-	if _, _, err := LookupToken(ctx, db, token, "2001:db8::1"); err != nil {
+	if _, _, err := LookupToken(ctx, db, token, "2001:db8::1", TokenPolicy{}); err != nil {
 		t.Fatalf("IPv6 allow-list entry: %v", err)
 	}
-	if _, _, err := LookupToken(ctx, db, token+"x", "203.0.113.77"); !errors.Is(err, ErrTokenInvalid) {
+	if _, _, err := LookupToken(ctx, db, token+"x", "203.0.113.77", TokenPolicy{}); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatal("altered token accepted")
 	}
 
@@ -62,7 +62,7 @@ func TestTokenLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = SetRole(ctx, db, admin.ID, "operator")
-	got, _, _ := LookupToken(ctx, db, atok, "127.0.0.1")
+	got, _, _ := LookupToken(ctx, db, atok, "127.0.0.1", TokenPolicy{})
 	if len(got.Permissions) != 1 || got.Permissions[0] != "system.read" {
 		t.Fatalf("permissions after demotion: %v", got.Permissions)
 	}
@@ -71,11 +71,11 @@ func TestTokenLifecycle(t *testing.T) {
 	if _, err := db.Exec(`UPDATE api_tokens SET expires_at = 1 WHERE id = ?`, info.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := LookupToken(ctx, db, token, "203.0.113.77"); !errors.Is(err, ErrTokenInvalid) {
+	if _, _, err := LookupToken(ctx, db, token, "203.0.113.77", TokenPolicy{}); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatal("expired token accepted")
 	}
 	_ = SetDisabled(ctx, db, admin.ID, true)
-	if _, _, err := LookupToken(ctx, db, atok, "127.0.0.1"); !errors.Is(err, ErrTokenInvalid) {
+	if _, _, err := LookupToken(ctx, db, atok, "127.0.0.1", TokenPolicy{}); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatal("token of a disabled user accepted")
 	}
 

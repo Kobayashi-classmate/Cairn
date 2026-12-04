@@ -13,7 +13,8 @@ import (
 // Every setting has its texts in both of the web UI's locales
 // (web/src/locales/<locale>/settings.json): a label and a hint under
 // settings.security.items.<name>, a text for each option of a choice
-// under .options.<option>, and every group a title under
+// under .options.<option>, the meaning of 0 under .zero for a count
+// that has one (Zero), and every group a title under
 // settings.security.groups.<group>. This is the one list of what a new
 // setting needs in the locales (see defs.go).
 func TestEverySettingHasItsTexts(t *testing.T) {
@@ -42,6 +43,9 @@ func TestEverySettingHasItsTexts(t *testing.T) {
 			item := "settings.security.items." + Name(d.Key)
 			text(item + ".label")
 			text(item + ".hint")
+			if d.Zero {
+				text(item + ".zero")
+			}
 			for _, o := range d.Options {
 				text(item + ".options." + o)
 			}

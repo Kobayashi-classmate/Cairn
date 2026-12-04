@@ -32,6 +32,10 @@ import {
   type SecurityDraft,
   type SecuritySetting,
   type SecurityTexts,
+  standingWarning,
+  weakerThanDefault,
+  weakerWarning,
+  zeroHint,
 } from './security.ts'
 
 const MIN = 60
@@ -99,6 +103,10 @@ const MESSAGES: Record<string, string> = {
   'audit.detail.securityReset': '{name}: back to the default ({to})',
   'common.status.on': 'On',
   'common.status.off': 'Off',
+  'settings.security.zero': '0: {meaning}.',
+  'settings.security.weaker': '{name} is weaker than the default ({value}).',
+  'settings.security.items.tls_min_version.optionWarnings.1.3': 'old clients cannot connect',
+  'settings.security.items.token_max_days.zero': 'no limit',
 }
 
 const UNIT_NAMES: [number, string][] = [
@@ -453,5 +461,72 @@ describe('option warnings', () => {
     assert.equal(optionWarning(texts, answer, 'close'), 'Closing may confuse monitors.')
     assert.equal(optionWarning(texts, answer, 'nginx'), '')
     assert.equal(optionWarning(texts, idle, 7200), '')
+  })
+})
+
+describe('counts whose 0 means something', () => {
+  const maxDays = setting({ name: 'token_max_days', group: 'tokens', kind: 'int', value: 0, default: 0, min: 0, max: 3650, zero: true })
+  const grace = setting({ name: 'require_2fa_grace_days', group: 'accounts', kind: 'int', value: 0, default: 7, min: 0, max: 30 })
+
+  test('0 is said in words, other numbers as numbers', () => {
+    assert.equal(formatSettingValue(texts, maxDays, 0), 'no limit')
+    assert.equal(formatSettingValue(texts, maxDays, 90), '90')
+    // Without the flag, 0 is a number.
+    assert.equal(formatSettingValue(texts, grace, 0), '0')
+  })
+
+  test('the range keeps numbers; the meaning of 0 is a hint of its own', () => {
+    assert.equal(rangeHint(texts, maxDays), 'From 0 to 3650.')
+    assert.equal(zeroHint(texts, maxDays), '0: no limit.')
+    assert.equal(zeroHint(texts, grace), '')
+    // A setting newer than the page's texts: no hint, the number.
+    const unknown = { ...maxDays, name: 'newer' }
+    assert.equal(zeroHint(texts, unknown), '')
+    assert.equal(formatSettingValue(texts, unknown, 0), '0')
+  })
+
+  test('audit entries say it too', () => {
+    const tags = auditSecurityDetails(texts, {
+      changes: [{ key: 'security.token_max_days', kind: 'int', old: 0, new: 90, reset: false }],
+    })
+    assert.deepEqual(tags, ['token_max_days: no limit → 90'])
+  })
+})
+
+describe('values weaker than the default', () => {
+  const free = setting({ name: 'signin_free_failures', group: 'signin', kind: 'int', value: 5, default: 5, min: 3, max: 10, stricter: 'lower' })
+  const wait = setting({ name: 'signin_lock_max_user', group: 'signin', value: 900, default: 900, min: 300, max: DAY, stricter: 'higher' })
+  const offered = setting({ name: 'token_default_days', group: 'tokens', kind: 'int', value: 30, default: 30, min: 0, max: 3650, zero: true, stricter: 'lower' })
+  const idleDays = setting({ name: 'token_idle_days', group: 'tokens', kind: 'int', value: 0, default: 0, min: 0, max: 3650, zero: true, stricter: 'lower' })
+  const plain = setting({ name: 'other', kind: 'int', value: 1, default: 1, min: 0, max: 9 })
+
+  test('by the direction; 0 of a zero setting that is stricter lower is the weakest', () => {
+    assert.equal(weakerThanDefault(free, 6), true)
+    assert.equal(weakerThanDefault(free, 4), false)
+    assert.equal(weakerThanDefault(free, 5), false)
+    assert.equal(weakerThanDefault(wait, 300), true)
+    assert.equal(weakerThanDefault(wait, 3600), false)
+    assert.equal(weakerThanDefault(offered, 0), true)
+    assert.equal(weakerThanDefault(offered, 90), true)
+    assert.equal(weakerThanDefault(offered, 7), false)
+    assert.equal(weakerThanDefault(idleDays, 30), false)
+    assert.equal(weakerThanDefault(plain, 9), false)
+  })
+
+  test('a standing notice names the setting and its default', () => {
+    assert.equal(weakerWarning(texts, free, 10), 'signin_free_failures is weaker than the default (5).')
+    assert.equal(weakerWarning(texts, free, 3), '')
+    assert.equal(standingWarning(texts, wait, 300), 'signin_lock_max_user is weaker than the default (15 minutes).')
+    assert.equal(standingWarning(texts, wait, 900), '')
+  })
+})
+
+describe('an option warning and a weaker number in one group', () => {
+  test('neither hides the other', () => {
+    const tls = setting({ name: 'tls_min_version', group: 'access', kind: 'enum', value: '1.3', default: '1.2', min: null, max: null, options: ['1.2', '1.3'] })
+    const free = setting({ name: 'signin_free_failures', group: 'access', kind: 'int', value: 8, default: 5, min: 3, max: 10, stricter: 'lower' })
+    const shown = [tls, free].map((item) => standingWarning(texts, item, item.value)).filter((text) => text !== '')
+    assert.deepEqual(shown, ['old clients cannot connect', 'signin_free_failures is weaker than the default (5).'])
+    assert.equal(weakerThanDefault(tls, '1.3'), false)
   })
 })

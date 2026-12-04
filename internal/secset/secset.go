@@ -87,6 +87,50 @@ type Def struct {
 	// the number of entries, duplicates removed.
 	Item     func(string) (string, error)
 	MaxItems int
+	// Zero: 0 means something of its own for a KindInt (no limit, off),
+	// which the settings page says with the text items.<name>.zero
+	// instead of the number.
+	Zero bool
+	// Stricter is the direction in which a KindInt or KindDuration
+	// protects more (StricterHigher, StricterLower), or "" when neither
+	// does: the settings page warns while a value is weaker than the
+	// default. With Zero and StricterLower, 0 (no limit, off) is the
+	// weakest value of all.
+	Stricter string
+}
+
+// Directions of Def.Stricter.
+const (
+	StricterHigher = "higher"
+	StricterLower  = "lower"
+)
+
+// Weaker reports whether the stored value v of a count or a duration
+// protects less than the setting's default (Stricter).
+func (d Def) Weaker(v string) bool {
+	if d.Stricter == "" || (d.Kind != KindInt && d.Kind != KindDuration) {
+		return false
+	}
+	n, err1 := strconv.ParseInt(v, 10, 64)
+	def, err2 := strconv.ParseInt(d.Default, 10, 64)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if d.Stricter == StricterHigher {
+		return n < def
+	}
+	// Lower is stricter; with Zero, 0 is no limit: weaker than any.
+	if d.Zero {
+		switch {
+		case n == def:
+			return false
+		case n == 0:
+			return true
+		case def == 0:
+			return false
+		}
+	}
+	return n > def
 }
 
 // ErrTooWide is what Item returns for an entry that covers too much (a
@@ -270,6 +314,9 @@ func New(defs []Def, rules ...Rule) (*Registry, error) {
 		if (d.Kind == KindInt || d.Kind == KindDuration) && d.Min > d.Max {
 			return nil, fmt.Errorf("secset: %s has an empty range", d.Key)
 		}
+		if d.Stricter != "" && (d.Stricter != StricterHigher && d.Stricter != StricterLower || d.Kind != KindInt && d.Kind != KindDuration) {
+			return nil, fmt.Errorf("secset: %s has a direction it cannot have", d.Key)
+		}
 		if d.Kind == KindList && (d.Item == nil || d.MaxItems <= 0) {
 			return nil, fmt.Errorf("secset: %s needs Item and MaxItems", d.Key)
 		}
@@ -413,7 +460,7 @@ func (r *Registry) read(ctx context.Context, q querier) (set map[string]string, 
 		}
 		d, ok := r.defs[k]
 		if !ok {
-			// Another owner's row under the prefix (the step-up switch).
+			// A row under the prefix that is no setting (any more).
 			continue
 		}
 		if d.check(v) != nil {
@@ -426,15 +473,50 @@ func (r *Registry) read(ctx context.Context, q querier) (set map[string]string, 
 		return nil, nil, err
 	}
 	// Stored values that fit one by one but not together (written by an
-	// older version, or by hand): the defaults stand in for all of them.
-	if r.checkRules(view{r: &Registry{defs: r.defs, set: set}}) != nil {
-		for k := range set {
-			ignored = append(ignored, k)
-		}
-		set = map[string]string{}
-	}
+	// older version, or by hand): the defaults stand in for the settings
+	// the broken rule names, and the rules are checked again, until they
+	// hold. Every other setting keeps its stored value: a conflict between
+	// two sign-in waits must not switch the two-step requirement off.
+	set, dropped := r.dropConflicts(set)
+	ignored = append(ignored, dropped...)
 	slices.Sort(ignored)
 	return set, ignored, nil
+}
+
+// dropConflicts takes the settings a failing rule names (Error.Key and
+// Error.Other) out of set until every rule holds, at most once per rule
+// and once more; should a rule still fail (one that names no stored
+// setting), every stored value goes, as the last resort. It returns the
+// set left and the keys taken out.
+func (r *Registry) dropConflicts(set map[string]string) (map[string]string, []string) {
+	var dropped []string
+	for range len(r.rules) + 1 {
+		err := r.checkRules(view{r: &Registry{defs: r.defs, set: set}})
+		if err == nil {
+			return set, dropped
+		}
+		var se *Error
+		took := false
+		if errors.As(err, &se) {
+			for _, k := range []string{se.Key, se.Other} {
+				if _, ok := set[k]; ok {
+					delete(set, k)
+					dropped = append(dropped, k)
+					took = true
+				}
+			}
+		}
+		if !took {
+			break
+		}
+	}
+	if r.checkRules(view{r: &Registry{defs: r.defs, set: set}}) == nil {
+		return set, dropped
+	}
+	for k := range set {
+		dropped = append(dropped, k)
+	}
+	return map[string]string{}, dropped
 }
 
 // Load reads the stored values into the cache: at startup, and again

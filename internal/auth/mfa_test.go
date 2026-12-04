@@ -177,11 +177,11 @@ func TestAttemptCountsBeforeChecking(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	passed := 0
-	for i := 0; i < 4*freeFailures; i++ {
+	for i := 0; i < 4*DefaultThrottle.Free; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			wait, err := Attempt(ctx, db, key)
+			wait, err := Attempt(ctx, db, DefaultThrottle, key)
 			if err != nil {
 				t.Errorf("attempt: %v", err)
 				return
@@ -194,23 +194,23 @@ func TestAttemptCountsBeforeChecking(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if passed != freeFailures {
-		t.Fatalf("%d concurrent attempts passed, want %d", passed, freeFailures)
+	if passed != DefaultThrottle.Free {
+		t.Fatalf("%d concurrent attempts passed, want %d", passed, DefaultThrottle.Free)
 	}
 	// A success clears the key.
 	if err := ResetFailures(ctx, db, key); err != nil {
 		t.Fatal(err)
 	}
-	if wait, err := Attempt(ctx, db, key); err != nil || wait != 0 {
+	if wait, err := Attempt(ctx, db, DefaultThrottle, key); err != nil || wait != 0 {
 		t.Fatalf("after reset: %v %v", wait, err)
 	}
 	// A username only backs off for seconds, however many failures.
 	user := UserKey("admin")
 	for i := 0; i < 40; i++ {
-		_ = RecordFailure(ctx, db, user)
+		_ = RecordFailure(ctx, db, DefaultThrottle, user)
 	}
-	if d, _ := LockedFor(ctx, db, user); d <= 0 || d > maxBackoff {
-		t.Fatalf("username back-off %v, want at most %v", d, maxBackoff)
+	if d, _ := LockedFor(ctx, db, user); d <= 0 || d > DefaultThrottle.MaxUser {
+		t.Fatalf("username back-off %v, want at most %v", d, DefaultThrottle.MaxUser)
 	}
 }
 

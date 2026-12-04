@@ -409,18 +409,18 @@ func TestThrottleLocksAfterRepeatedFailures(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	key := IPKey("198.51.100.7")
-	for i := 0; i < freeFailures-1; i++ {
-		_ = RecordFailure(ctx, db, key)
+	for i := 0; i < DefaultThrottle.Free-1; i++ {
+		_ = RecordFailure(ctx, db, DefaultThrottle, key)
 	}
 	if d, _ := LockedFor(ctx, db, key); d > 0 {
 		t.Fatalf("locked too early: %v", d)
 	}
-	_ = RecordFailure(ctx, db, key)
-	if d, _ := LockedFor(ctx, db, key); d <= 0 || d > baseLock {
-		t.Fatalf("want a lock of about %v, got %v", baseLock, d)
+	_ = RecordFailure(ctx, db, DefaultThrottle, key)
+	if d, _ := LockedFor(ctx, db, key); d <= 0 || d > DefaultThrottle.Base {
+		t.Fatalf("want a lock of about %v, got %v", DefaultThrottle.Base, d)
 	}
-	_ = RecordFailure(ctx, db, key)
-	if d, _ := LockedFor(ctx, db, key); d <= baseLock {
+	_ = RecordFailure(ctx, db, DefaultThrottle, key)
+	if d, _ := LockedFor(ctx, db, key); d <= DefaultThrottle.Base {
 		t.Fatalf("lock should double, got %v", d)
 	}
 	_ = ResetFailures(ctx, db, key)

@@ -135,6 +135,13 @@ type securityItem struct {
 	MaxItems *int     `json:"maxItems"`
 	// Changed: an administrator set the value (it may equal the default).
 	Changed bool `json:"changed"`
+	// Zero: 0 means something of its own for this count (no limit, off),
+	// which the page says in words (settings.security.items.<name>.zero).
+	Zero bool `json:"zero,omitempty"`
+	// Stricter is the direction ("higher", "lower") in which a count or a
+	// duration protects more; the page warns while the value is weaker
+	// than the default.
+	Stricter string `json:"stricter,omitempty"`
 }
 
 type securityResponse struct {
@@ -171,7 +178,7 @@ func (m *Module) securityItems(r *http.Request) securityResponse {
 		v := securityItem{
 			Key: it.Key, Name: secset.Name(it.Key), Group: it.Group, Kind: string(it.Kind),
 			Value: it.Typed(it.Value), Default: it.Typed(it.Default),
-			Options: it.Options, Changed: it.Changed,
+			Options: it.Options, Changed: it.Changed, Zero: it.Zero, Stricter: it.Stricter,
 		}
 		if it.Kind == secset.KindInt || it.Kind == secset.KindDuration {
 			v.Min, v.Max = &it.Min, &it.Max

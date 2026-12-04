@@ -44,7 +44,8 @@
     "ssh": "SSH",
     "certs": "Panel certificate",
     "panel": "Panel port",
-    "auth": "Two-step verification"
+    "auth": "Two-step verification",
+    "security": "Security check-up"
   },
   "check": {
     "firewall": {
@@ -80,6 +81,10 @@
     "auth": {
       "totp_on": "On for your account",
       "totp_off": "Off for your account"
+    },
+    "security": {
+      "checkup_attention": "{count} item to look at | {count} items to look at",
+      "checkup_ok": "Nothing to look at"
     }
   },
   "notice": {

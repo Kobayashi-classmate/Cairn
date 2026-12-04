@@ -8,9 +8,9 @@ import FormField from '@/components/common/FormField.vue'
 import FormSheet from '@/components/common/FormSheet.vue'
 import Notice from '@/components/common/Notice.vue'
 import PasswordInput from '@/components/common/PasswordInput.vue'
-import { PASSWORD_MIN } from '@/forms/rules'
 import { errorMessage } from '@/i18n/errors'
 import { notifySuccess } from '@/lib/notify'
+import { useSessionStore } from '@/stores/session'
 import { passwordErrors } from './validation'
 
 // Setting a new password for someone else's account (form sheet,
@@ -19,6 +19,7 @@ const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ user: ManagedUser | null }>()
 
 const { t } = useI18n()
+const session = useSessionStore()
 
 const form = reactive({ password: '', confirm: '' })
 const errors = ref<{ password?: string; confirm?: string }>({})
@@ -35,7 +36,7 @@ watch(open, (value) => {
 async function submit() {
   const user = props.user
   if (!user) return
-  errors.value = passwordErrors(form.password, form.confirm, 'newPassword')
+  errors.value = passwordErrors(form.password, form.confirm, 'newPassword', session.passwordMinLength)
   if (Object.keys(errors.value).length > 0) return
   submitting.value = true
   error.value = null
@@ -66,7 +67,7 @@ async function submit() {
     <FormField
       id="user-new-password"
       :label="t('common.field.newPassword')"
-      :hint="t('users.password.rule', { min: PASSWORD_MIN })"
+      :hint="t('users.password.rule', { min: session.passwordMinLength })"
       :error="errors.password"
     >
       <template #default="field">

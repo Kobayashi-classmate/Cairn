@@ -32,6 +32,17 @@ export interface SecuritySetting {
   maxItems?: number | null
   /** The administrator set it, even if to the default. */
   changed: boolean
+  /**
+   * 0 means something of its own for this int (no limit, off), said by
+   * settings.security.items.<name>.zero; absent from older servers.
+   */
+  zero?: boolean
+  /**
+   * The direction in which an int or a duration protects more; absent when
+   * neither does (and from older servers). With `zero` and "lower", 0 (no
+   * limit, off) is the weakest value of all.
+   */
+  stricter?: 'higher' | 'lower'
 }
 
 /**
@@ -379,13 +390,53 @@ export function groupTitle(texts: SecurityTexts, group: string): string {
 
 /**
  * The warning that goes with an enum's option while it is chosen
- * (settings.security.items.<name>.optionWarnings.<option>), or "" for an
- * option without one.
+ * (settings.security.items.<name>.optionWarnings.<option>), or with a
+ * switch's position (.optionWarnings.on or .off), or "" for one without.
  */
 export function optionWarning(texts: SecurityTexts, item: SecuritySetting, value: SecurityValue): string {
+  if (item.kind === 'bool' && typeof value === 'boolean') {
+    return itemText(texts, item.name, `optionWarnings.${value ? 'on' : 'off'}`, '')
+  }
   if (item.kind !== 'enum' || typeof value !== 'string') return ''
   return itemText(texts, item.name, `optionWarnings.${value}`, '')
 }
+
+/**
+ * Whether a value of an int or a duration protects less than the
+ * setting's default, by its direction (the server's secset.Def.Weaker).
+ */
+export function weakerThanDefault(item: SecuritySetting, value: SecurityValue): boolean {
+  if ((item.kind !== 'int' && item.kind !== 'duration') || !item.stricter) return false
+  if (typeof value !== 'number' || typeof item.default !== 'number') return false
+  const def = item.default
+  if (item.stricter === 'higher') return value < def
+  if (item.zero === true) {
+    if (value === def) return false
+    if (value === 0) return true
+    if (def === 0) return false
+  }
+  return value > def
+}
+
+/** "Free attempts is weaker than the default (5)." while it is; "" otherwise. */
+export function weakerWarning(texts: SecurityTexts, item: SecuritySetting, value: SecurityValue): string {
+  if (!weakerThanDefault(item, value)) return ''
+  return texts.t('settings.security.weaker', {
+    name: settingLabel(texts, item.name),
+    value: formatSettingValue(texts, item, item.default),
+  })
+}
+
+/**
+ * The standing warning of a setting holding value: its option's (or
+ * switch position's), else that it is weaker than the default; "" for none.
+ */
+export function standingWarning(texts: SecurityTexts, item: SecuritySetting, value: SecurityValue): string {
+  return optionWarning(texts, item, value) || weakerWarning(texts, item, value)
+}
+
+/** The key of the step-up switch, which the session store keeps too. */
+export const STEP_UP_KEY = 'security.step_up'
 
 /** The label of an enum's option; the option itself when the page has no text for it. */
 export function optionLabel(texts: SecurityTexts, name: string, option: string): string {
@@ -408,12 +459,18 @@ export function formatList(texts: SecurityTexts, entries: readonly unknown[]): s
   return all.length === 1 ? texts.t(`${base}.one`, { entries: shown }) : texts.t(`${base}.many`, { count: all.length, entries: shown })
 }
 
+/** What 0 means for the setting in words ("no limit"), or "" when it is just a number. */
+export function zeroMeaning(texts: SecurityTexts, name: string): string {
+  return itemText(texts, name, 'zero', '')
+}
+
 /** A value of the setting as the page shows it ("2 hours", "On", an option's label, a list). */
 export function formatSettingValue(texts: SecurityTexts, item: SecuritySetting, value: SecurityValue): string {
   switch (item.kind) {
     case 'duration':
       return texts.duration(Number(value))
     case 'int':
+      if (item.zero === true && Number(value) === 0) return zeroMeaning(texts, item.name) || texts.number(0)
       return texts.number(Number(value))
     case 'bool':
       return texts.t(value === true ? 'common.status.on' : 'common.status.off')
@@ -425,13 +482,22 @@ export function formatSettingValue(texts: SecurityTexts, item: SecuritySetting, 
   return String(value)
 }
 
-/** "From 5 minutes to 24 hours." for an int or a duration; "" otherwise. */
+/**
+ * "From 5 minutes to 24 hours." for an int or a duration; "" otherwise.
+ * The bounds are numbers even where 0 has a meaning of its own (zeroHint
+ * says that).
+ */
 export function rangeHint(texts: SecurityTexts, item: SecuritySetting): string {
   if ((item.kind !== 'int' && item.kind !== 'duration') || item.min === null || item.max === null) return ''
-  return texts.t('settings.security.range', {
-    min: formatSettingValue(texts, item, item.min),
-    max: formatSettingValue(texts, item, item.max),
-  })
+  const bound = (n: number) => (item.kind === 'int' ? texts.number(n) : formatSettingValue(texts, item, n))
+  return texts.t('settings.security.range', { min: bound(item.min), max: bound(item.max) })
+}
+
+/** "0: no limit." for an int whose 0 means something of its own; "" otherwise. */
+export function zeroHint(texts: SecurityTexts, item: SecuritySetting): string {
+  if (item.kind !== 'int' || item.zero !== true) return ''
+  const meaning = zeroMeaning(texts, item.name)
+  return meaning ? texts.t('settings.security.zero', { meaning }) : ''
 }
 
 /** "Default: 2 hours." */
@@ -493,7 +559,7 @@ export function settingName(key: string): string {
  */
 function auditValue(texts: SecurityTexts, name: string, kind: unknown, value: unknown): string {
   if (kind === 'duration' && typeof value === 'number') return texts.duration(value)
-  if (kind === 'int' && typeof value === 'number') return texts.number(value)
+  if (kind === 'int' && typeof value === 'number') return (value === 0 && zeroMeaning(texts, name)) || texts.number(value)
   if (kind === 'enum' && typeof value === 'string') return optionLabel(texts, name, value)
   if (kind === 'bool' && typeof value === 'boolean') return texts.t(value ? 'common.status.on' : 'common.status.off')
   if (kind === 'list' && Array.isArray(value)) return formatList(texts, value)

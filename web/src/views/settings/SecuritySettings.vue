@@ -13,13 +13,16 @@ import { confirmAction } from '@/composables/useConfirmDialog'
 import { notifySuccess } from '@/lib/notify'
 import { useSessionStore } from '@/stores/session'
 import PanelSecuritySettings from './PanelSecuritySettings.vue'
+import SecurityCheckup from './SecurityCheckup.vue'
 import SettingRow from './SettingRow.vue'
 import SettingRows from './SettingRows.vue'
 
-// Two-step verification for your own account: set it up (QR code, a code
-// from the app, recovery codes shown once), generate new recovery codes or
-// turn it off. Each change asks to re-authenticate. Below it, for those
-// who may read the panel's settings, the panel-wide security settings.
+// For those who may read the panel's settings, the outward security
+// check-up first. Then two-step verification for your own account: set it
+// up (QR code, a code from the app, recovery codes shown once), generate
+// new recovery codes or turn it off. Each change asks to re-authenticate.
+// Below it, for those who may read the panel's settings, the panel-wide
+// security settings.
 const { t } = useI18n()
 const session = useSessionStore()
 
@@ -64,6 +67,8 @@ function backToIdle() {
 </script>
 
 <template>
+  <SecurityCheckup v-if="canReadPanel" />
+
   <Card flush>
     <SettingRows>
       <SettingRow :title="t('settings.security.title')" :description="t('settings.security.description')">

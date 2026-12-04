@@ -217,6 +217,8 @@ type env struct {
 	// gate is the entry gate in front of the API, open (no entry path)
 	// unless a test sets one.
 	gate *entry.Gate
+	// core is the core module.
+	core *core.Module
 	// settings are the core module's settings.
 	settings *core.Settings
 }
@@ -292,16 +294,16 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		t.Fatal(err)
 	}
 	settings := core.NewSettings("en")
-	if err := settings.LoadStepUp(context.Background(), db); err != nil {
-		t.Fatal(err)
-	}
 	if err := settings.LoadBranding(context.Background(), db, filepath.Join(dataDir, "branding"), log); err != nil {
 		t.Fatal(err)
 	}
 	if err := settings.LoadSecurity(context.Background(), db, log); err != nil {
 		t.Fatal(err)
 	}
-	authenticate := core.Authenticator(db, settings.Lifetimes)
+	if err := settings.FollowSecondFactor(ctx, db, log); err != nil {
+		t.Fatal(err)
+	}
+	authenticate := core.Authenticator(db, settings)
 	gate := entry.New(box.MACKey(entry.MACPurpose), "", func(r *http.Request) bool {
 		p, err := authenticate(r)
 		return err == nil && p.IsToken()
@@ -327,8 +329,8 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	}
 	certsMod := &certsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, TLS: tlsHolder, Log: log}
 	filesMod := &filesmod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log, DataDir: dataDir}
-	termMod := &terminal.Module{Helper: h, DB: db, Log: log, Lifetimes: settings.Lifetimes}
-	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log, Lifetimes: settings.Lifetimes}
+	termMod := &terminal.Module{Helper: h, DB: db, Log: log, Lifetimes: settings.Lifetimes, Blocked: settings.SecondFactorBlocked(db)}
+	dockerMod := &dockermod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log, Lifetimes: settings.Lifetimes, Blocked: settings.SecondFactorBlocked(db)}
 	cronMod := &cronmod.Module{Jobs: jobManager, Helper: h, DB: db, Events: bus, Log: log}
 	resolver := &testResolver{}
 	backupsMod := &backupsmod.Module{Jobs: jobManager, Helper: h, DB: db, Box: box, Events: bus, Log: log, DataDir: dataDir, Resolver: resolver}
@@ -341,7 +343,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	softwareMod := &softwaremod.Module{Catalog: software, Jobs: jobManager, Helper: h, DB: db, Log: log,
 		Release: "debian-13", Chain: []string{"debian-13", "debian"}, Arch: "amd64"}
 	coreMod := &core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry,
-		Entry: gate}
+		Entry: gate, TLS: tlsHolder}
 	if watcher != nil {
 		coreMod.SignedIn = watcher.SignedIn
 	}
@@ -366,7 +368,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		sshMod,
 		&hostmod.Module{Jobs: jobManager, Helper: h, DB: db, Log: log},
 		&jobcenter.Module{Jobs: jobManager, DB: db, Log: log},
-		&users.Module{DB: db, Events: bus, Log: log, Revokers: []users.Revoker{termMod, dockerMod}},
+		&users.Module{DB: db, Events: bus, Log: log, Revokers: []users.Revoker{termMod, dockerMod}, Accounts: settings.Accounts},
 		&auditlog.Module{DB: db},
 		&notifications.Module{DB: db, Store: notifyStore, Notifier: notifier, Log: log},
 		cloudMod,
@@ -388,7 +390,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	coreMod.SetListening([]net.Addr{srv.Listener.Addr()})
 	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, tls: tlsHolder, sites: sitesMod,
 		files: filesMod, terminal: termMod, docker: dockerMod, cron: cronMod, backups: backupsMod, firewall: firewallMod, ssh: sshMod, dataDir: dataDir, modules: registry, jobs: jobManager,
-		resolver: resolver, coreLog: coreLog, gate: gate, settings: settings}
+		resolver: resolver, coreLog: coreLog, gate: gate, settings: settings, core: coreMod}
 }
 
 // client is one browser tab: its own cookie jar and, once signed in, the
@@ -714,7 +716,7 @@ func TestThrottledSecondStepKeepsTheChallenge(t *testing.T) {
 	c := e.clientFrom("127.0.2.1")
 	token := c.expect(c.login("admin", pw), 200, "").body["mfaToken"].(string)
 	// The address gets locked meanwhile (by others' failures from it).
-	if err := auth.RecordFailure(context.Background(), e.db, slices.Repeat([]string{auth.IPKey("127.0.2.1")}, 5)...); err != nil {
+	if err := auth.RecordFailure(context.Background(), e.db, auth.DefaultThrottle, slices.Repeat([]string{auth.IPKey("127.0.2.1")}, 5)...); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 8; i++ {

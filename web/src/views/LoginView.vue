@@ -17,6 +17,7 @@ import { homeLocation } from '@/layouts/navigation'
 import { errorMessage, validationMessage } from '@/i18n/errors'
 import { safeRedirect } from '@/router/redirect'
 import { wizardDue } from '@/wizard/open'
+import { SECOND_FACTOR_ROUTE } from '@/auth/secondFactor'
 import { useSessionStore } from '@/stores/session'
 
 type Field = 'username' | 'password' | 'code' | 'recoveryCode'
@@ -73,6 +74,12 @@ const subtitle = computed(() => {
 })
 
 async function finish() {
+  // An account the panel requires two-step verification of goes to set it
+  // up first (within its grace period it may go on from there).
+  if (session.secondFactor.required) {
+    await router.replace({ name: SECOND_FACTOR_ROUTE })
+    return
+  }
   // The first-login wizard comes first while nobody has finished or skipped it.
   if (await wizardDue()) {
     await router.replace({ name: 'welcome' })

@@ -80,6 +80,22 @@ func ValidatePassword(p string) error {
 	return nil
 }
 
+// CheckNewPassword checks a new password against the rules and against
+// the shortest length the panel's security settings ask for (minLen,
+// below MinPasswordLen it is MinPasswordLen). Passwords already set are
+// not measured again: only where one is set (the setup, a change, a
+// reset, a new account).
+func CheckNewPassword(p string, minLen int) error {
+	if err := ValidatePassword(p); err != nil {
+		return err
+	}
+	minLen = max(minLen, MinPasswordLen)
+	if utf8.RuneCountInString(p) < minLen {
+		return &FieldError{Field: "password", Rule: "min_length", Min: minLen}
+	}
+	return nil
+}
+
 // hashSlots bounds how many argon2 computations run at once. Each takes
 // argonMemory (64 MiB): unbounded, a burst of sign-in requests would run
 // the server out of memory. Requests beyond it wait, as long as their

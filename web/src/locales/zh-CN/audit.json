@@ -91,7 +91,8 @@
       "recovery_codes": "生成了新的恢复码",
       "session_revoke": "退出了 {count} 个会话",
       "token_create": "创建了 API 令牌 {name}",
-      "token_revoke": "吊销了 API 令牌 {name}"
+      "token_revoke": "吊销了 API 令牌 {name}",
+      "token_reenable": "重新启用了 API 令牌 {name}"
     },
     "users": {
       "create": "添加了用户 {username}，角色为{role}",

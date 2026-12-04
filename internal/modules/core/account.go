@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
 	"github.com/Kobayashi-classmate/Cairn/internal/auth"
@@ -107,6 +108,9 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) error {
 	if err := auth.ResetFailures(ctx, m.DB, keys...); err != nil {
 		return err
 	}
+	if err := auth.CheckNewPassword(req.NewPassword, m.Settings.Accounts().MinPassword); err != nil {
+		return modutil.MapError(err, map[string]string{"password": "newPassword"})
+	}
 	if err := auth.SetPassword(ctx, m.DB, p.UserID, req.NewPassword); err != nil {
 		return modutil.MapError(err, map[string]string{"password": "newPassword"})
 	}
@@ -202,12 +206,25 @@ func (m *Module) confirmTOTP(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return modutil.MapError(err, nil)
 	}
+	// Its start of the two-step sign-in requirement goes.
+	if err := auth.SyncSecondFactor(r.Context(), m.DB, m.Settings.SecondFactor(), time.Now()); err != nil {
+		m.Log.Error("updating the two-step sign-in requirement failed", "user", p.Username, "err", err)
+	}
 	m.audit(r, modutil.ActorOf(r), "auth.totp_enable", "ok", nil)
 	return api.WriteJSON(w, http.StatusOK, recoveryCodesResponse{RecoveryCodes: codes})
 }
 
+// errSecondFactorEnforced refuses turning off two-step sign-in while the
+// panel requires it of the account. An administrator can still reset it
+// (Users, or cairn reset-2fa), which starts a new grace period.
+var errSecondFactorEnforced = api.NewError(http.StatusConflict, "auth.second_factor_enforced", nil)
+
 func (m *Module) disableTOTP(w http.ResponseWriter, r *http.Request) error {
 	p, _ := api.PrincipalFrom(r.Context())
+	if m.Settings.SecondFactor().Covers(p.Role) {
+		m.audit(r, modutil.ActorOf(r), "auth.totp_disable", "auth.second_factor_enforced", nil)
+		return errSecondFactorEnforced
+	}
 	if err := auth.DisableTOTP(r.Context(), m.DB, p.UserID); err != nil {
 		return err
 	}
@@ -218,8 +235,25 @@ func (m *Module) disableTOTP(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// listedToken is a token as its owner's list shows it: Idle, it went
+// unused for longer than the token policy allows and is refused until
+// taken back into use.
+type listedToken struct {
+	*auth.Token
+	Idle bool `json:"idle"`
+}
+
+// tokenPolicyBody is the token policy of the security settings, as the
+// tokens page uses it (0: no limit, or off).
+type tokenPolicyBody struct {
+	MaxDays     int `json:"maxDays"`
+	DefaultDays int `json:"defaultDays"`
+	IdleDays    int `json:"idleDays"`
+}
+
 type tokensResponse struct {
-	Tokens []*auth.Token `json:"tokens"`
+	Tokens []listedToken   `json:"tokens"`
+	Policy tokenPolicyBody `json:"policy"`
 }
 
 func (m *Module) listTokens(w http.ResponseWriter, r *http.Request) error {
@@ -228,7 +262,32 @@ func (m *Module) listTokens(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return api.WriteJSON(w, http.StatusOK, tokensResponse{Tokens: list})
+	policy := m.Settings.TokenPolicy()
+	now := time.Now()
+	out := make([]listedToken, 0, len(list))
+	for _, t := range list {
+		out = append(out, listedToken{Token: t, Idle: policy.Idle(t, now)})
+	}
+	return api.WriteJSON(w, http.StatusOK, tokensResponse{Tokens: out,
+		Policy: tokenPolicyBody{MaxDays: policy.MaxDays, DefaultDays: policy.DefaultDays, IdleDays: policy.IdleDays}})
+}
+
+// reenableToken takes one of the user's tokens back into use after it went
+// unused for too long. It is a step-up route, as creating a token is: it
+// gives a credential its power back.
+func (m *Module) reenableToken(w http.ResponseWriter, r *http.Request) error {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return api.ErrNotFound
+	}
+	p, _ := api.PrincipalFrom(r.Context())
+	name, err := auth.ReenableToken(r.Context(), m.DB, p.UserID, id)
+	if err != nil {
+		return modutil.MapError(err, nil)
+	}
+	m.audit(r, modutil.ActorOf(r), "auth.token_reenable", "ok", map[string]any{"name": name})
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 type createTokenRequest struct {
@@ -252,6 +311,10 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request) error {
 	u, err := auth.UserByID(r.Context(), m.DB, p.UserID)
 	if err != nil {
 		return err
+	}
+	// Existing tokens keep their lifetimes; the policy is for new ones.
+	if err := m.Settings.TokenPolicy().CheckLifetime(req.ExpiresInDays); err != nil {
+		return modutil.MapError(err, nil)
 	}
 	token, info, err := auth.CreateToken(r.Context(), m.DB, u, auth.TokenRequest{
 		Name: req.Name, Permissions: req.Permissions, ExpiresInDays: req.ExpiresInDays, AllowedIPs: req.AllowedIPs,

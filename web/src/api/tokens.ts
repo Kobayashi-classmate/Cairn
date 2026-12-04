@@ -18,7 +18,24 @@ export interface ApiToken {
   lastUsedAt: number
   /** Unix seconds. */
   createdAt: number
+  /** Unix seconds when it was last taken back into use after going unused too long; 0: never. */
+  reenabledAt?: number
+  /** It went unused for longer than the panel allows and is refused until taken back into use. */
+  idle?: boolean
 }
+
+/** The panel's API token policy (its security settings); 0 means no limit, or off. */
+export interface TokenPolicy {
+  /** The longest lifetime of a new token in days. */
+  maxDays: number
+  /** The lifetime the form preselects; 0: never expires. */
+  defaultDays: number
+  /** Tokens unused for this many days stop working. */
+  idleDays: number
+}
+
+/** The policy of servers older than it: what the form offered before. */
+export const NO_TOKEN_POLICY: TokenPolicy = { maxDays: 0, defaultDays: 30, idleDays: 0 }
 
 export interface CreateTokenRequest {
   name: string
@@ -34,8 +51,14 @@ export interface CreatedToken {
   info: ApiToken
 }
 
-export async function fetchTokens(): Promise<ApiToken[]> {
-  return (await api.get<{ tokens: ApiToken[] }>('/me/tokens')).tokens
+export async function fetchTokens(): Promise<{ tokens: ApiToken[]; policy: TokenPolicy }> {
+  const answer = await api.get<{ tokens: ApiToken[]; policy?: TokenPolicy }>('/me/tokens')
+  return { tokens: answer.tokens, policy: answer.policy ?? NO_TOKEN_POLICY }
+}
+
+/** Takes a token that went unused for too long back into use (re-authenticates). */
+export function reenableToken(id: number): Promise<void> {
+  return api.post<void>(`/me/tokens/${id}/reenable`)
 }
 
 export function createToken(body: CreateTokenRequest): Promise<CreatedToken> {

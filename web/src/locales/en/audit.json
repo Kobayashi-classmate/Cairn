@@ -91,7 +91,8 @@
       "recovery_codes": "Generated new recovery codes",
       "session_revoke": "Signed out {count} session | Signed out {count} sessions",
       "token_create": "Created API token {name}",
-      "token_revoke": "Revoked API token {name}"
+      "token_revoke": "Revoked API token {name}",
+      "token_reenable": "Took API token {name} back into use"
     },
     "users": {
       "create": "Added user {username} as {role}",

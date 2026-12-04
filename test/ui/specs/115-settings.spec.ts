@@ -192,17 +192,34 @@ test('general: the default language is saved and put back', async ({ page }) => 
   expect(errors).toEqual([])
 })
 
-test('step-up switch: off needs a recent verification and stops the questions; tokens stay refused; on needs none', async ({ page }) => {
+test('step-up switch (settings › Security, sessions group): off needs a recent verification and stops the questions; tokens stay refused; on needs none', async ({ page }) => {
   const errors = watchErrors(page, ['users.not_found', '404'])
-  await open(page, '/settings/panel')
-  const toggle = page.getByRole('switch', { name: t(lang, 'settings.stepUp.title') })
-  await expect(toggle).toBeChecked()
-  await toggle.click()
-  // Turning it off asks for the password (this session is not verified yet).
-  expect(await stepUpIfAsked(page, lang, { withinMs: 8000 })).toBe(true)
-  await expect(toggle).not.toBeChecked()
-  await expect(page.getByText(t(lang, 'settings.stepUp.offWarning'))).toBeVisible()
+  await open(page, '/settings/security')
+  const card = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: t(lang, 'settings.security.groups.sessions'), exact: true }) })
+  const row = card.locator('[data-setting="security.step_up"]')
+  const name = t(lang, 'settings.security.items.step_up.label')
+  const warning = t(lang, 'settings.security.items.step_up.optionWarnings.off')
+  await expect(row.getByText(t(lang, 'common.status.on'), { exact: true })).toBeVisible()
+  const change = async (expectAsked: boolean) => {
+    await card.getByRole('button', { name: t(lang, 'settings.security.change'), exact: true }).click()
+    const sheet = page.getByRole('dialog', { name: t(lang, 'settings.security.groups.sessions') })
+    await expect(sheet).toBeVisible()
+    await sheet.getByRole('switch', { name }).click()
+    await sheet.getByRole('button', { name: t(lang, 'settings.security.save'), exact: true }).click()
+    expect(await stepUpIfAsked(page, lang, { withinMs: expectAsked ? 8000 : 3000 })).toBe(expectAsked)
+    await expect(sheet).toBeHidden()
+  }
+  // Turning it off asks to re-authenticate (this session is not verified yet).
+  await change(true)
+  await expect(row.getByText(t(lang, 'common.status.off'), { exact: true })).toBeVisible()
+  await expect(card.getByText(warning)).toBeVisible()
   await page.screenshot({ path: shot('115-step-up-off'), fullPage: true })
+  // The old route and field still say so.
+  const s = await ApiSession.open()
+  expect((await s.call('GET', '/settings')).body.stepUpRequired).toBe(false)
+  await s.close()
 
   // A fresh browser session is not asked: a sensitive request reaches its handler.
   const fresh = await ApiSession.open()
@@ -211,13 +228,15 @@ test('step-up switch: off needs a recent verification and stops the questions; t
   await fresh.close()
 
   // Back on, without verifying.
-  await toggle.click()
-  expect(await stepUpIfAsked(page, lang, { withinMs: 3000 })).toBe(false)
-  await expect(toggle).toBeChecked()
-  await expect(page.getByText(t(lang, 'settings.stepUp.offWarning'))).toBeHidden()
+  await change(false)
+  await expect(row.getByText(t(lang, 'common.status.on'), { exact: true })).toBeVisible()
+  await expect(card.getByText(warning)).toBeHidden()
   const again = await ApiSession.open()
   expect((await again.call('DELETE', '/users/999999')).body?.error?.code).toBe('auth.step_up_required')
   await again.close()
+  // The General page no longer has the switch.
+  await open(page, '/settings/panel')
+  await expect(page.getByRole('switch', { name: t(lang, 'settings.stepUp.title') })).toHaveCount(0)
   expect(errors).toEqual([])
 })
 

@@ -12,9 +12,10 @@ import PasswordInput from '@/components/common/PasswordInput.vue'
 import type { OptionItem } from '@/components/common/types'
 import { Input } from '@/components/ui/input'
 import { ROLES, roleLabel, type Role } from '@/auth/permissions'
-import { PASSWORD_MIN, USERNAME_MAX } from '@/forms/rules'
+import { USERNAME_MAX } from '@/forms/rules'
 import { errorMessage } from '@/i18n/errors'
 import { notifySuccess } from '@/lib/notify'
+import { useSessionStore } from '@/stores/session'
 import { useUsersStore } from '@/stores/users'
 import { passwordErrors, usernameError } from './validation'
 
@@ -23,6 +24,7 @@ import { passwordErrors, usernameError } from './validation'
 const open = defineModel<boolean>('open', { required: true })
 
 const { t } = useI18n()
+const session = useSessionStore()
 const store = useUsersStore()
 
 const form = reactive({ username: '', role: 'operator' as string, password: '', confirm: '' })
@@ -42,7 +44,7 @@ const roleOptions = computed<OptionItem[]>(() =>
 )
 
 function validate(): boolean {
-  const next: typeof errors.value = passwordErrors(form.password, form.confirm, 'password')
+  const next: typeof errors.value = passwordErrors(form.password, form.confirm, 'password', session.passwordMinLength)
   const name = usernameError(form.username)
   if (name) next.username = name
   errors.value = next
@@ -98,7 +100,7 @@ async function submit() {
       <OptionGroup v-model="form.role" :options="roleOptions" aria-labelledby="user-role-label" :disabled="submitting" />
     </div>
 
-    <FormField id="user-password" :label="t('common.field.password')" :hint="t('users.password.rule', { min: PASSWORD_MIN })" :error="errors.password">
+    <FormField id="user-password" :label="t('common.field.password')" :hint="t('users.password.rule', { min: session.passwordMinLength })" :error="errors.password">
       <template #default="field">
         <PasswordInput v-bind="field" v-model="form.password" autocomplete="new-password" :disabled="submitting" />
       </template>

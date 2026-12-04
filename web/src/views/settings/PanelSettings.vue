@@ -25,11 +25,9 @@ import PanelPortSettings from './PanelPortSettings.vue'
 import PanelEntrySettings from './PanelEntrySettings.vue'
 import SettingRow from './SettingRow.vue'
 import SettingRows from './SettingRows.vue'
-import StepUpSettings from './StepUpSettings.vue'
 
 // Panel-wide settings: the default language, the panel's branding (its
-// titles, logo and server card), re-authentication for sensitive
-// operations, how the panel is reached (its port, who may reach
+// titles, logo and server card), how the panel is reached (its port, who may reach
 // it, the secret entry address and Basic Auth for administrators, the
 // certificate it serves) and where runtimes are downloaded from.
 // Quick changes save at once.
@@ -112,7 +110,6 @@ async function changeLocale(value: string) {
   </Card>
 
   <BrandingSettings />
-  <StepUpSettings />
   <PanelPortSettings />
   <PanelListenSettings />
   <PanelAccessSettings v-if="showPanelAccess" />

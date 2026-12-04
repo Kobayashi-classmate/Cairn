@@ -7,6 +7,7 @@ import * as sessionApi from '@/api/session'
 import { isMfaChallenge, isThemeMode } from '@/api/session'
 import type {
   Branding,
+  SecondFactorState,
   ElevateRequest,
   LoginMfaRequest,
   LoginRequest,
@@ -26,6 +27,8 @@ import {
 } from '@/i18n'
 import { matchLocale } from '@/i18n/negotiate'
 import { readStoredLocale, storeLocale } from '@/i18n/preference'
+import { standingAfterRefusal } from '@/auth/secondFactor'
+import { PASSWORD_MIN } from '@/forms/rules'
 import { brandingOf } from '@/settings/branding'
 import { DEFAULT_TERMINAL_SCHEME, isTerminalSchemeId, type TerminalSchemeId } from '@/terminal/schemeIds'
 import { resetAccountData } from './accountReset'
@@ -44,6 +47,15 @@ export const useSessionStore = defineStore('session', () => {
    * step-up switch). Assumed on until the server says otherwise.
    */
   const stepUpRequired = ref(true)
+  /** The two-step verification requirement as it applies to this account. */
+  const secondFactor = ref<SecondFactorState>({ required: false, deadline: 0, blocked: false })
+  /**
+   * The server refused a request until two-step verification is set up and
+   * the account's standing could not be read since (secondFactorRefused).
+   */
+  const secondFactorStale = ref(false)
+  /** The shortest new password the panel takes (at least the fixed minimum). */
+  const passwordMinLength = ref(PASSWORD_MIN)
   /** True once startup has finished, successfully or not. */
   const initialized = ref(false)
   /** Set when the panel could not be loaded at startup. */
@@ -62,6 +74,8 @@ export const useSessionStore = defineStore('session', () => {
     permissions.value = info.permissions ?? []
     elevatedUntil.value = info.elevatedUntil ?? 0
     stepUpRequired.value = info.stepUpRequired ?? true
+    secondFactor.value = info.secondFactor ?? { required: false, deadline: 0, blocked: false }
+    passwordMinLength.value = Math.max(PASSWORD_MIN, info.passwordMinLength ?? 0)
     // The account's colour scheme wins over the one remembered in this browser.
     if (isThemeMode(info.user.theme)) useThemeStore().setMode(info.user.theme)
   }
@@ -73,6 +87,8 @@ export const useSessionStore = defineStore('session', () => {
     permissions.value = []
     elevatedUntil.value = 0
     stepUpRequired.value = true
+    secondFactor.value = { required: false, deadline: 0, blocked: false }
+    passwordMinLength.value = PASSWORD_MIN
     useNavStore().clear()
     // The pages' data (lists, scripts, uploads) is this account's only.
     resetAccountData()
@@ -241,6 +257,44 @@ export const useSessionStore = defineStore('session', () => {
   /** Keeps the profile in step after two-factor authentication is turned on or off. */
   function setTotpEnabled(enabled: boolean): void {
     if (user.value) user.value.totpEnabled = enabled
+    // With a second factor, no requirement is left.
+    if (enabled) secondFactor.value = { required: false, deadline: 0, blocked: false }
+  }
+
+  /**
+   * Reads the account's standing again (after the server refused a request
+   * with auth.second_factor_required, or the requirement changed).
+   */
+  async function refreshSession(): Promise<void> {
+    applySession(await sessionApi.fetchSession())
+    secondFactorStale.value = false
+  }
+
+  let refusal: Promise<void> | null = null
+
+  /**
+   * The server refused a request with auth.second_factor_required: reads
+   * the account's standing again, once for any number of refusals at the
+   * same time. When that fails, the refusal itself is the answer: the
+   * account is blocked now (standingAfterRefusal), and the enrolment page
+   * says it could not read the details and offers to try again.
+   */
+  function secondFactorRefused(): Promise<void> {
+    refusal ??= (async () => {
+      let refreshed: SessionInfo | null = null
+      try {
+        refreshed = await sessionApi.fetchSession()
+      } catch {
+        // Kept as the refusal says, below.
+      }
+      if (refreshed) applySession(refreshed)
+      const next = standingAfterRefusal(secondFactor.value, refreshed ? secondFactor.value : null)
+      secondFactor.value = next.standing
+      secondFactorStale.value = next.stale
+    })().finally(() => {
+      refusal = null
+    })
+    return refusal
   }
 
   /** The current session was ended on purpose (for example from the sessions list). */
@@ -341,6 +395,11 @@ export const useSessionStore = defineStore('session', () => {
     permissions,
     elevatedUntil,
     stepUpRequired,
+    secondFactor,
+    secondFactorStale,
+    passwordMinLength,
+    refreshSession,
+    secondFactorRefused,
     initialized,
     bootError,
     notice,

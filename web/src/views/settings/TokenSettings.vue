@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { I18nT, useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { Plus } from '@lucide/vue'
-import { fetchTokens, revokeToken, type ApiToken, type CreatedToken } from '@/api/tokens'
+import { fetchTokens, NO_TOKEN_POLICY, reenableToken, revokeToken, type ApiToken, type CreatedToken, type TokenPolicy } from '@/api/tokens'
 import Card from '@/components/common/Card.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import RelativeTime from '@/components/common/RelativeTime.vue'
@@ -16,12 +16,17 @@ import { permissionLabel } from '@/auth/permissions'
 import { useClock } from '@/composables/useClock'
 import { formatDate, formatFullDateTime } from '@/i18n/format'
 import { confirmAction } from '@/composables/useConfirmDialog'
-import { notifySuccess } from '@/lib/notify'
+import { isStepUpRequired } from '@/api/client'
+import { notifyError, notifySuccess } from '@/lib/notify'
+import { unusedDays } from '@/tokens/policy'
 import CreateTokenSheet from '@/views/tokens/CreateTokenSheet.vue'
 import TokenCreatedDialog from '@/views/tokens/TokenCreatedDialog.vue'
 
 // Your API tokens: what each may do, from where, until when and when it was
-// last used. Creating one shows its secret once; revoking asks first.
+// last used. Creating one shows its secret once; revoking asks first. The
+// panel's token policy shows here: the longest lifetime of new tokens, and
+// tokens that went unused for too long, which their owner takes back into
+// use (re-authenticating).
 const { t } = useI18n()
 const now = useClock()
 
@@ -29,6 +34,7 @@ const now = useClock()
 const SHOWN_PERMISSIONS = 2
 
 const tokens = ref<ApiToken[]>([])
+const policy = ref<TokenPolicy>(NO_TOKEN_POLICY)
 const loading = ref(false)
 const loadError = ref<unknown>(null)
 const showCreate = ref(false)
@@ -37,7 +43,9 @@ const created = ref<{ name: string; secret: string } | null>(null)
 async function load() {
   loading.value = true
   try {
-    tokens.value = await fetchTokens()
+    const answer = await fetchTokens()
+    tokens.value = answer.tokens
+    policy.value = answer.policy
     loadError.value = null
   } catch (err) {
     loadError.value = err
@@ -67,6 +75,22 @@ function askRevoke(token: ApiToken) {
   })
 }
 
+const reenabling = ref<number | null>(null)
+
+async function reenable(token: ApiToken) {
+  if (reenabling.value !== null) return
+  reenabling.value = token.id
+  try {
+    await reenableToken(token.id)
+    notifySuccess(t('tokens.reenabled', { name: token.name }))
+    await load()
+  } catch (err) {
+    if (!isStepUpRequired(err)) notifyError(err)
+  } finally {
+    reenabling.value = null
+  }
+}
+
 function expired(token: ApiToken): boolean {
   return token.expiresAt > 0 && token.expiresAt <= now.value
 }
@@ -77,7 +101,7 @@ const columns = computed<ColumnDef<ApiToken>[]>(() => [
   { id: 'allowedIps', header: t('common.field.allowedIps'), enableSorting: false, meta: { class: 'min-w-[130px]' } },
   { id: 'expires', header: t('tokens.column.expires'), accessorFn: (token) => token.expiresAt || Number.MAX_SAFE_INTEGER, meta: { class: 'w-[130px]' } },
   { id: 'lastUsed', header: t('tokens.column.lastUsed'), accessorFn: (token) => token.lastUsedAt, meta: { class: 'w-[130px]' } },
-  { id: 'actions', header: '', enableSorting: false, meta: { class: 'w-[100px] text-end' } },
+  { id: 'actions', header: '', enableSorting: false, meta: { class: 'w-[190px] text-end' } },
 ])
 </script>
 
@@ -96,6 +120,8 @@ const columns = computed<ColumnDef<ApiToken>[]>(() => [
         </template>
       </I18nT>
       <p class="m-0">{{ t('tokens.help.stepUp') }} {{ t('tokens.help.audit') }}</p>
+      <p v-if="policy.maxDays > 0" class="m-0">{{ t('tokens.policy.maxDays', { count: policy.maxDays }, policy.maxDays) }}</p>
+      <p v-if="policy.idleDays > 0" class="m-0">{{ t('tokens.policy.idleDays', { count: policy.idleDays }, policy.idleDays) }}</p>
       <p class="m-0">
         <RouterLink :to="{ name: 'settings-api' }" class="text-link underline-offset-2 hover:underline tap-y">
           {{ t('tokens.help.reference') }}
@@ -162,10 +188,26 @@ const columns = computed<ColumnDef<ApiToken>[]>(() => [
         </span>
       </template>
       <template #cell-lastUsed="{ row }">
-        <RelativeTime v-if="row.lastUsedAt > 0" :value="row.lastUsedAt" />
-        <span v-else class="text-muted-foreground">{{ t('tokens.neverUsed') }}</span>
+        <span class="flex flex-col items-start gap-0.5">
+          <StatusPill v-if="row.idle" tone="warning">
+            {{ t('tokens.idle', { count: unusedDays(row, now) }, unusedDays(row, now)) }}
+          </StatusPill>
+          <RelativeTime v-if="row.lastUsedAt > 0" :value="row.lastUsedAt" />
+          <span v-else class="text-muted-foreground">{{ t('tokens.neverUsed') }}</span>
+        </span>
       </template>
       <template #cell-actions="{ row }">
+        <Button
+          v-if="row.idle"
+          variant="outline"
+          size="sm"
+          class="me-2 max-md:h-11"
+          :disabled="reenabling !== null"
+          :aria-label="t('tokens.reenableNamed', { name: row.name })"
+          @click="reenable(row)"
+        >
+          {{ t('tokens.reenable') }}
+        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -185,6 +227,6 @@ const columns = computed<ColumnDef<ApiToken>[]>(() => [
     </DataTable>
   </Card>
 
-  <CreateTokenSheet v-model:open="showCreate" @created="onCreated" />
+  <CreateTokenSheet v-model:open="showCreate" :policy="policy" @created="onCreated" />
   <TokenCreatedDialog :token="created" @close="created = null" />
 </template>

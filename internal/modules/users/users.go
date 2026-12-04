@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
 	"github.com/Kobayashi-classmate/Cairn/internal/auth"
@@ -34,6 +35,26 @@ type Module struct {
 	// Revokers are told when an account is disabled, deleted, changes role
 	// or gets a new password.
 	Revokers []Revoker
+	// Accounts gives the account policy of the security settings
+	// (core.Settings.Accounts); nil is no policy beyond the fixed rules.
+	Accounts func() auth.AccountPolicy
+}
+
+func (m *Module) accounts() auth.AccountPolicy {
+	if m.Accounts == nil {
+		return auth.AccountPolicy{}
+	}
+	return m.Accounts()
+}
+
+// syncSecondFactor brings the accounts' start of the two-step sign-in
+// requirement in line after a change of a role or a second factor. A
+// failure is logged: the account's next request makes up for a missing
+// start (auth.SecondFactorOf), and the next sync for one left behind.
+func (m *Module) syncSecondFactor(r *http.Request) {
+	if err := auth.SyncSecondFactor(r.Context(), m.DB, m.accounts().SecondFactor, time.Now()); err != nil {
+		m.Log.Error("updating the two-step sign-in requirement failed", "err", err)
+	}
 }
 
 // revoke ends what the account holds in other modules.
@@ -83,6 +104,9 @@ func (m *Module) changed(r *http.Request, action, username string) {
 var (
 	errLastAdmin = api.NewError(http.StatusConflict, "users.last_admin", nil)
 	errSelf      = api.NewError(http.StatusConflict, "users.cannot_modify_self", nil)
+	// errSecondFactorEnforced: as core's, for one's own second factor
+	// while the panel requires it.
+	errSecondFactorEnforced = api.NewError(http.StatusConflict, "auth.second_factor_enforced", nil)
 )
 
 type listResponse struct {
@@ -115,10 +139,14 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request) error {
 	if err := api.DecodeJSON(r, &req); err != nil {
 		return err
 	}
+	if err := auth.CheckNewPassword(req.Password, m.accounts().MinPassword); err != nil {
+		return modutil.MapError(err, nil)
+	}
 	u, err := auth.CreateUser(r.Context(), m.DB, req.Username, req.Password, "", req.Role)
 	if err != nil {
 		return modutil.MapError(err, nil)
 	}
+	m.syncSecondFactor(r)
 	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "users.create", "ok", map[string]any{"username": u.Username, "role": u.Role})
 	m.changed(r, "create", u.Username)
 	return api.WriteJSON(w, http.StatusCreated, userResponse{User: u})
@@ -205,6 +233,9 @@ func (m *Module) update(w http.ResponseWriter, r *http.Request) error {
 	if newRole != u.Role || newDisabled && !u.Disabled {
 		m.revoke(u.ID)
 	}
+	if newRole != u.Role {
+		m.syncSecondFactor(r)
+	}
 	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "users.update", "ok", params)
 	m.changed(r, "update", u.Username)
 	u, err = auth.UserByID(ctx, m.DB, id)
@@ -232,6 +263,9 @@ func (m *Module) setPassword(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return modutil.MapError(err, nil)
 	}
+	if err := auth.CheckNewPassword(req.Password, m.accounts().MinPassword); err != nil {
+		return modutil.MapError(err, nil)
+	}
 	if err := auth.SetPassword(ctx, m.DB, u.ID, req.Password); err != nil {
 		return modutil.MapError(err, nil)
 	}
@@ -248,6 +282,9 @@ func (m *Module) setPassword(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// resetTOTP turns an account's two-step sign-in off, also while the panel
+// requires it of that account (that is what a lost device needs), but not
+// one's own then.
 func (m *Module) resetTOTP(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r)
 	if err != nil {
@@ -257,8 +294,21 @@ func (m *Module) resetTOTP(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return modutil.MapError(err, nil)
 	}
+	// One's own second factor, while the panel requires it, is refused here
+	// as on one's own account page: another administrator (or cairn
+	// reset-2fa on the console) can reset it, which starts a new grace
+	// period.
+	if p, _ := api.PrincipalFrom(r.Context()); p != nil && p.UserID == u.ID && m.accounts().SecondFactor.Covers(u.Role) {
+		modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "users.reset_totp", errSecondFactorEnforced.Code, map[string]any{"username": u.Username})
+		return errSecondFactorEnforced
+	}
 	if err := auth.DisableTOTP(r.Context(), m.DB, u.ID); err != nil {
 		return err
+	}
+	// A reset is for a lost device: under the requirement, the account
+	// gets a new grace period rather than being locked out at once.
+	if err := auth.RestartSecondFactorGrace(r.Context(), m.DB, m.accounts().SecondFactor, u.ID, time.Now()); err != nil {
+		m.Log.Error("restarting the two-step sign-in grace period failed", "user", u.Username, "err", err)
 	}
 	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "users.reset_totp", "ok", map[string]any{"username": u.Username})
 	m.changed(r, "reset_totp", u.Username)

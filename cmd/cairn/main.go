@@ -28,6 +28,8 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/config"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/i18n"
+	"github.com/Kobayashi-classmate/Cairn/internal/modules/core"
+	"github.com/Kobayashi-classmate/Cairn/internal/secset"
 	"github.com/Kobayashi-classmate/Cairn/internal/store"
 	"github.com/Kobayashi-classmate/Cairn/internal/tlsutil"
 )
@@ -528,7 +530,17 @@ func (c *cli) reset2FA(username string) error {
 	if err != nil {
 		return err
 	}
+	policy, err := c.accountPolicy(ctx)
+	if err != nil {
+		return err
+	}
 	if err := auth.DisableTOTP(ctx, c.db, u.ID); err != nil {
+		return err
+	}
+	// Under a two-step sign-in requirement the account gets a new grace
+	// period, so that an administrator who lost the device can sign in
+	// and set up a new one.
+	if err := auth.RestartSecondFactorGrace(ctx, c.db, policy.SecondFactor, u.ID, time.Now()); err != nil {
 		return err
 	}
 	if err := auth.DeleteUserSessions(ctx, c.db, u.ID); err != nil {
@@ -541,6 +553,20 @@ func (c *cli) reset2FA(username string) error {
 	fmt.Println(c.t("cli.reset_password.sessions_revoked", nil))
 	return nil
 }
+
+// accountPolicy reads the account policy from the security settings as
+// stored (a stored value that does not fit is ignored, as the panel does).
+func (c *cli) accountPolicy(ctx context.Context) (auth.AccountPolicy, error) {
+	reg := secset.Panel()
+	if _, err := reg.Load(ctx, c.db); err != nil {
+		return auth.AccountPolicy{}, err
+	}
+	return core.AccountPolicyOf(reg), nil
+}
+
+// resetPasswordLength is the length of a password reset-password makes:
+// 20 characters, or the shortest the security settings allow if longer.
+func resetPasswordLength(p auth.AccountPolicy) int { return max(20, p.MinPassword) }
 
 // nameFlag registers reset-panel-cert's --name: given at all, even empty,
 // it sets renew.
@@ -644,7 +670,11 @@ func (c *cli) resetPassword(username string) error {
 	if err != nil {
 		return err
 	}
-	password, err := auth.RandomPassword(20)
+	policy, err := c.accountPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	password, err := auth.RandomPassword(resetPasswordLength(policy))
 	if err != nil {
 		return err
 	}

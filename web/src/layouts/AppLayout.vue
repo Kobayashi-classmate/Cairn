@@ -19,6 +19,8 @@ import ElevationIndicator from '@/components/shell/ElevationIndicator.vue'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useAnnouncementPolling } from '@/composables/useAnnouncementPolling'
+import { useClock } from '@/composables/useClock'
+import { graceDaysLeft, SECOND_FACTOR_ROUTE } from '@/auth/secondFactor'
 import { pickLocalized } from '@/i18n'
 import { errorMessage } from '@/i18n/errors'
 import { useAnnouncementsStore } from '@/stores/announcements'
@@ -38,6 +40,19 @@ const router = useRouter()
 const nav = useNavStore()
 const session = useSessionStore()
 const announcements = useAnnouncementsStore()
+const clock = useClock()
+
+/**
+ * Days left for this account to set up the two-step verification the panel
+ * requires of it, while its grace period runs; null when nothing is
+ * required (or the grace period is over: the router keeps the account on
+ * the enrolment page then).
+ */
+const secondFactorDays = computed(() => {
+  const standing = session.secondFactor
+  if (!standing.required || standing.blocked) return null
+  return Math.max(1, graceDaysLeft(standing, clock.value))
+})
 
 useAnnouncementPolling()
 // The running-tasks entry (sidebar, phone top bar) follows the server's tasks.
@@ -166,6 +181,18 @@ async function markBannerRead(item: Announcement) {
         tabindex="-1"
         class="mx-auto w-full max-w-[1240px] px-4 pt-4 pb-10 outline-none md:px-6 md:pt-6 md:pb-12 lg:px-8 lg:pt-8 lg:pb-14"
       >
+        <!-- Two-step verification the panel requires of this account: the days left of its grace period. -->
+        <Notice v-if="secondFactorDays !== null" tone="warning" class="mb-5" data-testid="second-factor-banner">
+          {{ t('auth.secondFactor.banner', { count: secondFactorDays }, secondFactorDays) }}
+          <template #action>
+            <RouterLink
+              :to="{ name: SECOND_FACTOR_ROUTE }"
+              class="whitespace-nowrap text-current underline underline-offset-2 hover:no-underline"
+            >
+              {{ t('auth.secondFactor.setUp') }}
+            </RouterLink>
+          </template>
+        </Notice>
         <!-- Unread critical official messages stay visible until read or dismissed. -->
         <div v-if="announcements.banners.length > 0" class="mb-5 flex flex-col gap-2">
           <Notice

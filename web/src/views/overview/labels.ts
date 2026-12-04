@@ -10,7 +10,7 @@ import { formatDate, formatNumber } from '@/i18n/format'
 import type { Tone } from '@/lib/tone'
 
 /** Order of the security card's rows, by the area before the dot of a code. */
-const CHECK_ORDER = ['firewall', 'guard', 'ssh', 'certs', 'panel', 'auth']
+const CHECK_ORDER = ['security', 'firewall', 'guard', 'ssh', 'certs', 'panel', 'auth']
 
 /** Parameters holding Unix times, shown as dates. */
 const DATE_PARAMS = new Set(['notAfter', 'soonest'])
@@ -97,6 +97,8 @@ export function checkStatusLabel(status: OverviewCheck['status']): string {
  */
 export function findingLocation(check: OverviewCheck, navRoutes: ReadonlySet<string>): RouteLocationRaw | null {
   if (check.code.startsWith('auth.')) return { name: 'settings-security' }
+  // The security check-up's summary leads to the check-up.
+  if (check.code.startsWith('security.')) return { name: 'settings-security', hash: '#security-checkup' }
   // The entry address is set where the panel's own settings are.
   if (check.code === 'panel.entry_off' || check.code === 'panel.listen_restart') return { name: 'settings-panel' }
   // Intrusion prevention is a tab of the firewall page.

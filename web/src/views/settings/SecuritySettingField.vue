@@ -26,6 +26,8 @@ import {
   type DurationUnit,
   type SecurityDraft,
   type SecuritySetting,
+  weakerWarning,
+  zeroHint,
 } from '@/settings/security'
 import { securityTexts } from '@/settings/securityTexts'
 
@@ -47,10 +49,15 @@ const id = computed(() => `security-${props.item.name.replace(/[^A-Za-z0-9_-]/g,
 const label = computed(() => settingLabel(securityTexts(), props.item.name))
 const hint = computed(() => {
   const texts = securityTexts()
-  return [settingHint(texts, props.item.name), rangeHint(texts, props.item)].filter(Boolean).join(' ')
+  return [settingHint(texts, props.item.name), rangeHint(texts, props.item), zeroHint(texts, props.item)].filter(Boolean).join(' ')
 })
-/** The warning of the option the field holds, if it has one. */
-const warning = computed(() => (props.item.kind === 'enum' ? optionWarning(securityTexts(), props.item, draft.value.option) : ''))
+/** The warning of what the field holds: its option's, or that it is weaker than the default. */
+const warning = computed(() => {
+  if (props.item.kind === 'enum') return optionWarning(securityTexts(), props.item, draft.value.option)
+  if (props.item.kind === 'bool') return optionWarning(securityTexts(), props.item, draft.value.flag)
+  const held = draftValue(props.item, draft.value)
+  return held.error === null ? weakerWarning(securityTexts(), props.item, held.value) : ''
+})
 const defaultText = computed(() => defaultHint(securityTexts(), props.item))
 const defaultValue = computed(() => formatSettingValue(securityTexts(), props.item, props.item.default))
 

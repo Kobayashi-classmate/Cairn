@@ -28,6 +28,44 @@ const (
 // ErrTokenInvalid covers unknown, expired, IP-restricted and orphaned tokens.
 var ErrTokenInvalid = errors.New("auth: token invalid")
 
+// ErrTokenIdle refuses a token that went unused for longer than the
+// panel's security settings allow (TokenPolicy.IdleDays), until its owner
+// takes it back into use (ReenableToken). Only the holder of the token
+// learns it: the check comes after the address restriction.
+var ErrTokenIdle = errors.New("auth: token unused for too long")
+
+// TokenPolicy is what the panel's security settings say about API
+// tokens; 0 means no limit, or off. The zero TokenPolicy is no policy:
+// what the panel did before the settings.
+type TokenPolicy struct {
+	// MaxDays is the longest lifetime a new token may get: with it set,
+	// a new token must expire, within it. Tokens already issued keep
+	// theirs.
+	MaxDays int
+	// DefaultDays is the lifetime the page offers (0: never expires).
+	DefaultDays int
+	// IdleDays: a token unused for that many days (since its last use,
+	// its creation, or its owner took it back into use) stops working.
+	IdleDays int
+}
+
+// CheckLifetime checks a new token's lifetime in days against p.
+func (p TokenPolicy) CheckLifetime(days int) error {
+	if p.MaxDays > 0 && (days <= 0 || days > p.MaxDays) {
+		return &FieldError{Field: "expiresInDays", Rule: "max_days", Max: p.MaxDays}
+	}
+	return nil
+}
+
+// Idle reports whether t has gone unused for longer than p allows at now.
+func (p TokenPolicy) Idle(t *Token, now time.Time) bool {
+	if p.IdleDays <= 0 {
+		return false
+	}
+	since := max(t.LastUsedAt, t.CreatedAt, t.ReenabledAt)
+	return now.Unix()-since > int64(p.IdleDays)*int64(24*time.Hour/time.Second)
+}
+
 // Token is an API token as listed to its owner; the secret is never stored.
 type Token struct {
 	ID          int64    `json:"id"`
@@ -39,6 +77,9 @@ type Token struct {
 	ExpiresAt   int64    `json:"expiresAt"`
 	LastUsedAt  int64    `json:"lastUsedAt"`
 	CreatedAt   int64    `json:"createdAt"`
+	// ReenabledAt is when its owner last took it back into use after it
+	// went unused for too long (0: never).
+	ReenabledAt int64 `json:"reenabledAt"`
 }
 
 // TokenRequest describes a token to create.
@@ -132,12 +173,12 @@ func CreateToken(ctx context.Context, q queryer, u *User, req TokenRequest) (str
 		Permissions: perms, AllowedIPs: ips, ExpiresAt: expires, CreatedAt: now.Unix()}, nil
 }
 
-const tokenColumns = `id, user_id, name, prefix, permissions, allowed_ips, expires_at, last_used_at, created_at` //nolint:gosec // G101: SQL column list, not a credential.
+const tokenColumns = `id, user_id, name, prefix, permissions, allowed_ips, expires_at, last_used_at, created_at, reenabled_at` //nolint:gosec // G101: SQL column list, not a credential.
 
 func scanToken(row scanner) (*Token, error) {
 	var t Token
 	var perms, ips string
-	if err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &perms, &ips, &t.ExpiresAt, &t.LastUsedAt, &t.CreatedAt); err != nil {
+	if err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &perms, &ips, &t.ExpiresAt, &t.LastUsedAt, &t.CreatedAt, &t.ReenabledAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(perms), &t.Permissions); err != nil {
@@ -181,10 +222,28 @@ func DeleteToken(ctx context.Context, q queryer, userID, id int64) (string, erro
 	return name, err
 }
 
-// LookupToken authenticates a bearer token presented from remote. The
-// token's permissions are re-intersected with the owner's current role, so
-// a demoted user's tokens lose what the role lost.
-func LookupToken(ctx context.Context, q queryer, token, remote string) (*Token, *User, error) {
+// ReenableToken takes one of the user's own tokens back into use after it
+// went unused for too long: its idle time counts from now. It returns
+// the token's name.
+func ReenableToken(ctx context.Context, q queryer, userID, id int64) (string, error) {
+	var name string
+	err := q.QueryRowContext(ctx, `SELECT name FROM api_tokens WHERE id = ? AND user_id = ?`, id, userID).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = q.ExecContext(ctx, `UPDATE api_tokens SET reenabled_at = ? WHERE id = ? AND user_id = ?`, time.Now().Unix(), id, userID)
+	return name, err
+}
+
+// LookupToken authenticates a bearer token presented from remote, under
+// the token policy p (its idle time; the lifetimes apply when tokens are
+// created). The token's permissions are re-intersected with the owner's
+// current role, so a demoted user's tokens lose what the role lost. A
+// token refused as idle is not marked used: using it does not revive it.
+func LookupToken(ctx context.Context, q queryer, token, remote string, p TokenPolicy) (*Token, *User, error) {
 	if !strings.HasPrefix(token, TokenPrefix) || len(token) > 128 {
 		return nil, nil, ErrTokenInvalid
 	}
@@ -201,6 +260,9 @@ func LookupToken(ctx context.Context, q queryer, token, remote string) (*Token, 
 	}
 	if len(t.AllowedIPs) > 0 && !ipAllowed(t.AllowedIPs, remote) {
 		return nil, nil, ErrTokenInvalid
+	}
+	if p.Idle(t, now) {
+		return nil, nil, ErrTokenIdle
 	}
 	u, err := UserByID(ctx, q, t.UserID)
 	if err != nil || u.Disabled {

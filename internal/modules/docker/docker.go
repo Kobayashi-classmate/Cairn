@@ -58,6 +58,9 @@ type Module struct {
 	// Lifetimes returns the current session lifetimes: a container
 	// terminal ends with the browser session that opened it.
 	Lifetimes func() auth.Lifetimes
+	// Blocked reports whether an account past the grace period of the
+	// two-step verification requirement (its shells end); nil: never.
+	Blocked func(ctx context.Context, userID int64) bool
 
 	// The container terminals (terminals.go).
 	execOnce sync.Once

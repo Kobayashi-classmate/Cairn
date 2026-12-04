@@ -16,6 +16,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/events"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/core"
+	"github.com/Kobayashi-classmate/Cairn/internal/secset"
 )
 
 // Switching where the panel listens takes the manage permission, a
@@ -287,4 +288,36 @@ func TestTunnelScopeThrottle(t *testing.T) {
 	}
 	late := e.client()
 	late.expect(late.login("admin", pw), 429, "auth.rate_limited")
+}
+
+// The address throttle of tunnel scope (none for the loopback) holds
+// together with sign-in limits from the security settings: with 3 free
+// failures and a first wait of 10 minutes, the loopback is still never
+// locked as an address, while a user name locks after 3 failures for 10
+// minutes, and an address forwarded by a proxy after 3.
+func TestTunnelScopeThrottleWithSettings(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	admin.setSecurity(map[string]any{secset.SignInFreeFailures: 3, secset.SignInLockBase: 600})
+	core.SetTunnelScope(true)
+	t.Cleanup(func() { core.SetTunnelScope(false) })
+	local := e.client()
+	for i := range 20 {
+		local.expect(local.login(fmt.Sprintf("ghost%d", i), "definitely wrong"), 401, "auth.invalid_credentials")
+	}
+	other := e.client()
+	for range 3 {
+		other.expect(other.login("admin", "definitely wrong"), 401, "auth.invalid_credentials")
+	}
+	r := other.expect(other.login("admin", pw), 429, "auth.rate_limited")
+	if s, _ := r.params()["retryAfterSeconds"].(float64); s < 590 || s > 600 {
+		t.Fatalf("the user name's wait: %v", r.params())
+	}
+	fw := e.client()
+	for i := range 3 {
+		fw.expect(fw.do("POST", "/api/v1/auth/login", map[string]any{"username": fmt.Sprintf("fwd%d", i), "password": "x"},
+			"X-Forwarded-For", "203.0.113.9"), 401, "auth.invalid_credentials")
+	}
+	fw.expect(fw.do("POST", "/api/v1/auth/login", map[string]any{"username": "fwd9", "password": "x"}, "X-Forwarded-For", "203.0.113.9"), 429,
+		"auth.rate_limited")
 }

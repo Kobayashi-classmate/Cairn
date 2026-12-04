@@ -69,7 +69,7 @@ func (m *Module) terminalRoutes(r *api.Router) {
 // terms keeps the open container terminals.
 func (m *Module) terms() *terminal.Hub {
 	m.execOnce.Do(func() {
-		m.execs = &terminal.Hub{DB: m.DB, Log: m.Log, Lifetimes: m.Lifetimes, MaxPerUser: maxExecPerUser, NotFound: "docker.terminal_not_found"}
+		m.execs = &terminal.Hub{DB: m.DB, Log: m.Log, Lifetimes: m.Lifetimes, Blocked: m.Blocked, MaxPerUser: maxExecPerUser, NotFound: "docker.terminal_not_found"}
 	})
 	return m.execs
 }

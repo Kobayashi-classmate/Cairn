@@ -64,6 +64,23 @@ export interface SessionInfo {
    * older servers, which always ask.
    */
   stepUpRequired?: boolean
+  /**
+   * Where the account stands with the panel's two-step verification
+   * requirement; missing from older servers (nothing required).
+   */
+  secondFactor?: SecondFactorState
+  /** The shortest new password the panel takes; missing from older servers. */
+  passwordMinLength?: number
+}
+
+/** The account under the panel's two-step verification requirement (security.require_2fa). */
+export interface SecondFactorState {
+  /** The requirement covers the account and it has no second factor yet. */
+  required: boolean
+  /** Unix seconds when its grace period ends; 0 when not required. */
+  deadline: number
+  /** The grace period is over: only setting it up is open. */
+  blocked: boolean
 }
 
 /**

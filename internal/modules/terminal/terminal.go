@@ -55,6 +55,9 @@ type Module struct {
 	// Lifetimes returns the current session lifetimes: a terminal ends
 	// with the browser session that opened it.
 	Lifetimes func() auth.Lifetimes
+	// Blocked reports whether an account past the grace period of the
+	// two-step verification requirement (its terminals end); nil: never.
+	Blocked func(ctx context.Context, userID int64) bool
 
 	hubOnce sync.Once
 	terms   *Hub
@@ -197,7 +200,7 @@ type termInfo struct {
 // hub keeps the open terminals.
 func (m *Module) hub() *Hub {
 	m.hubOnce.Do(func() {
-		m.terms = &Hub{DB: m.DB, Log: m.Log, Lifetimes: m.Lifetimes, MaxPerUser: maxPerUser, NotFound: "terminal.not_found"}
+		m.terms = &Hub{DB: m.DB, Log: m.Log, Lifetimes: m.Lifetimes, Blocked: m.Blocked, MaxPerUser: maxPerUser, NotFound: "terminal.not_found"}
 	})
 	return m.terms
 }

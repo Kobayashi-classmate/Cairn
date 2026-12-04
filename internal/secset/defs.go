@@ -14,11 +14,14 @@ import (
 //     in PanelDefs with its kind, group, default (what the behaviour was
 //     before, so that an upgrade changes nothing) and the range (Min/Max)
 //     or Options no value outside of which can lock the administrator
-//     out; a rule in PanelRules if it must fit another setting. A new
+//     out; for a count or a duration the direction that is stricter
+//     (Stricter), so that the page warns of a value weaker than the
+//     default; a rule in PanelRules if it must fit another setting. A new
 //     group gets a Group constant.
 //  2. Its texts in both of the web UI's locales (settings.json):
 //     settings.security.items.<name>.label and .hint, for a choice
-//     .options.<option> for each option, for a list Item (the check of
+//     .options.<option> for each option, for a count whose 0 means
+//     something of its own (Zero) .zero, for a list Item (the check of
 //     one entry) and MaxItems, for a new group
 //     settings.security.groups.<group>. TestEverySettingHasItsTexts
 //     enforces them.
@@ -65,10 +68,12 @@ const (
 // PanelDefs are the definitions of the panel's settings. The defaults are
 // what the constants were before the settings existed.
 func PanelDefs() []Def {
-	return []Def{
-		{Key: SessionIdle, Kind: KindDuration, Group: GroupSessions, Default: "7200", Min: 5 * minute, Max: day},
-		{Key: SessionAbsolute, Kind: KindDuration, Group: GroupSessions, Default: "43200", Min: hour, Max: 7 * day},
-		{Key: StepUpWindow, Kind: KindDuration, Group: GroupSessions, Default: "600", Min: minute, Max: hour},
+	defs := []Def{
+		{Key: SessionIdle, Kind: KindDuration, Group: GroupSessions, Default: "7200", Min: 5 * minute, Max: day, Stricter: StricterLower},
+		{Key: SessionAbsolute, Kind: KindDuration, Group: GroupSessions, Default: "43200", Min: hour, Max: 7 * day, Stricter: StricterLower},
+		{Key: StepUpWindow, Kind: KindDuration, Group: GroupSessions, Default: "600", Min: minute, Max: hour, Stricter: StricterLower},
+		// The step-up switch, in the kv row it had before the registry.
+		{Key: StepUp, Kind: KindBool, Group: GroupSessions, Default: On},
 		// Not the answer from before the setting ("plain"): the owner
 		// decided that upgrades hide the panel at once (P2 plan 4.9).
 		{Key: UnenteredResponse, Kind: KindEnum, Group: GroupAccess, Default: "nginx", Options: []string{"nginx", "plain", "close"}},
@@ -78,6 +83,8 @@ func PanelDefs() []Def {
 		// TLS 1.2 and up, as cairn-web accepted before the setting.
 		{Key: TLSMinVersion, Kind: KindEnum, Group: GroupAccess, Default: TLSMinVersions[0], Options: TLSMinVersions},
 	}
+	defs = append(defs, policyDefs()...)
+	return defs
 }
 
 // The lowest TLS version the panel accepts (cmd/cairn-web: read for every
@@ -101,6 +108,7 @@ func PanelRules() []Rule {
 			}
 			return nil
 		},
+		policyRules,
 	}
 }
 
@@ -193,4 +201,99 @@ var translated = []netip.Prefix{
 	netip.MustParsePrefix("2001::/32"),
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
+}
+
+// Policies (S4): sign-in limits, account rules, API tokens, and the
+// step-up switch. Every default is the behaviour from before the setting.
+
+// StepUp switches re-authentication for sensitive operations (step-up)
+// on or off. Its kv row is the one the switch had before the registry
+// ("on"/"off"); a row with any other value is ignored, which means the
+// default, on, as it did before.
+const StepUp = "security.step_up"
+
+// Sign-in limits (auth.Throttle): after SignInFreeFailures failures in a
+// row, a key (an address, a user name, a session's step-up) waits
+// SignInLockBase, doubling per further failure, up to its maximum.
+const (
+	GroupSignIn          = "signin"
+	SignInFreeFailures   = "security.signin_free_failures"
+	SignInLockBase       = "security.signin_lock_base"
+	SignInLockMaxAddress = "security.signin_lock_max_address"
+	SignInLockMaxUser    = "security.signin_lock_max_user"
+)
+
+// Accounts: two-step sign-in required (auth.SecondFactorPolicy), and the
+// shortest password.
+const (
+	GroupAccounts = "accounts"
+	// Require2FA is who must use two-step sign-in: Require2FAOff,
+	// Require2FAAdmins or Require2FAAll.
+	Require2FA = "security.require_2fa"
+	// Require2FAGraceDays is how long an account the requirement covers
+	// may go on without a second factor.
+	Require2FAGraceDays = "security.require_2fa_grace_days"
+	// PasswordMinLength is the shortest new password, in characters.
+	PasswordMinLength = "security.password_min_length"
+)
+
+// Options of Require2FA.
+const (
+	Require2FAOff    = "off"
+	Require2FAAdmins = "admins"
+	Require2FAAll    = "all"
+)
+
+// PasswordFloor is the shortest password there ever is (auth.MinPasswordLen,
+// which a test keeps equal): the lower bound of PasswordMinLength.
+const PasswordFloor = 12
+
+// API tokens (auth.TokenPolicy); 0 means no limit, or off.
+const (
+	GroupTokens = "tokens"
+	// TokenMaxDays is the longest lifetime a new token may get.
+	TokenMaxDays = "security.token_max_days"
+	// TokenDefaultDays is the lifetime the page offers for a new token
+	// (30 days, what it offered before; 0: never expires).
+	TokenDefaultDays = "security.token_default_days"
+	// TokenIdleDays: a token unused for this many days stops working.
+	TokenIdleDays = "security.token_idle_days"
+	// maxTokenDays is auth.MaxTokenLifeDays.
+	maxTokenDays = 3650
+)
+
+func policyDefs() []Def {
+	return []Def{
+		// The weakest value each allows is still a real limit: at most 10
+		// free failures, then waits of at least 30 seconds growing to at
+		// least 15 minutes per address and 5 minutes per user name.
+		{Key: SignInFreeFailures, Kind: KindInt, Group: GroupSignIn, Default: "5", Min: 3, Max: 10, Stricter: StricterLower},
+		{Key: SignInLockBase, Kind: KindDuration, Group: GroupSignIn, Default: "60", Min: 30, Max: 10 * minute, Stricter: StricterHigher},
+		{Key: SignInLockMaxAddress, Kind: KindDuration, Group: GroupSignIn, Default: "3600", Min: 15 * minute, Max: day, Stricter: StricterHigher},
+		{Key: SignInLockMaxUser, Kind: KindDuration, Group: GroupSignIn, Default: "900", Min: 5 * minute, Max: day, Stricter: StricterHigher},
+		{Key: Require2FA, Kind: KindEnum, Group: GroupAccounts, Default: Require2FAOff, Options: []string{Require2FAOff, Require2FAAdmins, Require2FAAll}},
+		{Key: Require2FAGraceDays, Kind: KindInt, Group: GroupAccounts, Default: "7", Min: 0, Max: 30, Stricter: StricterLower},
+		{Key: PasswordMinLength, Kind: KindInt, Group: GroupAccounts, Default: "12", Min: PasswordFloor, Max: 64, Stricter: StricterHigher},
+		{Key: TokenMaxDays, Kind: KindInt, Group: GroupTokens, Default: "0", Min: 0, Max: maxTokenDays, Zero: true, Stricter: StricterLower},
+		{Key: TokenDefaultDays, Kind: KindInt, Group: GroupTokens, Default: "30", Min: 0, Max: maxTokenDays, Zero: true, Stricter: StricterLower},
+		{Key: TokenIdleDays, Kind: KindInt, Group: GroupTokens, Default: "0", Min: 0, Max: maxTokenDays, Zero: true, Stricter: StricterLower},
+	}
+}
+
+// policyRules: a lock starts no longer than it may last at most, and with
+// a longest token lifetime the offered one is a lifetime within it.
+func policyRules(v Values) error {
+	base := v.Duration(SignInLockBase)
+	if base > v.Duration(SignInLockMaxAddress) {
+		return &Error{Key: SignInLockBase, Rule: RuleConflict, Other: SignInLockMaxAddress}
+	}
+	if base > v.Duration(SignInLockMaxUser) {
+		return &Error{Key: SignInLockBase, Rule: RuleConflict, Other: SignInLockMaxUser}
+	}
+	if most := v.Int(TokenMaxDays); most > 0 {
+		if d := v.Int(TokenDefaultDays); d == 0 || d > most {
+			return &Error{Key: TokenDefaultDays, Rule: RuleConflict, Other: TokenMaxDays}
+		}
+	}
+	return nil
 }

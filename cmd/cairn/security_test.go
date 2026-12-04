@@ -93,7 +93,7 @@ func TestSecurityCommands(t *testing.T) {
 	for _, d := range secset.PanelDefs() {
 		all = append(all, secset.Name(d.Key))
 	}
-	for _, names := range [][]string{{"session_idle", "nope"}, {"security.nope"}, {"step_up"}} {
+	for _, names := range [][]string{{"session_idle", "nope"}, {"security.nope"}, {"stepup"}} {
 		if err := c.securityDefaults(names); err == nil || !strings.Contains(err.Error(), "is not a security setting") ||
 			!strings.Contains(err.Error(), strings.Join(all, ", ")) {
 			t.Errorf("%q: %v", names, err)
@@ -120,7 +120,7 @@ func TestSecurityCommands(t *testing.T) {
 	}
 	// All of them: what is left.
 	out = stdout(t, func() { err = c.securityDefaults(nil) })
-	if err != nil || !strings.Contains(out, "Put 1 setting back to the default:\n  step_up_window: 2m -> 10m\n") {
+	if err != nil || !strings.Contains(out, "Put 2 settings back to the default:\n  step_up: off -> on\n  step_up_window: 2m -> 10m\n") {
 		t.Fatalf("defaults: %v\n%s", err, out)
 	}
 	out = stdout(t, func() { err = c.securityDefaults(nil) })
@@ -135,14 +135,15 @@ func TestSecurityCommands(t *testing.T) {
 		left = append(left, k)
 	}
 	_ = rows.Close()
-	// The step-up switch is not one of the registry's settings.
-	if !slices.Equal(left, []string{"security.step_up"}) {
+	// The step-up switch is one of the registry's settings (S4).
+	if len(left) != 0 {
 		t.Fatalf("rows left: %q", left)
 	}
 	want := []string{
 		`settings.security {"changes":[{"key":"security.session_absolute","kind":"duration","new":43200,"old":3600,"reset":true},` +
 			`{"key":"security.session_idle","kind":"duration","new":7200,"old":1800,"reset":true}]} ok cli`,
-		`settings.security {"changes":[{"key":"security.step_up_window","kind":"duration","new":600,"old":120,"reset":true}]} ok cli`,
+		`settings.security {"changes":[{"key":"security.step_up","kind":"bool","new":true,"old":false,"reset":true},` +
+			`{"key":"security.step_up_window","kind":"duration","new":600,"old":120,"reset":true}]} ok cli`,
 	}
 	if got := auditRows(t, c); !slices.Equal(got, want) {
 		t.Fatalf("audit:\n%q\nwant\n%q", got, want)

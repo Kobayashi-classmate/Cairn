@@ -194,13 +194,13 @@ func TestStepUpSwitchSurvivesARestart(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	settings := core.NewSettings("en")
-	if err := settings.LoadStepUp(context.Background(), e.db); err != nil {
+	if err := settings.LoadSecurity(context.Background(), e.db, log); err != nil {
 		t.Fatal(err)
 	}
 	if settings.StepUpRequired() {
 		t.Fatal("restarted panel requires step-up")
 	}
-	router := api.NewRouter(core.Authenticator(e.db, settings.Lifetimes), log)
+	router := api.NewRouter(core.Authenticator(e.db, settings), log)
 	router.SetStepUpRequired(settings.StepUpRequired)
 	registry := module.NewRegistry(e.db)
 	registry.Add(&core.Module{DB: e.db, Settings: settings, Helper: e.helper, Log: log, Modules: registry})
@@ -223,7 +223,8 @@ func TestStepUpSwitchSurvivesARestart(t *testing.T) {
 		403, "auth.step_up_required")
 
 	// Only "off" turns it off; a missing row (a new installation) or any
-	// other value means on.
+	// other value means on: the registry ignores a value that is not
+	// "on"/"off", and its default is on.
 	for _, c := range []struct {
 		stmt string
 		want bool
@@ -236,7 +237,7 @@ func TestStepUpSwitchSurvivesARestart(t *testing.T) {
 		if _, err := e.db.Exec(c.stmt); err != nil {
 			t.Fatal(err)
 		}
-		if err := settings.LoadStepUp(context.Background(), e.db); err != nil || settings.StepUpRequired() != c.want {
+		if err := settings.LoadSecurity(context.Background(), e.db, log); err != nil || settings.StepUpRequired() != c.want {
 			t.Fatalf("after %s: required %v, %v", c.stmt, settings.StepUpRequired(), err)
 		}
 	}

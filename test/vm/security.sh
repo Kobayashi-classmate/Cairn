@@ -2789,6 +2789,16 @@ undo=""
 userdel -r alice 2>/dev/null || userdel alice 2>/dev/null || true
 step "scheduled tasks: a URL task's run log and journal say http://127.0.0.1:8096: 200 OK (and 404) without path or query"
 
+# The outward security check-up (S4): ten findings; the firewall and SSH
+# are read through the real helper (unknown would mean it failed there).
+r=$(api "$base/api/v1/security/checkup" | json '" ".join(f["id"] + "=" + f["status"] for f in d["findings"])')
+for id in panel_exposure admins_without_2fa entry_path panel_certificate tokens guard ssh proxy basic_auth step_up; do
+	case " $r " in *" $id="*) ;; *) fail "the check-up lacks $id: $r" ;; esac
+done
+case " $r " in *" panel_exposure=unknown "* | *" ssh=unknown "*) fail "the check-up could not read the helper: $r" ;; esac
+api "$base/api/v1/overview" | grep_q '"code":"security.checkup_' || fail "no check-up line on the overview"
+step "security check-up: ten findings, the firewall and SSH read through the helper ($r), one line on the overview"
+
 # Listeners for run.sh: 8081 is allowed, 8083 is not.
 nohup python3 -m http.server 8081 >/dev/null 2>&1 &
 nohup python3 -m http.server 8083 >/dev/null 2>&1 &

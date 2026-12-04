@@ -20,11 +20,12 @@ import {
   formatSettingValue,
   groupSettings,
   groupTitle,
-  optionWarning,
+  standingWarning,
   resetChanges,
   serverFieldErrors,
   settingHint,
   settingLabel,
+  STEP_UP_KEY,
   type SecurityChanges,
   type SecurityClient,
   type SecurityGroup,
@@ -74,14 +75,20 @@ const hint = (item: SecuritySetting) => settingHint(securityTexts(), item.name)
 const shown = (item: SecuritySetting) => formatSettingValue(securityTexts(), item, item.value)
 const defaultText = (item: SecuritySetting) => defaultHint(securityTexts(), item)
 const title = (group: SecurityGroup) => groupTitle(securityTexts(), group.group)
-/** The standing warnings of a group: those of the options its settings hold now. */
+/**
+ * The standing warnings of a group: those of the options its settings hold
+ * now, and of the values weaker than their defaults.
+ */
 const warnings = (group: SecurityGroup) =>
-  group.items.map((item) => optionWarning(securityTexts(), item, item.value)).filter((text) => text !== '')
+  group.items.map((item) => standingWarning(securityTexts(), item, item.value)).filter((text) => text !== '')
 
 function applied(view: SecuritySettingsView) {
   items.value = view.items
   client.value = view.client ?? null
   rowErrors.value = {}
+  // The step-up switch is one of the settings: the session store follows it.
+  const stepUp = view.items.find((item) => item.key === STEP_UP_KEY)
+  if (typeof stepUp?.value === 'boolean') session.setStepUpRequired(stepUp.value)
 }
 
 /** Whether the request came through a proxy that is not on the list. */

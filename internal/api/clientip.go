@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // The client's address. A request reaches the panel either directly, and
@@ -250,6 +251,30 @@ func (p *Proxies) resolve(r *http.Request) Client {
 // The zero value trusts no one.
 type ClientResolver struct {
 	proxies atomic.Pointer[Proxies]
+	// untrusted is when a signed-in request last carried forwarding
+	// headers the panel did not use (Unix seconds; 0: not since the
+	// start): a proxy in front that is not on the list (NoteForwarded).
+	untrusted atomic.Int64
+}
+
+// NoteForwarded records that r, a request that passed authentication,
+// came through a proxy the panel does not trust: it carries forwarding
+// headers (Client.Forwarded) that were not used. Only the time is kept,
+// never a header's value. Requests nobody signed in to are left out: any
+// client can send such headers.
+func (c *ClientResolver) NoteForwarded(r *http.Request) {
+	if ClientOf(r).Forwarded {
+		c.untrusted.Store(time.Now().Unix())
+	}
+}
+
+// ForwardedSeen returns when NoteForwarded last found such a request (the
+// zero time when it has not since the panel started).
+func (c *ClientResolver) ForwardedSeen() time.Time {
+	if t := c.untrusted.Load(); t > 0 {
+		return time.Unix(t, 0)
+	}
+	return time.Time{}
 }
 
 // Set puts a configuration in force for the requests that arrive from now

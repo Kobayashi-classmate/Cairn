@@ -8,7 +8,6 @@ import FormField from '@/components/common/FormField.vue'
 import FormSheet from '@/components/common/FormSheet.vue'
 import Notice from '@/components/common/Notice.vue'
 import PasswordInput from '@/components/common/PasswordInput.vue'
-import { PASSWORD_MIN } from '@/forms/rules'
 import { errorMessage, validationMessage } from '@/i18n/errors'
 import { notifySuccess } from '@/lib/notify'
 import { useSessionStore } from '@/stores/session'
@@ -34,7 +33,7 @@ watch(open, (value) => {
 })
 
 function validate(): boolean {
-  const checked = passwordErrors(form.next, form.confirm, 'newPassword')
+  const checked = passwordErrors(form.next, form.confirm, 'newPassword', session.passwordMinLength)
   const next: typeof errors.value = { next: checked.password, confirm: checked.confirm }
   if (!form.current) next.current = validationMessage('currentPassword', 'required')
   for (const key of Object.keys(next) as (keyof typeof next)[]) if (!next[key]) delete next[key]
@@ -80,7 +79,7 @@ async function submit() {
     <FormField
       id="password-new"
       :label="t('common.field.newPassword')"
-      :hint="t('settings.account.passwordRule', { min: PASSWORD_MIN })"
+      :hint="t('settings.account.passwordRule', { min: session.passwordMinLength })"
       :error="errors.next"
     >
       <template #default="field">

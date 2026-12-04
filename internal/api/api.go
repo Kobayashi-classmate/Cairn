@@ -185,6 +185,9 @@ type routerState struct {
 	// stepUpRequired is the panel-wide step-up switch (see
 	// SetStepUpRequired); nil means always on.
 	stepUpRequired func() bool
+	// secondFactor refuses a principal that must set up a second factor
+	// first (see SetSecondFactorCheck); nil refuses nobody.
+	secondFactor func(r *http.Request, p *Principal) error
 }
 
 // NewRouter returns a router using auth for non-public routes.
@@ -198,6 +201,15 @@ func NewRouter(auth Authenticator, log *slog.Logger) *Router {
 // refused on those routes whatever it says (see CheckStepUp). Without a
 // switch, step-up is always required. Call it before serving requests.
 func (rt *Router) SetStepUpRequired(required func() bool) { rt.stepUpRequired = required }
+
+// SetSecondFactorCheck sets the check the router runs, after the
+// permission check, on every request to a route not registered with
+// Enrolment: an error refuses the request (an account the panel requires
+// two-step sign-in of, whose grace period is over). Call it before
+// serving requests.
+func (rt *Router) SetSecondFactorCheck(check func(r *http.Request, p *Principal) error) {
+	rt.secondFactor = check
+}
 
 // ForModule returns a view of the router for one module: routes registered
 // through it are tagged with the module ID, and gate (when not nil) is
@@ -217,13 +229,16 @@ type Route struct {
 	// SessionOnly routes refuse API tokens.
 	SessionOnly bool
 	Ticket      bool // takes a one-time ticket in place of the session key
-	Tag         string
-	Summary     string
-	Module      string               // registering module, if any
-	Request     reflect.Type         // nil: no JSON body
-	NoBody      bool                 // explicitly documented as taking no body
-	RawBody     string               // content type of a non-JSON body (uploads)
-	Responses   map[int]reflect.Type // nil type: no body
+	// Enrolment routes stay open to an account that must set up a second
+	// factor before anything else (SetSecondFactorCheck).
+	Enrolment bool
+	Tag       string
+	Summary   string
+	Module    string               // registering module, if any
+	Request   reflect.Type         // nil: no JSON body
+	NoBody    bool                 // explicitly documented as taking no body
+	RawBody   string               // content type of a non-JSON body (uploads)
+	Responses map[int]reflect.Type // nil type: no body
 	// Files are responses that are not JSON (downloads), by content type.
 	Files map[int]string
 }
@@ -240,6 +255,7 @@ type routeConfig struct {
 	stepUp    bool
 	session   bool
 	ticket    bool
+	enrolment bool
 	tag       string
 	summary   string
 	request   reflect.Type
@@ -314,6 +330,13 @@ func SessionOnly() RouteOption { return func(c *routeConfig) { c.session = true 
 // route requires is checked as usual.
 func Ticket() RouteOption { return func(c *routeConfig) { c.ticket = true } }
 
+// Enrolment keeps a route open to an account that has to set up two-step
+// sign-in before it may do anything else (see SetSecondFactorCheck): what
+// that needs (signing out, its profile, re-authenticating, the enrolment
+// itself) and what the page needs to show it. Keep the list short: every
+// route on it stays reachable for such an account.
+func Enrolment() RouteOption { return func(c *routeConfig) { c.enrolment = true } }
+
 // Authorization errors.
 var (
 	ErrForbidden      = NewError(http.StatusForbidden, "auth.forbidden", nil)
@@ -376,7 +399,7 @@ func (rt *Router) Handle(pattern string, h HandlerFunc, opts ...RouteOption) {
 		rt.tickets[pattern] = true
 	}
 	rt.routes = append(rt.routes, Route{
-		Method: method, Path: path, Public: cfg.public, Permission: cfg.perm, StepUp: cfg.stepUp, SessionOnly: cfg.session, Ticket: cfg.ticket,
+		Method: method, Path: path, Public: cfg.public, Permission: cfg.perm, StepUp: cfg.stepUp, SessionOnly: cfg.session, Ticket: cfg.ticket, Enrolment: cfg.enrolment,
 		Tag: cfg.tag, Summary: cfg.summary, Module: rt.module, Request: cfg.request, NoBody: cfg.noBody, RawBody: cfg.rawBody, Responses: cfg.responses, Files: cfg.files,
 	})
 	gate := rt.gate
@@ -408,6 +431,12 @@ func (rt *Router) Handle(pattern string, h HandlerFunc, opts ...RouteOption) {
 			if !p.Can(cfg.perm) || cfg.session && p.IsToken() {
 				writeError(w, r, rt.log, ErrForbidden)
 				return
+			}
+			if !cfg.enrolment && rt.secondFactor != nil {
+				if err := rt.secondFactor(r, p); err != nil {
+					writeError(w, r, rt.log, err)
+					return
+				}
 			}
 			if cfg.stepUp {
 				if err := checkStepUp(p, rt.stepUpRequired); err != nil {

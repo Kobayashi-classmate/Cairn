@@ -36,17 +36,12 @@ import (
 )
 
 // Settings holds runtime-adjustable panel settings: the default language
-// from the config file, and the step-up switch, the branding and the
-// security settings from the database (see LoadStepUp, LoadBranding and
+// from the config file, and the branding and the security settings (the
+// step-up switch among them) from the database (see LoadBranding and
 // LoadSecurity).
 type Settings struct {
 	mu            sync.RWMutex
 	defaultLocale string
-
-	// stepUpOff caches the step-up switch, which every step-up route
-	// reads; the zero value is on. stepUpMu orders saving it.
-	stepUpOff atomic.Bool
-	stepUpMu  sync.Mutex
 
 	// brand caches the branding (branding.go).
 	brand brandState
@@ -106,11 +101,16 @@ type Module struct {
 	// SignedIn, when set, is told of every successful sign-in (intrusion
 	// prevention exempts an administrator's address).
 	SignedIn func(r *http.Request, username, role string)
+	// TLS is the panel's certificate, for the security check-up; nil
+	// leaves it unknown there.
+	TLS CertSource
 
 	// router knows which routes take tickets (set by Routes).
 	router *api.Router
 	// listening is what this process listens on (SetListening).
 	listening atomic.Pointer[Listening]
+	// checkup caches the helper's answers for the security check-up.
+	checkup checkupCache
 }
 
 // ID implements module.Module.
@@ -134,6 +134,11 @@ func (m *Module) Routes(r *api.Router) {
 	accountDoc := func(s string) api.RouteOption { return api.Doc("account", s) }
 	settingsDoc := func(s string) api.RouteOption { return api.Doc("settings", s) }
 	noContent := api.Returns(http.StatusNoContent, nil)
+	// What an account that has to set up two-step sign-in first may still
+	// do (see secondFactorCheck): everything else is refused with
+	// auth.second_factor_required once its grace period is over.
+	enrolment := api.Enrolment()
+	r.SetSecondFactorCheck(m.secondFactorCheck)
 
 	r.Handle("GET /api/v1/meta", m.meta, api.Public(), api.Doc("meta", "Instance metadata and supported languages"), api.Returns(200, metaResponse{}))
 	r.Handle("POST /api/v1/setup", m.setup, api.Public(), authDoc("Create the first administrator with the setup token; answers with the session key"),
@@ -142,9 +147,10 @@ func (m *Module) Routes(r *api.Router) {
 		api.Body(loginRequest{}), api.Returns(200, loginResponse{}))
 	r.Handle("POST /api/v1/auth/login/mfa", m.loginMFA, api.Public(), authDoc("Complete sign-in with a TOTP or recovery code; answers with the session key"),
 		api.Body(loginMFARequest{}), api.Returns(200, sessionResponse{}))
-	r.Handle("POST /api/v1/auth/logout", m.logout, self, authDoc("Sign out this session"), api.NoBody(), noContent)
-	r.Handle("GET /api/v1/auth/me", m.me, self, authDoc("Current user, permissions and step-up state"), api.Returns(200, meResponse{}))
-	r.Handle("POST /api/v1/auth/elevate", m.elevate, self, account,
+	r.Handle("POST /api/v1/auth/logout", m.logout, self, enrolment, authDoc("Sign out this session"), api.NoBody(), noContent)
+	r.Handle("GET /api/v1/auth/me", m.me, self, enrolment,
+		authDoc("Current user, permissions, step-up state and where the account stands with the account policies"), api.Returns(200, meResponse{}))
+	r.Handle("POST /api/v1/auth/elevate", m.elevate, self, account, enrolment,
 		authDoc("Re-authenticate for sensitive actions (step-up): with the current TOTP code when the account has two-step sign-in, "+
 			"otherwise with the password; recovery codes are not accepted"),
 		api.Body(elevateRequest{}), api.Returns(200, elevateResponse{}))
@@ -152,24 +158,30 @@ func (m *Module) Routes(r *api.Router) {
 		authDoc("Get a one-time ticket for a request that cannot carry the session key (WebSocket, download link)"),
 		api.Body(ticketRequest{}), api.Returns(200, ticketResponse{}))
 
-	r.Handle("PUT /api/v1/me/locale", m.setMyLocale, self, accountDoc("Set my language"), api.Body(localeRequest{}), noContent)
-	r.Handle("PUT /api/v1/me/theme", m.setMyTheme, self, accountDoc("Set my colour scheme: light, dark or system"), api.Body(themeRequest{}), noContent)
+	r.Handle("PUT /api/v1/me/locale", m.setMyLocale, self, enrolment, accountDoc("Set my language"), api.Body(localeRequest{}), noContent)
+	r.Handle("PUT /api/v1/me/theme", m.setMyTheme, self, enrolment, accountDoc("Set my colour scheme: light, dark or system"), api.Body(themeRequest{}), noContent)
 	r.Handle("PUT /api/v1/me/terminal-scheme", m.setMyTerminalScheme, self, accountDoc("Set my web terminal's colour scheme"), api.Body(terminalSchemeRequest{}), noContent)
 	r.Handle("PUT /api/v1/me/password", m.changePassword, self, account, accountDoc("Change my password; signs out other sessions"),
 		api.Body(changePasswordRequest{}), noContent)
 	r.Handle("GET /api/v1/me/sessions", m.listSessions, self, account, accountDoc("List my sessions"), api.Returns(200, sessionsResponse{}))
 	r.Handle("DELETE /api/v1/me/sessions/{id}", m.revokeSession, self, account, accountDoc("Revoke one of my sessions"), noContent)
 	r.Handle("DELETE /api/v1/me/sessions", m.revokeOtherSessions, self, account, accountDoc("Revoke all my other sessions"), api.Returns(200, revokedResponse{}))
-	r.Handle("POST /api/v1/me/totp/begin", m.beginTOTP, self, account, api.StepUp(), accountDoc("Start two-step sign-in enrollment"), api.NoBody(),
+	r.Handle("POST /api/v1/me/totp/begin", m.beginTOTP, self, account, enrolment, api.StepUp(), accountDoc("Start two-step sign-in enrollment"), api.NoBody(),
 		api.Returns(200, totpBeginResponse{}))
-	r.Handle("POST /api/v1/me/totp/confirm", m.confirmTOTP, self, account, accountDoc("Confirm enrollment and get recovery codes"),
+	r.Handle("POST /api/v1/me/totp/confirm", m.confirmTOTP, self, account, enrolment, accountDoc("Confirm enrollment and get recovery codes"),
 		api.Body(codeRequest{}), api.Returns(200, recoveryCodesResponse{}))
-	r.Handle("DELETE /api/v1/me/totp", m.disableTOTP, self, account, api.StepUp(), accountDoc("Turn off two-step sign-in"), noContent)
+	r.Handle("DELETE /api/v1/me/totp", m.disableTOTP, self, account, api.StepUp(),
+		accountDoc("Turn off two-step sign-in; refused while the panel requires it of the account"), noContent)
 	r.Handle("POST /api/v1/me/recovery-codes", m.regenerateRecoveryCodes, self, account, api.StepUp(), accountDoc("Replace my recovery codes"), api.NoBody(),
 		api.Returns(200, recoveryCodesResponse{}))
-	r.Handle("GET /api/v1/me/tokens", m.listTokens, self, account, accountDoc("List my API tokens"), api.Returns(200, tokensResponse{}))
+	r.Handle("GET /api/v1/me/tokens", m.listTokens, self, account,
+		accountDoc("List my API tokens, with the token policy of the security settings and which tokens went unused for too long"),
+		api.Returns(200, tokensResponse{}))
 	r.Handle("POST /api/v1/me/tokens", m.createToken, self, account, api.StepUp(), accountDoc("Create an API token (shown once)"),
 		api.Body(createTokenRequest{}), api.Returns(201, createTokenResponse{}))
+	r.Handle("POST /api/v1/me/tokens/{id}/reenable", m.reenableToken, self, account, api.StepUp(),
+		accountDoc("Take an API token that went unused for too long back into use: its idle time counts from now"),
+		api.NoBody(), noContent)
 	r.Handle("DELETE /api/v1/me/tokens/{id}", m.deleteToken, self, account, accountDoc("Revoke one of my API tokens"), noContent)
 
 	r.Handle("GET /api/v1/settings", m.getSettings, api.Require(authz.SettingsRead), settingsDoc("Panel settings"),
@@ -184,12 +196,17 @@ func (m *Module) Routes(r *api.Router) {
 		settingsDoc("Turn re-authentication for sensitive operations on or off (API tokens stay refused on step-up routes)"),
 		api.Body(stepUpBody{}), api.Returns(200, stepUpResponse{}))
 	r.Handle("GET /api/v1/settings/security", m.getSecurity, api.Require(authz.SettingsRead),
-		settingsDoc("The security settings (session timeouts, re-authentication): each one's value, default and range; durations in seconds"),
+		settingsDoc("The security settings (sessions and re-authentication, sign-in limits, accounts, API tokens, access, proxies): each one's value, default and range; durations in seconds"),
 		api.Returns(200, securityResponse{}))
 	r.Handle("PUT /api/v1/settings/security", m.setSecurity, api.Require(authz.SettingsManage), api.StepUp(),
 		settingsDoc("Change security settings, all or none: a whole number of seconds for a duration, a boolean for a switch, "+
 			"a string for a choice, null for the default (API tokens are refused)"),
 		api.Body(securityBody{}), api.Returns(200, securityResponse{}))
+	m.followCheckupCache()
+	r.Handle("GET /api/v1/security/checkup", m.getCheckup, api.Require(authz.SettingsRead),
+		settingsDoc("The outward security check-up: each finding with its status (ok, warn, bad, or unknown when the caller may not read it "+
+			"or it cannot be had) and where it is dealt with; nothing is changed. The helper's answers are reused for 30 seconds unless fresh=1"),
+		api.Returns(200, checkupResponse{}))
 	m.brandingRoutes(r, settingsDoc)
 
 	r.Handle("GET /api/v1/settings/entry", m.getEntry, api.Require(authz.SettingsManage), account,
@@ -213,7 +230,7 @@ func (m *Module) Routes(r *api.Router) {
 
 	r.Handle("GET /api/v1/overview", m.overview, self, api.Doc("meta", "The overview page: services, checks and notices of the modules the caller may read"),
 		api.Returns(200, module.Overview{}))
-	r.Handle("GET /api/v1/ui/nav", m.nav, self, api.Doc("meta", "Menu entries of the enabled modules the caller may open"),
+	r.Handle("GET /api/v1/ui/nav", m.nav, self, enrolment, api.Doc("meta", "Menu entries of the enabled modules the caller may open"),
 		api.Returns(200, navResponse{}))
 	r.Handle("GET /api/v1/modules", m.listModules, api.Require(authz.SettingsRead), settingsDoc("Modules and whether they are on"),
 		api.Returns(200, modulesResponse{}))
@@ -245,11 +262,29 @@ type loginResponse struct {
 // Whatever is missing or wrong, the answer says nothing about the other
 // half.
 //
-// lifetimes gives the session lifetimes in force (Settings.Lifetimes).
-func Authenticator(db *sql.DB, lifetimes func() auth.Lifetimes) api.Authenticator {
+// The session lifetimes, the token policy and the sign-in limits in force
+// come from settings.
+func Authenticator(db *sql.DB, settings *Settings) api.Authenticator {
+	inner := authenticator(db, settings)
+	return func(r *http.Request) (*api.Principal, error) {
+		p, err := inner(r)
+		// For the security check-up: a request of an administrator's
+		// browser session through a proxy that is not trusted. Only
+		// theirs: they are the ones the hint is for, and the ones who
+		// reach the panel through their own proxy; another role or a
+		// token must not be able to raise it.
+		if err == nil && p != nil && p.Role == string(authz.Admin) && !p.IsToken() && p.SessionID != "" {
+			settings.clients.NoteForwarded(r)
+		}
+		return p, err
+	}
+}
+
+func authenticator(db *sql.DB, settings *Settings) api.Authenticator {
+	lifetimes := settings.Lifetimes
 	return func(r *http.Request) (*api.Principal, error) {
 		if api.IsBearer(r) {
-			return tokenPrincipal(r, db)
+			return tokenPrincipal(r, db, settings)
 		}
 		c, err := r.Cookie(auth.CookieName)
 		if err != nil || c.Value == "" {
@@ -284,8 +319,10 @@ func Authenticator(db *sql.DB, lifetimes func() auth.Lifetimes) api.Authenticato
 }
 
 // tokenPrincipal authenticates an API token; repeated bad tokens from one
-// address are throttled like failed sign-ins.
-func tokenPrincipal(r *http.Request, db *sql.DB) (*api.Principal, error) {
+// address are throttled like failed sign-ins. A token refused for going
+// unused too long (auth.ErrTokenIdle) is the right secret: it counts as
+// no failure, and its holder is told why.
+func tokenPrincipal(r *http.Request, db *sql.DB, settings *Settings) (*api.Principal, error) {
 	ctx := r.Context()
 	keys := addressKeys(r)
 	if wait, err := auth.LockedFor(ctx, db, keys...); err != nil {
@@ -293,9 +330,13 @@ func tokenPrincipal(r *http.Request, db *sql.DB) (*api.Principal, error) {
 	} else if wait > 0 {
 		return nil, modutil.RateLimited(wait)
 	}
-	t, u, err := auth.LookupToken(ctx, db, api.BearerToken(r), api.ClientIP(r))
+	policy := settings.TokenPolicy()
+	t, u, err := auth.LookupToken(ctx, db, api.BearerToken(r), api.ClientIP(r), policy)
+	if errors.Is(err, auth.ErrTokenIdle) {
+		return nil, api.NewError(http.StatusUnauthorized, "auth.token_idle", map[string]any{"days": policy.IdleDays})
+	}
 	if errors.Is(err, auth.ErrTokenInvalid) {
-		if err := auth.RecordFailure(ctx, db, keys...); err != nil {
+		if err := auth.RecordFailure(ctx, db, settings.Throttle(), keys...); err != nil {
 			return nil, err
 		}
 		return nil, modutil.MapError(err, nil)
@@ -314,7 +355,7 @@ func tokenPrincipal(r *http.Request, db *sql.DB) (*api.Principal, error) {
 // are checked (see auth.Attempt): the attempt already counts as a failure,
 // so a failed check needs nothing more than failed.
 func (m *Module) attempt(r *http.Request, keys ...string) error {
-	wait, err := auth.Attempt(r.Context(), m.DB, keys...)
+	wait, err := auth.Attempt(r.Context(), m.DB, m.Settings.Throttle(), keys...)
 	if err != nil {
 		return err
 	}
@@ -556,6 +597,24 @@ type sessionResponse struct {
 	SessionKey string `json:"sessionKey"`
 	DeviceKey  string `json:"deviceKey,omitempty"`
 	stepUpState
+	accountState
+}
+
+// accountState is where the account stands with the account policies of
+// the security settings: the two-step sign-in requirement (the page sends
+// an account that has to set it up to the enrolment page, and shows the
+// days left before), and the shortest new password.
+type accountState struct {
+	SecondFactor      auth.SecondFactorState `json:"secondFactor"`
+	PasswordMinLength int                    `json:"passwordMinLength"`
+}
+
+func (m *Module) accountOf(ctx context.Context, userID int64) (accountState, error) {
+	st, err := m.secondFactorOf(ctx, userID)
+	if err != nil {
+		return accountState{}, err
+	}
+	return accountState{SecondFactor: st, PasswordMinLength: m.Settings.Accounts().MinPassword}, nil
 }
 
 // stepUpState is the step-up state of a session: until when it is
@@ -599,6 +658,9 @@ func (m *Module) setup(w http.ResponseWriter, r *http.Request) error {
 	keys := addressKeys(r)
 	if err := m.attempt(r, keys...); err != nil {
 		return err
+	}
+	if err := auth.CheckNewPassword(req.Password, m.Settings.Accounts().MinPassword); err != nil {
+		return modutil.MapError(err, nil)
 	}
 	u, err := auth.CompleteSetup(r.Context(), m.DB, req.Token, req.Username, req.Password, req.Locale)
 	switch {
@@ -769,6 +831,7 @@ func (m *Module) logout(w http.ResponseWriter, r *http.Request) error {
 type meResponse struct {
 	userResponse
 	stepUpState
+	accountState
 }
 
 func (m *Module) me(w http.ResponseWriter, r *http.Request) error {
@@ -777,7 +840,11 @@ func (m *Module) me(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return api.WriteJSON(w, http.StatusOK, meResponse{userResponse: userBody(u), stepUpState: m.stepUpOf(p.ElevatedUntil)})
+	acc, err := m.accountOf(r.Context(), u.ID)
+	if err != nil {
+		return err
+	}
+	return api.WriteJSON(w, http.StatusOK, meResponse{userResponse: userBody(u), stepUpState: m.stepUpOf(p.ElevatedUntil), accountState: acc})
 }
 
 type elevateRequest struct {
@@ -877,7 +944,11 @@ func (m *Module) signIn(w http.ResponseWriter, r *http.Request, u *auth.User, el
 			return err
 		}
 	}
-	resp := sessionResponse{userResponse: userBody(u), SessionKey: key, stepUpState: m.stepUpOf(until)}
+	acc, err := m.accountOf(r.Context(), u.ID)
+	if err != nil {
+		return err
+	}
+	resp := sessionResponse{userResponse: userBody(u), SessionKey: key, stepUpState: m.stepUpOf(until), accountState: acc}
 	// The cookie lasts as long as the session was given.
 	http.SetCookie(w, &http.Cookie{
 		Name: auth.CookieName, Value: token, Path: "/",

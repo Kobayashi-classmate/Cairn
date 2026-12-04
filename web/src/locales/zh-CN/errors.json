@@ -21,7 +21,10 @@
     "totp_not_pending": "两步验证设置已超时，请重新开始。",
     "totp_already_enabled": "两步验证已经开启。",
     "token_invalid": "API 令牌无效、已过期，或不允许从当前地址使用。",
-    "busy": "同时进行的密码验证过多，请稍后重试。"
+    "busy": "同时进行的密码验证过多，请稍后重试。",
+    "second_factor_required": "本面板要求你的账号开启两步验证，请先开启后再继续。",
+    "second_factor_enforced": "本面板要求你的账号开启两步验证，因此不能关闭。管理员可以替你重置。",
+    "token_idle": "该 API 令牌超过 {days} 天没有使用，已停用。所有者可以在“API 令牌”页重新启用。"
   },
   "setup": {
     "invalid_token": "初始化令牌无效或已过期。请使用服务器上最新打印的初始化链接。",
@@ -125,7 +128,8 @@
       "entry": "{field}须为 6 到 64 个字符，只能包含字母、数字、“-”和“_”。",
       "entry_reserved": "{field}与面板的页面同名，请换一个。",
       "compose_project": "{field}须为 1 到 63 个小写字母、数字、“-”或“_”，以字母或数字开头。",
-      "text": "{field}必须是不含 NUL 字符的文本。"
+      "text": "{field}必须是不含 NUL 字符的文本。",
+      "max_days": "{field}：新令牌必须在 {max} 天内过期。"
     }
   },
   "locale": {

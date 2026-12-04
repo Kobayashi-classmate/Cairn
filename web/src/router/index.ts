@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createRouter, createWebHistory, type Router, type RouteRecordRaw } from 'vue-router'
-import { setUnauthorizedHandler } from '@/api/client'
+import { setSecondFactorHandler, setUnauthorizedHandler } from '@/api/client'
 import { fetchMeta } from '@/api/session'
 import type { Permission } from '@/auth/permissions'
+import { SECOND_FACTOR_ROUTE, secondFactorRedirect } from '@/auth/secondFactor'
 import { legacyFilesQuery } from '@/files/route'
 import { legacyJobQuery, withJobLog } from '@/jobs/logRoute'
 import { homeLocation } from '@/layouts/navigation'
@@ -52,6 +53,15 @@ const routes: RouteRecordRaw[] = [
     name: 'port-moved',
     component: () => import('@/views/PortMovedView.vue'),
     meta: { titleKey: 'settings.panelMoved.title' },
+  },
+  {
+    // Setting up two-step verification the panel requires of the account:
+    // a full page outside the main layout, the only one open to it once
+    // its grace period is over.
+    path: '/second-factor',
+    name: SECOND_FACTOR_ROUTE,
+    component: () => import('@/views/SecondFactorView.vue'),
+    meta: { requiresAuth: true, titleKey: 'auth.secondFactor.title' },
   },
   {
     // First-login wizard: a full page outside the main layout.
@@ -313,6 +323,13 @@ export function createAppRouter(): Router {
     if (to.name === 'login' && session.isAuthenticated) {
       return homeLocation(router)
     }
+    // An account the panel requires two-step verification of: once its
+    // grace period is over, only the enrolment page is open to it.
+    if (session.isAuthenticated) {
+      const redirect = secondFactorRedirect(session.secondFactor, typeof to.name === 'string' ? to.name : null)
+      if (redirect === 'enrol') return { name: SECOND_FACTOR_ROUTE }
+      if (redirect === 'home') return homeLocation(router)
+    }
     // Pages the role may not open lead to the first page it may.
     if (to.meta.permission && !session.can(to.meta.permission)) {
       return homeLocation(router)
@@ -336,6 +353,20 @@ export function createAppRouter(): Router {
     if (current.meta.requiresAuth) {
       void router.replace(loginLocation(current.fullPath))
     }
+  })
+
+  // The server refused a request until two-step verification is set up
+  // (the grace period ended while the page was open): the account's
+  // standing is read again (once for many refusals; when that fails, the
+  // refusal counts as blocked) and the page goes to the enrolment page
+  // once, which the router guard then keeps.
+  setSecondFactorHandler(() => {
+    const session = useSessionStore()
+    void session.secondFactorRefused().then(() => {
+      if (session.secondFactor.blocked && router.currentRoute.value.name !== SECOND_FACTOR_ROUTE) {
+        void router.replace({ name: SECOND_FACTOR_ROUTE })
+      }
+    })
   })
 
   return router

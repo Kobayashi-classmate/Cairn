@@ -38,6 +38,11 @@ type Hub struct {
 	// Lifetimes returns the current session lifetimes (the panel's
 	// security settings): a terminal ends with its browser session.
 	Lifetimes func() auth.Lifetimes
+	// Blocked, when set, reports whether an account may use nothing but
+	// the enrolment any more (the two-step verification requirement past
+	// its grace period, core.Settings.SecondFactorBlocked): its terminals
+	// end at the next sweep, like those of an ended session.
+	Blocked func(ctx context.Context, userID int64) bool
 	// MaxPerUser bounds each account's open terminals.
 	MaxPerUser int
 	// NotFound is the error code of a terminal that is not there (or not
@@ -287,7 +292,8 @@ func (h *Hub) List(owner int64) []*Session {
 	return out
 }
 
-// Sweep ends the terminals whose browser session is gone; Run calls it
+// Sweep ends the terminals whose browser session is gone, or whose account
+// may only enrol a second factor now (Blocked); Run calls it
 // every reapInterval. A terminal in use counts as activity of its session,
 // so the session does not time out idle while someone types in it.
 func (h *Hub) Sweep(ctx context.Context) {
@@ -304,6 +310,10 @@ func (h *Hub) Sweep(ctx context.Context) {
 			continue
 		}
 		if !alive {
+			h.drop(s)
+			continue
+		}
+		if h.Blocked != nil && h.Blocked(ctx, s.Owner) {
 			h.drop(s)
 			continue
 		}

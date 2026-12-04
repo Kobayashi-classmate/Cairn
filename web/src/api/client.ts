@@ -124,6 +124,7 @@ let unauthorizedHandler: UnauthorizedHandler | null = null
 let stepUpHandler: StepUpHandler | null = null
 let entryExpiredHandler: (() => void) | null = null
 let basicAuthHandler: (() => void) | null = null
+let secondFactorHandler: ((error: ApiError) => void) | null = null
 
 /** Registers the callback invoked when an authenticated request returns 401. */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
@@ -138,6 +139,14 @@ export function setStepUpHandler(handler: StepUpHandler | null): void {
 /** Registers the callback invoked when the entry gate turns an API request away. */
 export function setEntryExpiredHandler(handler: (() => void) | null): void {
   entryExpiredHandler = handler
+}
+
+/** Error code of a 403 response refusing everything until two-step verification is set up. */
+export const SECOND_FACTOR_REQUIRED = 'auth.second_factor_required'
+
+/** Registers the callback invoked when a request is refused until two-step verification is set up. */
+export function setSecondFactorHandler(handler: ((error: ApiError) => void) | null): void {
+  secondFactorHandler = handler
 }
 
 /** Registers the callback invoked when the panel's Basic Auth turns an API request away. */
@@ -224,6 +233,9 @@ async function request<T>(
   const error = await readError(response)
   if (response.status === 401 && !options.skipAuthRedirect) {
     reportUnauthorized(error)
+  }
+  if (response.status === 403 && error.code === SECOND_FACTOR_REQUIRED) {
+    secondFactorHandler?.(error)
   }
   if (response.status === 403 && error.code === STEP_UP_REQUIRED && !options.skipStepUp) {
     if (stepUpHandler) {

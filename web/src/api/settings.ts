@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Panel-wide settings: `settings.read` to view, `settings.manage` to change.
+import type { CheckupFinding } from '@/settings/checkup'
 import type { SecurityChanges, SecuritySettingsView } from '@/settings/security'
 import type { ListenPending, ListenScope, ListenStatus } from '@/settings/panelListen'
 import { useSessionStore } from '@/stores/session'
@@ -274,6 +275,15 @@ export function deleteBasicAuth(): Promise<BasicAuthSettings> {
  */
 export function fetchSecuritySettings(): Promise<SecuritySettingsView> {
   return api.get<SecuritySettingsView>('/settings/security')
+}
+
+/**
+ * The outward security check-up (`settings.read`): one finding per item,
+ * nothing changed. The server reuses what it learnt in the last 30 seconds
+ * unless `fresh` asks it to look again.
+ */
+export async function fetchCheckup(fresh = false): Promise<CheckupFinding[]> {
+  return (await api.get<{ findings: CheckupFinding[] }>(fresh ? '/security/checkup?fresh=1' : '/security/checkup')).findings
 }
 
 /**

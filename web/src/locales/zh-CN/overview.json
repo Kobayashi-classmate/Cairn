@@ -44,7 +44,8 @@
     "ssh": "SSH",
     "certs": "面板证书",
     "panel": "面板端口",
-    "auth": "两步验证"
+    "auth": "两步验证",
+    "security": "安全体检"
   },
   "check": {
     "firewall": {
@@ -80,6 +81,10 @@
     "auth": {
       "totp_on": "你的账号已开启",
       "totp_off": "你的账号未开启"
+    },
+    "security": {
+      "checkup_attention": "{count} 项需要关注",
+      "checkup_ok": "没有需要关注的项"
     }
   },
   "notice": {

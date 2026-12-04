@@ -267,3 +267,39 @@ test('security settings: the proxy group shows the address the panel sees and re
   expect(stored).toMatchObject({ value: [], changed: false })
   expect(errors).toEqual([])
 })
+
+test('security settings: the policies (sign-in limits, accounts, API tokens) with their defaults; 0 said in words', async ({ page }) => {
+  const errors = watchErrors(page)
+  await prefer(page, { lang })
+  await signIn(page, lang)
+  await page.goto('/settings/security')
+  const defaults: [string, string, string, string][] = [
+    ['signin', 'security.signin_free_failures', 'signin_free_failures', '5'],
+    ['signin', 'security.signin_lock_base', 'signin_lock_base', '1 minute'],
+    ['signin', 'security.signin_lock_max_address', 'signin_lock_max_address', '1 hour'],
+    ['signin', 'security.signin_lock_max_user', 'signin_lock_max_user', '15 minutes'],
+    ['accounts', 'security.require_2fa', 'require_2fa', t(lang, 'settings.security.items.require_2fa.options.off')],
+    ['accounts', 'security.require_2fa_grace_days', 'require_2fa_grace_days', '7'],
+    ['accounts', 'security.password_min_length', 'password_min_length', '12'],
+    ['tokens', 'security.token_max_days', 'token_max_days', t(lang, 'settings.security.items.token_max_days.zero')],
+    ['tokens', 'security.token_default_days', 'token_default_days', '30'],
+    ['tokens', 'security.token_idle_days', 'token_idle_days', t(lang, 'settings.security.items.token_idle_days.zero')],
+    ['sessions', 'security.step_up', 'step_up', t(lang, 'common.status.on')],
+  ]
+  for (const [group, key, name, value] of defaults) {
+    const r = row(groupCard(page, group), key)
+    await expect(r.getByRole('heading', { name: label(name), exact: true })).toBeVisible()
+    await expect(r.getByText(value, { exact: true }).first()).toBeVisible()
+  }
+  // In the form, 0's meaning is a hint of its own and the range keeps numbers.
+  const card = groupCard(page, 'tokens')
+  const sheet = await openForm(page, card, 'tokens')
+  await expect(sheet.getByLabel(label('token_max_days'), { exact: true })).toHaveValue('0')
+  await expect(
+    sheet.getByText(t(lang, 'settings.security.zero', { meaning: t(lang, 'settings.security.items.token_max_days.zero') }), { exact: false }).first(),
+  ).toBeVisible()
+  await page.screenshot({ path: shot('128-security-policies'), fullPage: true })
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
+  expect(errors).toEqual([])
+})
