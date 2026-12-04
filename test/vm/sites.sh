@@ -81,7 +81,7 @@ base="https://127.0.0.1:${port}"
 for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 1; done
 jar=/root/jar elevated=/root/elevated-at
 # A fresh install hides the panel behind a secret entry path: a request
-# without the cookie that path sets gets a plain 404 (enough for the loop
+# without the cookie that path sets gets a 404 (enough for the loop
 # above, which only waits for an answer). enter visits the path once for a
 # jar, and again once the jar was removed for a new sign-in; without an
 # entry it does nothing. The raw curl runs below send the jar's cookies.

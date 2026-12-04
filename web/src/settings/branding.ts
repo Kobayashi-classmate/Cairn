@@ -8,7 +8,7 @@
 import type { Branding, Meta, ServerCardFields } from '@/api/session'
 import type { BrandingSettings } from '@/api/settings'
 import type { HostSummary } from '@/api/system'
-import { SELF_SIGNED_NAME_MAX, selfSignedNameRule } from '@/certs/selfSigned'
+import { SELF_SIGNED_NAME_MAX, cleanNameRule } from '@/certs/selfSigned'
 
 /** The sidebar title while none is set. */
 export const DEFAULT_TITLE = 'Cairn'
@@ -35,7 +35,7 @@ export const DEFAULT_CARD: Readonly<ServerCardFields> = { hostname: false, addre
  * (internal/tlsutil: CleanName).
  */
 export function titleRule(value: string): 'max_length' | 'printable' | null {
-  return selfSignedNameRule(value)
+  return cleanNameRule(value)
 }
 
 /** The branding in effect from the public metadata; the defaults for a server that sends none. */

@@ -135,6 +135,9 @@ func TestPanelSelfSignedRegenerate(t *testing.T) {
 		{"two\nlines", "printable"},
 		{"evil\u202etxt", "printable"},
 		{"esc\x1b[31m", "printable"},
+		// No client could match a certificate with such a name.
+		{"My server", "cert_name"},
+		{"my_host", "cert_name"},
 	} {
 		r := admin.expect(admin.do("POST", path, map[string]any{"name": tc.name}), 400, "validation.invalid")
 		if p := r.params(); p["field"] != "name" || p["rule"] != tc.rule || (tc.rule == "max_length" && p["max"] != float64(tlsutil.MaxNameLength)) {
@@ -190,7 +193,7 @@ func TestPanelSelfSignedRegenerate(t *testing.T) {
 	// A certificate set on the certificates page is in place: refused,
 	// and the card says so.
 	other := t.TempDir()
-	if _, err := tlsutil.RegenerateSelfSigned(other, "deployed.example.com"); err != nil {
+	if _, err := tlsutil.RegenerateSelfSigned(other, "deployed.example.com", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	pair := append(readTestFile(t, filepath.Join(other, tlsutil.SelfKeyFile)), readTestFile(t, filepath.Join(other, tlsutil.SelfCertFile))...)

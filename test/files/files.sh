@@ -40,7 +40,7 @@ base="https://127.0.0.1:${port}"
 for _ in $(seq 100); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 0.1; done
 jar=/tmp/jar
 # A fresh install hides the panel behind a secret entry path: a request
-# without the cookie that path sets gets a plain 404 (enough for the wait
+# without the cookie that path sets gets a 404 (enough for the wait
 # above, which only needs an answer). enter visits the path once for a
 # jar; without an entry it does nothing.
 entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)

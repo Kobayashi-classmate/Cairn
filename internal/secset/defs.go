@@ -28,6 +28,15 @@ const (
 	GroupSessions = "sessions"
 )
 
+// The access group: how the panel meets whoever reaches its port.
+const (
+	GroupAccess = "access"
+	// UnenteredResponse is how the panel answers a request that did not
+	// come through its secret entry path (internal/entry: Unentered).
+	// Its options are entry.Styles, the default first.
+	UnenteredResponse = "security.unentered_response"
+)
+
 // Keys.
 const (
 	// SessionIdle is how long a session lasts without a request.
@@ -53,6 +62,9 @@ func PanelDefs() []Def {
 		{Key: SessionIdle, Kind: KindDuration, Group: GroupSessions, Default: "7200", Min: 5 * minute, Max: day},
 		{Key: SessionAbsolute, Kind: KindDuration, Group: GroupSessions, Default: "43200", Min: hour, Max: 7 * day},
 		{Key: StepUpWindow, Kind: KindDuration, Group: GroupSessions, Default: "600", Min: minute, Max: hour},
+		// Not the answer from before the setting ("plain"): the owner
+		// decided that upgrades hide the panel at once (P2 plan 4.9).
+		{Key: UnenteredResponse, Kind: KindEnum, Group: GroupAccess, Default: "nginx", Options: []string{"nginx", "plain", "close"}},
 	}
 }
 

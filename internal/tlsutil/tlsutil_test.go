@@ -67,7 +67,7 @@ func leafOf(t *testing.T, certPEM []byte) *x509.Certificate {
 func otherPair(t *testing.T) (pair, cert, key []byte) {
 	t.Helper()
 	dir := t.TempDir()
-	c, k, err := EnsureSelfSigned(dir)
+	c, k, err := EnsureSelfSigned(dir, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestHolderServesDeployedCertificate(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, DeployedFile), pair, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHolder(dir, quiet())
+	h, err := NewHolder(dir, "", quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestHolderServesDeployedCertificate(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(legacy, "panel.key"), key, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h, err = NewHolder(legacy, quiet())
+	h, err = NewHolder(legacy, "", quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestHolderFallsBackToSelfSigned(t *testing.T) {
 				}
 			}
 			var log bytes.Buffer
-			h, err := NewHolder(dir, slog.New(slog.NewTextHandler(&log, nil)))
+			h, err := NewHolder(dir, "", slog.New(slog.NewTextHandler(&log, nil)))
 			if err != nil {
 				t.Fatalf("the panel does not start: %v", err)
 			}
@@ -172,7 +172,7 @@ func TestHolderRenewsBrokenSelfSigned(t *testing.T) {
 			dir := t.TempDir()
 			old := selfSigned(t, dir)
 			damage(filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"))
-			h, err := NewHolder(dir, quiet())
+			h, err := NewHolder(dir, "", quiet())
 			if err != nil {
 				t.Fatalf("the panel does not start: %v", err)
 			}
@@ -190,7 +190,7 @@ func TestHolderRenewsBrokenSelfSigned(t *testing.T) {
 // selfSigned makes dir's self-signed pair and returns its certificate.
 func selfSigned(t *testing.T, dir string) *x509.Certificate {
 	t.Helper()
-	c, k, err := EnsureSelfSigned(dir)
+	c, k, err := EnsureSelfSigned(dir, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,11 +223,12 @@ func namesCairn(c *x509.Certificate) bool {
 
 // The self-signed certificate names its host and nothing else: nothing in
 // it (subject, issuer, extensions) says which software made it. It is
-// self-signed (subject and issuer are the same name) and covers localhost
-// and the host name.
+// self-signed (subject and issuer are the same name) and covers the host
+// name alone: no localhost, no loopback address, none of the machine's
+// other addresses.
 func TestSelfSignedIsNeutral(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := EnsureSelfSigned(dir); err != nil {
+	if _, _, err := EnsureSelfSigned(dir, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	c := certOn(t, dir)
@@ -240,13 +241,11 @@ func TestSelfSignedIsNeutral(t *testing.T) {
 	if namesCairn(c) {
 		t.Fatal("the certificate names Cairn")
 	}
-	if !slices.Contains(c.DNSNames, "localhost") || (HostName() != "localhost" && !slices.Contains(c.DNSNames, HostName())) {
-		t.Fatalf("names: %v", c.DNSNames)
+	if want := hostSANs(); !slices.Equal(c.DNSNames, want) {
+		t.Fatalf("names: %v, want %v", c.DNSNames, want)
 	}
-	// Only the loopback addresses: none of the machine's other addresses
-	// is told to whoever connects.
-	if len(c.IPAddresses) != 2 || !c.IPAddresses[0].Equal(net.IPv4(127, 0, 0, 1)) || !c.IPAddresses[1].Equal(net.IPv6loopback) {
-		t.Fatalf("addresses: %v", c.IPAddresses)
+	if len(c.IPAddresses) != 0 || len(c.EmailAddresses) != 0 || len(c.URIs) != 0 {
+		t.Fatalf("addresses: %v %v %v", c.IPAddresses, c.EmailAddresses, c.URIs)
 	}
 	if exists(filepath.Join(dir, NameFile)) {
 		t.Fatal("a name was stored without being asked for")
@@ -282,7 +281,7 @@ func TestExistingSelfSignedIsKept(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, SelfKeyFile), keyPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewHolder(dir, quiet())
+	h, err := NewHolder(dir, "", quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,28 +327,34 @@ func TestCleanName(t *testing.T) {
 	}
 }
 
-// A name that is a host name or an IP address goes into the certificate's
-// subject alternative names too, so that a browser that trusts it accepts
-// it at that address; any other name is the common name alone.
+// hostSANs is what a certificate named after the host covers: the host
+// name in lower case when it is one, else nothing.
+func hostSANs() []string {
+	if h := strings.ToLower(HostName()); isHostName(h) {
+		return []string{h}
+	}
+	return nil
+}
+
+// A name that is a host name or an IP address is the certificate's only
+// subject alternative name, so that a browser that trusts it accepts it at
+// that address. Neither localhost nor the loopback addresses nor the host
+// name come along. Any other name is refused: the certificate would cover
+// no name at all.
 func TestRegenerateSelfSignedNames(t *testing.T) {
 	for _, tc := range []struct {
 		name, cn string
-		dns      string // in the DNS names, "" for none beyond localhost and the host
-		ip       string
+		dns      string // the one DNS name, "" for none
+		ip       string // the one IP address, "" for none
 	}{
 		{name: "panel.example.com", cn: "panel.example.com", dns: "panel.example.com"},
 		{name: " Panel.Example.COM ", cn: "Panel.Example.COM", dns: "panel.example.com"},
 		{name: "intranet", cn: "intranet", dns: "intranet"},
 		{name: "203.0.113.7", cn: "203.0.113.7", ip: "203.0.113.7"},
 		{name: "2001:db8::7", cn: "2001:db8::7", ip: "2001:db8::7"},
-		{name: "My server", cn: "My server"},
-		{name: "1.2.3", cn: "1.2.3"},
-		{name: "under_score.example", cn: "under_score.example"},
-		{name: "\u9762\u677f", cn: "\u9762\u677f"}, // a name in Chinese: UTF8String, no SAN
-		{name: "", cn: HostName()},
 	} {
 		dir := t.TempDir()
-		c, err := RegenerateSelfSigned(dir, tc.name)
+		c, err := RegenerateSelfSigned(dir, tc.name, "", nil)
 		if err != nil {
 			t.Fatalf("%q: %v", tc.name, err)
 		}
@@ -359,11 +364,10 @@ func TestRegenerateSelfSignedNames(t *testing.T) {
 		if c.Subject.String() != (pkix.Name{CommonName: tc.cn}).String() || c.Subject.CommonName != tc.cn {
 			t.Errorf("%q: subject %q", tc.name, c.Subject)
 		}
-		extra := slices.DeleteFunc(slices.Clone(c.DNSNames), func(n string) bool { return n == "localhost" || n == HostName() })
-		if (tc.dns == "" && len(extra) != 0) || (tc.dns != "" && !slices.Equal(extra, []string{tc.dns})) {
+		if (tc.dns == "" && len(c.DNSNames) != 0) || (tc.dns != "" && !slices.Equal(c.DNSNames, []string{tc.dns})) {
 			t.Errorf("%q: DNS names %v", tc.name, c.DNSNames)
 		}
-		if has := slices.ContainsFunc(c.IPAddresses, func(ip net.IP) bool { return ip.Equal(net.ParseIP(tc.ip)) }); has != (tc.ip != "") {
+		if (tc.ip == "" && len(c.IPAddresses) != 0) || (tc.ip != "" && (len(c.IPAddresses) != 1 || !c.IPAddresses[0].Equal(net.ParseIP(tc.ip)))) {
 			t.Errorf("%q: IP addresses %v", tc.name, c.IPAddresses)
 		}
 		if namesCairn(c) {
@@ -373,8 +377,95 @@ func TestRegenerateSelfSignedNames(t *testing.T) {
 			t.Errorf("%q: the new pair does not load: %v", tc.name, err)
 		}
 	}
-	if _, err := RegenerateSelfSigned(t.TempDir(), "two\nlines"); err == nil {
+	// No name: the host name, as a pair made on its own has it.
+	c, err := RegenerateSelfSigned(t.TempDir(), "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Subject.CommonName != HostName() || !slices.Equal(c.DNSNames, hostSANs()) || len(c.IPAddresses) != 0 {
+		t.Fatalf("no name: %q %v %v", c.Subject, c.DNSNames, c.IPAddresses)
+	}
+	if _, err := RegenerateSelfSigned(t.TempDir(), "two\nlines", "", nil); err == nil {
 		t.Fatal("a name with a line break was taken")
+	}
+	for _, bad := range []string{"My server", "1.2.3", "under_score.example", "my_host", "\u9762\u677f", "-x.example", "a..b"} {
+		dir := t.TempDir()
+		var ne *NameError
+		if _, err := RegenerateSelfSigned(dir, bad, "", nil); !errors.As(err, &ne) || ne.Rule != "cert_name" {
+			t.Errorf("%q: %v", bad, err)
+		}
+		if exists(filepath.Join(dir, SelfCertFile)) || exists(filepath.Join(dir, NameFile)) {
+			t.Errorf("%q: something was written", bad)
+		}
+	}
+}
+
+// A host name that cannot be a certificate's name ("my_host", a common
+// default of virtual machines): the certificate made without a name is
+// named after the access address when it is known, else after the host
+// name as before, which covers nothing, with a warning.
+func TestHostNameThatIsNoDNSName(t *testing.T) {
+	saved := osHostname
+	t.Cleanup(func() { osHostname = saved })
+	osHostname = func() (string, error) { return "my_host", nil }
+
+	c, err := RegenerateSelfSigned(t.TempDir(), "", "203.0.113.9", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Subject.CommonName != "203.0.113.9" || len(c.IPAddresses) != 1 || !c.IPAddresses[0].Equal(net.ParseIP("203.0.113.9")) || len(c.DNSNames) != 0 {
+		t.Fatalf("with the access address: %q %v %v", c.Subject, c.DNSNames, c.IPAddresses)
+	}
+
+	var log bytes.Buffer
+	dir := t.TempDir()
+	if _, err := NewHolder(dir, "", slog.New(slog.NewTextHandler(&log, nil))); err != nil {
+		t.Fatal(err)
+	}
+	c = certOn(t, dir)
+	if c.Subject.CommonName != "my_host" || len(c.DNSNames) != 0 || len(c.IPAddresses) != 0 {
+		t.Fatalf("without it: %q %v %v", c.Subject, c.DNSNames, c.IPAddresses)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "my_host") {
+		t.Fatalf("no warning: %s", log.String())
+	}
+
+	// A valid host name is used as ever, whatever the access address.
+	osHostname = func() (string, error) { return "Web-01", nil }
+	if c, err := RegenerateSelfSigned(t.TempDir(), "", "203.0.113.9", nil); err != nil || !slices.Equal(c.DNSNames, []string{"web-01"}) {
+		t.Fatalf("a valid host name: %v %v", err, c)
+	}
+}
+
+func TestAccessAddress(t *testing.T) {
+	for listen, want := range map[string]string{
+		"0.0.0.0:28443": "", ":28443": "", "[::]:28443": "", "127.0.0.1:28443": "", "[::1]:443": "",
+		"192.0.2.10:28443": "192.0.2.10", "[2001:db8::1]:443": "2001:db8::1", "bogus": "", "panel.example:443": "",
+	} {
+		if got := AccessAddress(listen); got != want {
+			t.Errorf("%s: %q, want %q", listen, got, want)
+		}
+	}
+}
+
+// A client that trusts the certificate accepts it at its name and nowhere
+// else: not at localhost, not at a loopback address.
+func TestSelfSignedVerifiesOnlyAtItsName(t *testing.T) {
+	for name, good := range map[string]string{"panel.example.com": "panel.example.com", "203.0.113.7": "203.0.113.7"} {
+		c, err := RegenerateSelfSigned(t.TempDir(), name, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(c)
+		if _, err := c.Verify(x509.VerifyOptions{Roots: roots, DNSName: good}); err != nil {
+			t.Errorf("%s: not accepted at its name: %v", name, err)
+		}
+		for _, bad := range []string{"localhost", "127.0.0.1", "::1"} {
+			if _, err := c.Verify(x509.VerifyOptions{Roots: roots, DNSName: bad}); err == nil {
+				t.Errorf("%s: accepted at %s", name, bad)
+			}
+		}
 	}
 }
 
@@ -383,7 +474,7 @@ func TestRegenerateSelfSignedNames(t *testing.T) {
 // empty name goes back to the host name.
 func TestCustomNameSurvivesRegeneration(t *testing.T) {
 	dir := t.TempDir()
-	first, err := RegenerateSelfSigned(dir, "panel.example.com")
+	first, err := RegenerateSelfSigned(dir, "panel.example.com", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +487,7 @@ func TestCustomNameSurvivesRegeneration(t *testing.T) {
 
 	// The files are gone: the next start makes a pair with that name.
 	_ = os.Remove(filepath.Join(dir, SelfCertFile))
-	h, err := NewHolder(dir, quiet())
+	h, err := NewHolder(dir, "", quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +500,7 @@ func TestCustomNameSurvivesRegeneration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, SelfKeyFile), []byte("not a key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h, err = NewHolder(dir, quiet())
+	h, err = NewHolder(dir, "", quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +520,7 @@ func TestCustomNameSurvivesRegeneration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, NameFile), []byte("panel.example.com\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := RegenerateSelfSigned(dir, "")
+	c, err := RegenerateSelfSigned(dir, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +528,7 @@ func TestCustomNameSurvivesRegeneration(t *testing.T) {
 		t.Fatalf("back to the host name: %q, name file left: %v", c.Subject, exists(filepath.Join(dir, NameFile)))
 	}
 	_ = os.Remove(filepath.Join(dir, SelfCertFile))
-	if _, _, err := EnsureSelfSigned(dir); err != nil {
+	if _, _, err := EnsureSelfSigned(dir, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if c := certOn(t, dir); c.Subject.CommonName != HostName() {
@@ -450,7 +541,7 @@ func TestCustomNameSurvivesRegeneration(t *testing.T) {
 // certificate is in place, and changes nothing then or for a refused name.
 func TestHolderRegeneratesSelfSigned(t *testing.T) {
 	dir := t.TempDir()
-	h, err := NewHolder(dir, quiet())
+	h, err := NewHolder(dir, "", quiet())
 	if err != nil {
 		t.Fatal(err)
 	}

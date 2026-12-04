@@ -43,7 +43,7 @@ type Security struct {
 	// or not at all ("never").
 	RootAccess string `toml:"root_access"`
 	// Entry is the panel's secret entry path: when set, cairn-web answers
-	// only browsers that opened /<entry> first, and a plain 404 to
+	// only browsers that opened /<entry> first, and a 404 to
 	// everything else (see internal/entry). Empty means no entry. A first
 	// install gets a random one; upgrades keep what they had.
 	Entry string `toml:"entry"`

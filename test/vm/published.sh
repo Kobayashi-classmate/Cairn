@@ -45,7 +45,7 @@ for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && break; slee
 jar=/root/jar
 # A release that sets a secret entry path at its first install hides the
 # panel behind it: a request without the cookie that path sets gets a
-# plain 404. enter visits the path once for the jar. 0.1.0-rc.1 and the
+# 404. enter visits the path once for the jar. 0.1.0-rc.1 and the
 # other releases before it set none: then it does nothing.
 entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
 enter() {

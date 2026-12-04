@@ -64,6 +64,7 @@
       "custom_fields": "只有自定义颁发机构才能设置目录地址和根证书。",
       "pair": "{field}：请同时填写两项，或都不填。",
       "printable": "{field}只能包含可打印字符。",
+      "cert_name": "{field}必须是 IP 地址或主机名（点分隔的字母、数字和连字符）。",
       "max": "{field}过长。",
       "size": "{field}过大。",
       "command": "{field}必须是一行，且不能包含控制字符。",

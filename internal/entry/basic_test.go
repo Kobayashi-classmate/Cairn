@@ -97,7 +97,7 @@ func sentBasic(value string) *http.Cookie {
 	return &http.Cookie{Name: BasicCookieName, Value: value, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}
 }
 
-// A browser without the entry cookie gets the plain 404 whatever it sends,
+// A browser without the entry cookie gets the unentered 404 whatever it sends,
 // right credentials included: never a 401 or a WWW-Authenticate header,
 // which would give the panel away. Its credentials are not even checked.
 func TestBasicIsBehindTheEntry(t *testing.T) {

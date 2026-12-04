@@ -73,7 +73,7 @@ keep_key() (
 	printf '%s\n' "$out"
 )
 # A fresh install hides the panel behind a secret entry path (panel reads
-# it): a request without the cookie that path sets gets a plain 404. enter
+# it): a request without the cookie that path sets gets a 404. enter
 # visits the path once for a jar, and again once sign_in removed the jar;
 # without an entry it does nothing.
 enter() {

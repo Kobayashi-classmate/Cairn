@@ -5,7 +5,9 @@ package modules_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,11 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kobayashi-classmate/Cairn/internal/api"
 	"github.com/Kobayashi-classmate/Cairn/internal/auth"
 	"github.com/Kobayashi-classmate/Cairn/internal/config"
 	"github.com/Kobayashi-classmate/Cairn/internal/entry"
 	"github.com/Kobayashi-classmate/Cairn/internal/events"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
+	"github.com/Kobayashi-classmate/Cairn/internal/secset"
 )
 
 // entered is the answer to a visit of the entry path.
@@ -42,12 +46,30 @@ func (c *client) enter(path string) entered {
 	return entered{status: res.StatusCode, location: res.Header.Get("Location"), cookies: res.Cookies()}
 }
 
-// hidden checks that a request got the gate's plain 404: no JSON, nothing
-// that names the panel.
+// hidden checks that a request got the gate's answer of the default
+// style: nginx's 404, no JSON, nothing that names the panel, none of the
+// panel's headers and no cookie.
 func hidden(t *testing.T, what string, r reply) {
 	t.Helper()
-	if r.status != http.StatusNotFound || len(r.body) != 0 || strings.Contains(strings.ToLower(r.raw), "cairn") || strings.Contains(r.raw, "{") {
-		t.Fatalf("%s: %d %q", what, r.status, r.raw)
+	if r.status != http.StatusNotFound || len(r.body) != 0 || strings.Contains(strings.ToLower(r.raw), "cairn") || strings.Contains(r.raw, "{") ||
+		r.raw != entry.NginxNotFound || r.header.Get("Server") != "nginx" || r.header.Get("Set-Cookie") != "" {
+		t.Fatalf("%s: %d %q %v", what, r.status, r.raw, r.header)
+	}
+	for _, k := range api.SecurityHeaderNames {
+		if r.header.Get(k) != "" {
+			t.Fatalf("%s: the panel's %s: %v", what, k, r.header)
+		}
+	}
+}
+
+// panelHeaders checks that an answer past the gate has all of the
+// panel's security headers.
+func panelHeaders(t *testing.T, what string, r reply) {
+	t.Helper()
+	for _, k := range api.SecurityHeaderNames {
+		if r.header.Get(k) == "" {
+			t.Fatalf("%s: no %s: %v", what, k, r.header)
+		}
 	}
 }
 
@@ -70,7 +92,7 @@ func (e *env) entryEvents() func() []events.Event {
 }
 
 // With an entry path, the panel answers a browser only once it has been
-// there: everything else, the public metadata included, gets a plain 404.
+// there: everything else, the public metadata included, gets a 404.
 // API tokens pass without it.
 func TestEntryGateHidesThePanel(t *testing.T) {
 	e := newEnv(t)
@@ -418,5 +440,59 @@ func TestSignInRenewsTheEntryCookie(t *testing.T) {
 	plain.expect(plain.do("POST", "/api/v1/auth/login/mfa", map[string]any{"mfaToken": first.body["mfaToken"], "recoveryCode": codes[1]}), 200, "")
 	if plain.entrySet() != nil {
 		t.Fatalf("sign-in without an entry: %+v", plain.entrySet())
+	}
+}
+
+// The answer to whoever did not come through the entry is the security
+// setting security.unentered_response, followed from the next request on
+// without a restart; the answers past the gate keep the panel's headers
+// whatever it is. Plain HTTP to the panel's port gets nothing.
+func TestUnenteredAnswerFollowsTheSetting(t *testing.T) {
+	e := newEnv(t)
+	admin := e.setupAdmin("admin")
+	e.gate.Set("hiddenpanel7")
+	admin.enter("/hiddenpanel7")
+	anon := e.client()
+	hidden(t, "default", anon.do("GET", "/api/v1/meta", nil))
+	panelHeaders(t, "the administrator", admin.expect(admin.do("GET", "/api/v1/settings/security", nil), 200, ""))
+
+	set := func(style string) {
+		t.Helper()
+		admin.elevate("")
+		r := admin.expect(admin.do("PUT", "/api/v1/settings/security", map[string]any{"values": map[string]any{secset.UnenteredResponse: style}}), 200, "")
+		panelHeaders(t, "the change", r)
+	}
+	set(entry.StylePlain)
+	if r := anon.do("GET", "/api/v1/meta", nil); r.status != 404 || r.raw != entry.PlainNotFound || r.header.Get("Server") != "" ||
+		r.header.Get("Content-Security-Policy") != "" || r.header.Get("Strict-Transport-Security") != "" {
+		t.Fatalf("plain: %d %q %v", r.status, r.raw, r.header)
+	}
+	set(entry.StyleClose)
+	res, err := anon.hc.Get(e.srv.URL + "/api/v1/meta")
+	if err == nil {
+		_ = res.Body.Close()
+		t.Fatalf("close: answered %s", res.Status)
+	}
+	// The panel itself goes on as ever.
+	panelHeaders(t, "past the gate", admin.expect(admin.do("GET", "/api/v1/auth/me", nil), 200, ""))
+	admin.elevate("")
+	admin.expect(admin.do("PUT", "/api/v1/settings/security", map[string]any{"values": map[string]any{secset.UnenteredResponse: nil}}), 200, "")
+	hidden(t, "back to the default", anon.do("GET", "/api/v1/meta", nil))
+	// An option the setting does not have is refused.
+	admin.elevate("")
+	admin.expect(admin.do("PUT", "/api/v1/settings/security", map[string]any{"values": map[string]any{secset.UnenteredResponse: "apache"}}), 400, "settings.security_invalid")
+
+	// Plain HTTP to the TLS port: closed without a byte.
+	conn, err := net.Dial("tcp", e.srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\n\r\n")
+	got, err := io.ReadAll(conn)
+	var ne net.Error
+	if len(got) != 0 || (errors.As(err, &ne) && ne.Timeout()) {
+		t.Fatalf("plain HTTP: %q %v", got, err)
 	}
 }

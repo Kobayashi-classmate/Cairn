@@ -517,24 +517,41 @@ func checkCSRF(r *http.Request) error {
 	return nil
 }
 
-// SecurityHeaders sets headers for every response (API and UI).
+// SecurityHeaders sets the panel's security headers (SetSecurityHeaders)
+// on every response of next.
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Strict-Transport-Security", "max-age=31536000")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		h.Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "+
-				"connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		SetSecurityHeaders(w.Header())
 		next.ServeHTTP(w, r)
 	})
 }
 
-// Recover turns panics into a logged internal.error response.
+// SecurityHeaderNames lists the headers SetSecurityHeaders sets.
+var SecurityHeaderNames = []string{
+	"Strict-Transport-Security", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy",
+	"Cross-Origin-Opener-Policy", "Permissions-Policy", "Content-Security-Policy",
+}
+
+// SetSecurityHeaders sets the headers every answer of the panel (API and
+// UI) carries. cairn-web has the entry gate set them on the answers it
+// lets through (entry.Gate.SetHeaders): an answer to a request that has
+// not come through the entry must not have them.
+func SetSecurityHeaders(h http.Header) {
+	h.Set("Strict-Transport-Security", "max-age=31536000")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+	h.Set("Content-Security-Policy",
+		"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "+
+			"connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+}
+
+// Recover turns panics into a logged internal.error response. A panic
+// with http.ErrAbortHandler is how a handler drops its answer on purpose
+// (the entry gate's "close" answer over HTTP/2): it goes on to net/http,
+// which drops the connection or resets the stream and logs nothing.
 func Recover(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {

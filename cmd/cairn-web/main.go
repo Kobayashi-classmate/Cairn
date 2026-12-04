@@ -99,7 +99,7 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err := store.Migrate(ctx, db); err != nil {
 		return err
 	}
-	tlsHolder, err := tlsutil.NewHolder(tlsutil.Dir(cfg.Paths.DataDir), log)
+	tlsHolder, err := tlsutil.NewHolder(tlsutil.Dir(cfg.Paths.DataDir), tlsutil.AccessAddress(cfg.Server.Listen), log)
 	if err != nil {
 		return err
 	}
@@ -198,6 +198,12 @@ func run(cfgPath string, log *slog.Logger) error {
 		return err == nil && p.IsToken()
 	})
 	gate.SetHours(cfg.Security.EntryHours)
+	// Only what passes the gate, or knows the entry, carries the panel's
+	// headers; the rest gets the answer the security settings choose,
+	// read anew for every request.
+	gate.SetHeaders(api.SetSecurityHeaders)
+	gate.SetLogger(log)
+	gate.SetUnentered(func() string { return settings.Security().String(secset.UnenteredResponse) })
 	gate.SetBasic(entry.Basic{User: cfg.Security.BasicAuthUser, Hash: cfg.Security.BasicAuthHash})
 	go gate.Watch(ctx, cfgPath, 2*time.Second, log)
 	router := api.NewRouter(authenticate, log)
@@ -250,13 +256,20 @@ func run(cfgPath string, log *slog.Logger) error {
 	}))
 
 	srv := &http.Server{
-		Addr:              cfg.Server.Listen,
-		Handler:           api.SecurityHeaders(api.Recover(log, gate.Handler(mux))),
+		Addr: cfg.Server.Listen,
+		// The gate first, so that an answer to a request that has not
+		// come through the entry has nothing of the panel's: it sets the
+		// security headers itself on the others.
+		Handler:           api.Recover(log, gate.Handler(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ConnContext:       api.ConnContext,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: tlsHolder.GetCertificate},
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		// "OPTIONS *" goes to the gate like every other request, not to
+		// net/http's own answer (200, no body), which a Go server alone
+		// gives.
+		DisableGeneralOptionsHandler: true,
 	}
 
 	go purgeSessions(ctx, db, settings.Lifetimes, log)
@@ -273,8 +286,15 @@ func run(cfgPath string, log *slog.Logger) error {
 		_ = srv.Shutdown(shutdown)
 	}()
 
+	// As ListenAndServeTLS, but a connection that does not start with a
+	// TLS handshake (plain HTTP to this port) is closed without net/http's
+	// own 400.
+	ln, err := net.Listen("tcp", cfg.Server.Listen)
+	if err != nil {
+		return err
+	}
 	log.Info("cairn-web listening", "addr", cfg.Server.Listen, "version", buildinfo.Version)
-	err = srv.ListenAndServeTLS("", "")
+	err = srv.ServeTLS(tlsutil.HandshakeOnly(ln), "", "")
 	if errors.Is(err, http.ErrServerClosed) {
 		<-stopped
 		return nil

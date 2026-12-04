@@ -822,7 +822,7 @@ func (m *Module) regenerateSelfSigned(w http.ResponseWriter, r *http.Request) er
 	if err := api.DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	name, err := tlsutil.CleanName(req.Name)
+	name, err := tlsutil.CheckName(req.Name)
 	if err != nil {
 		return nameError(err)
 	}

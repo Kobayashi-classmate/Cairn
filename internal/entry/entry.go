@@ -4,9 +4,11 @@
 // in the configuration). With an entry set, cairn-web answers a browser only
 // once it has opened https://<panel>/<entry>: that address gives it the entry
 // cookie and sends it on to the panel. Every other request without the
-// cookie gets a plain 404 that says nothing about what answers, the API's
+// cookie gets an answer that says nothing about what answers, the API's
 // metadata and the web UI's files included, so that a scanner that finds the
-// port cannot tell it is a panel. Scripts with an API token need no cookie.
+// port cannot tell it is a panel: by default the 404 of an nginx with no
+// site, without any of the panel's headers (see Unentered and
+// SetUnentered). Scripts with an API token need no cookie.
 //
 // The cookie is a MAC over the entry and the time it was issued, under a key
 // derived from the installation's master key: changing the entry makes every
@@ -18,8 +20,8 @@
 // Behind the entry, HTTP Basic Auth can ask a browser for a user name and
 // password before the panel's own sign-in (security.basic_auth_user and
 // basic_auth_hash; see SetBasic). Only a browser past the entry is asked:
-// one without its cookie still gets the plain 404, never a 401 that would
-// give the panel away. Once a browser's credentials were right, it gets a
+// one without its cookie still gets the unentered answer, never a 401 that
+// would give the panel away. Once a browser's credentials were right, it gets a
 // cookie of its own, a MAC over the user name and the password's hash
 // (which changes with every new password) and the time it was issued,
 // that lets it in for the entry's hours without the password being
@@ -39,6 +41,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -108,6 +111,14 @@ type Gate struct {
 	check BasicCheck
 	// gen counts the changes of path, hours and basic (see Watch).
 	gen uint64
+	// headers sets the panel's own headers on an answer to a request the
+	// gate lets through (or answers knowing the entry: its redirect, the
+	// Basic Auth 401); style says how to answer the others (Unentered).
+	// Either may be nil: no headers, the default style.
+	headers func(http.Header)
+	style   func() string
+	// log hears of a panic in the gate (SetLogger; nil: slog's default).
+	log *slog.Logger
 }
 
 // state is what the gate checks a request against.
@@ -194,6 +205,70 @@ func (g *Gate) SetBasicCheck(c BasicCheck) {
 	g.check = c
 }
 
+// SetHeaders sets what puts the panel's own headers (its security
+// headers) on the answers that pass the gate, the entry's redirect and
+// Basic Auth's 401 included. The unentered answer never gets them: they
+// would tell the panel apart from whatever it pretends to be.
+func (g *Gate) SetHeaders(f func(http.Header)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.headers = f
+}
+
+// SetUnentered sets what tells the style of the answer to a request that
+// did not come through the entry (StyleNginx, StylePlain, StyleClose; see
+// Unentered). It is asked on every such request, so that a change of the
+// setting applies to the next one. Until it is set, and for a value it
+// does not know, the answer is StyleNginx.
+func (g *Gate) SetUnentered(f func() string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.style = f
+}
+
+// SetLogger sets where a panic in the gate is logged.
+func (g *Gate) SetLogger(log *slog.Logger) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.log = log
+}
+
+// answers is what the gate answers with besides the panel.
+type answers struct {
+	headers func(http.Header)
+	style   func() string
+	log     *slog.Logger
+}
+
+func (g *Gate) answers() answers {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return answers{headers: g.headers, style: g.style, log: g.log}
+}
+
+func (a answers) logger() *slog.Logger {
+	if a.log != nil {
+		return a.log
+	}
+	return slog.Default()
+}
+
+// panel puts the panel's headers on an answer.
+func (a answers) panel(w http.ResponseWriter) {
+	if a.headers != nil {
+		a.headers(w.Header())
+	}
+}
+
+// unentered answers a request that did not come through the entry.
+func (a answers) unentered(w http.ResponseWriter, r *http.Request) {
+	style := StyleNginx
+	if a.style != nil {
+		style = a.style()
+	}
+	Unentered(w, r, style)
+}
+
 func (g *Gate) setLocked(path string, hours int) {
 	g.path, g.sum, g.hours = path, sha256.Sum256([]byte(path)), hours
 	g.gen++
@@ -230,53 +305,99 @@ func (g *Gate) setIfUnchanged(gen uint64, path string, hours int, basic Basic) b
 }
 
 // Handler puts the gate in front of next: the entry first, then Basic
-// Auth.
+// Auth. It is meant to be the outermost handler but for the recovery from
+// panics: the panel's headers (SetHeaders) go only on the answers it lets
+// through and on those that only whoever knows the entry sees.
 func (g *Gate) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st, _ := g.current()
-		// An API token is looked up once at most: both checks take it.
-		var looked, valid bool
-		token := func() bool {
-			if !looked {
-				looked = true
-				valid = strings.HasPrefix(r.URL.Path, "/api/") && isBearer(r) && g.tokenOK != nil && g.tokenOK(r)
-			}
-			return valid
-		}
-		if st.path != "" {
-			if isEntry(r.URL.Path, st.sum) {
-				g.enter(w, r, st)
-				return
-			}
-			// The cookie is not renewed on the way: it lets its browser
-			// in for the configured hours from when the entry (or a
-			// sign-in, see Renew) gave it, however busy the browser is
-			// meanwhile.
-			if !g.cookieValid(r, st) {
-				if token() {
-					next.ServeHTTP(w, r)
-					return
-				}
-				NotFound(w)
-				return
-			}
-		}
-		if g.basicPasses(w, r, st, token) {
+		ans := g.answers()
+		switch g.decide(w, r, st, ans) {
+		case toEntry:
+			g.enter(w, r, st, ans)
+		case toPanel:
+			ans.panel(w)
 			next.ServeHTTP(w, r)
-			return
+		case toBasic:
+			// Whoever sees Basic Auth's 401 knows the entry.
+			ans.panel(w)
+			Unauthorized(w)
+		default:
+			ans.unentered(w, r)
 		}
-		Unauthorized(w)
 	})
 }
 
-// enter answers a request for the entry path.
-func (g *Gate) enter(w http.ResponseWriter, r *http.Request, st state) {
+// What the gate does with a request (decide).
+type verdict int
+
+const (
+	toUnentered verdict = iota
+	toEntry
+	toPanel
+	toBasic
+)
+
+// decide tells what to do with a request: the entry first, then Basic
+// Auth. A panic in it (in the token's check, say) is no reason to answer
+// a stranger with the panel's error: it is logged with its stack and the
+// request gets the unentered answer, whatever had been put in w's headers
+// meanwhile taken away. A panic once the request went on to the panel is
+// Recover's, outside the gate, as before.
+func (g *Gate) decide(w http.ResponseWriter, r *http.Request, st state, ans answers) (v verdict) {
+	defer func() {
+		p := recover()
+		if p == nil {
+			return
+		}
+		// Never the path: it may be the entry, or a guess at it.
+		ans.logger().Error("panic in the entry gate; the request gets the unentered answer",
+			"panic", p, "stack", string(debug.Stack()))
+		clear(w.Header())
+		v = toUnentered
+	}()
+	// An API token is looked up once at most: both checks take it.
+	var looked, valid bool
+	token := func() bool {
+		if !looked {
+			looked = true
+			valid = strings.HasPrefix(r.URL.Path, "/api/") && isBearer(r) && g.tokenOK != nil && g.tokenOK(r)
+		}
+		return valid
+	}
+	if st.path != "" {
+		if isEntry(r.URL.Path, st.sum) {
+			return toEntry
+		}
+		// The cookie is not renewed on the way: it lets its browser in
+		// for the configured hours from when the entry (or a sign-in,
+		// see Renew) gave it, however busy the browser is meanwhile.
+		if !g.cookieValid(r, st) {
+			if token() {
+				return toPanel
+			}
+			return toUnentered
+		}
+	}
+	// Past the entry, or there is none.
+	if g.basicPasses(w, r, st, token) {
+		return toPanel
+	}
+	return toBasic
+}
+
+// enter answers a request for the entry path. Its redirect carries the
+// panel's headers, as it always did: only whoever knows the entry gets it,
+// and the browser learns Strict-Transport-Security from it first.
+func (g *Gate) enter(w http.ResponseWriter, r *http.Request, st state, ans answers) {
 	// Only a page load: no other method, and no WebSocket handshake, which
-	// no browser makes to a page's address.
+	// no browser makes to a page's address. Anything else at the entry is
+	// answered as on every other path.
 	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("Upgrade") != "" {
-		NotFound(w)
+		ans.unentered(w, r)
 		return
 	}
+	ans.panel(w)
 	g.grant(w, st)
 	// The query goes along: the setup link is /<entry>?token=..., and the
 	// web UI takes the token from the address it lands on. "/?..." stays
@@ -348,16 +469,6 @@ func isEntry(p string, sum [sha256.Size]byte) bool {
 	p = strings.TrimSuffix(strings.TrimPrefix(p, "/"), "/")
 	got := sha256.Sum256([]byte(p))
 	return subtle.ConstantTimeCompare(got[:], sum[:]) == 1
-}
-
-// NotFound is the answer to everyone who has not come through the entry:
-// the shortest 404 there is, the same for every path and method.
-func NotFound(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusNotFound)
-	_, _ = io.WriteString(w, "404 page not found\n")
 }
 
 // Unauthorized is the answer to a browser past the entry that has not

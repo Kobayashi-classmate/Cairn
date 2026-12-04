@@ -59,6 +59,7 @@ import (
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/users"
 	"github.com/Kobayashi-classmate/Cairn/internal/notify"
 	"github.com/Kobayashi-classmate/Cairn/internal/secrets"
+	"github.com/Kobayashi-classmate/Cairn/internal/secset"
 	"github.com/Kobayashi-classmate/Cairn/internal/store"
 	"github.com/Kobayashi-classmate/Cairn/internal/tlsutil"
 )
@@ -276,7 +277,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	router.SetStepUpRequired(settings.StepUpRequired)
 	registry := module.NewRegistry(db)
 	coreLog := &syncBuffer{}
-	tlsHolder, err := tlsutil.NewHolder(tlsutil.Dir(dataDir), log)
+	tlsHolder, err := tlsutil.NewHolder(tlsutil.Dir(dataDir), "", log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +299,8 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	coreMod := &core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry,
 		Entry: gate}
 	gate.SetBasicCheck(coreMod.CheckBasic)
+	gate.SetHeaders(api.SetSecurityHeaders)
+	gate.SetUnentered(func() string { return settings.Security().String(secset.UnenteredResponse) })
 	registry.Add(
 		coreMod,
 		&system.Module{Metrics: metrics.NewCollector(time.Second, 10, log)},
@@ -328,8 +331,10 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	registry.Mount(router)
 	router.Handle("GET /api/v1/openapi.json", router.ServeOpenAPI("Cairn API", "test"),
 		api.Require(authz.Self), api.Doc("meta", "This OpenAPI document"))
-	srv := httptest.NewUnstartedServer(api.SecurityHeaders(api.Recover(log, gate.Handler(router))))
+	srv := httptest.NewUnstartedServer(api.Recover(log, gate.Handler(router)))
 	srv.Config.ConnContext = api.ConnContext
+	srv.Config.DisableGeneralOptionsHandler = true
+	srv.Listener = tlsutil.HandshakeOnly(srv.Listener)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, db: db, helper: h, router: router, notifier: notifier, bus: bus, cloud: cloudMod, software: softwareMod, certs: certsMod, tls: tlsHolder, sites: sitesMod,
@@ -411,6 +416,7 @@ type reply struct {
 	status int
 	body   map[string]any
 	raw    string
+	header http.Header
 }
 
 func (r reply) code() string {
@@ -452,7 +458,7 @@ func (c *client) do(method, path string, body any, headers ...string) reply {
 	}
 	defer res.Body.Close()
 	c.set = res.Cookies()
-	out := reply{status: res.StatusCode, body: map[string]any{}}
+	out := reply{status: res.StatusCode, body: map[string]any{}, header: res.Header}
 	data, _ := io.ReadAll(res.Body)
 	out.raw = string(data)
 	if len(data) > 0 {

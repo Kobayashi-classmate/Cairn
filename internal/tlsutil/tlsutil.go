@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package tlsutil provides the panel's first certificate: a self-signed
-// ECDSA P-256 certificate covering the host name and local addresses. It is
-// replaced once the administrator configures an ACME certificate.
+// ECDSA P-256 certificate for the name the administrator gave it or the
+// host name. It is replaced once the administrator configures an ACME
+// certificate.
 //
 // The self-signed certificate names nothing but its host (or the name the
 // administrator gave it), like a distribution's default "snakeoil"
@@ -65,13 +66,17 @@ const MaxNameLength = 64
 func Dir(dataDir string) string { return filepath.Join(dataDir, "tls") }
 
 // NameError says why a name for the self-signed certificate is refused.
-// Rule is "max_length" (longer than MaxNameLength) or "printable" (a
-// control or format character, or not UTF-8).
+// Rule is "max_length" (longer than MaxNameLength), "printable" (a
+// control or format character, or not UTF-8) or "cert_name" (neither an
+// IP address nor a host name: CheckName).
 type NameError struct{ Rule string }
 
 func (e *NameError) Error() string {
-	if e.Rule == "max_length" {
+	switch e.Rule {
+	case "max_length":
 		return fmt.Sprintf("the certificate name is longer than %d characters", MaxNameLength)
+	case "cert_name":
+		return "the certificate name must be an IP address or a host name"
 	}
 	return "the certificate name may contain only printable characters"
 }
@@ -95,6 +100,65 @@ func CleanName(name string) (string, error) {
 	return name, nil
 }
 
+// CheckName is CleanName for a name an administrator gives the self-signed
+// certificate: besides, it must be an IP address or a host name (RFC 1123
+// labels), the one name the certificate covers. Anything else ("My
+// server", "my_host") would make a certificate no client can match
+// against any address, trusted or not.
+func CheckName(name string) (string, error) {
+	name, err := CleanName(name)
+	if err != nil {
+		return "", err
+	}
+	if name != "" && !Covers(name) {
+		return "", &NameError{Rule: "cert_name"}
+	}
+	return name, nil
+}
+
+// Covers reports whether a certificate can cover name: an IP address or a
+// host name (in any case).
+func Covers(name string) bool {
+	return net.ParseIP(name) != nil || isHostName(strings.ToLower(name))
+}
+
+// AccessAddress is the address the panel is reached at as far as its
+// listening address tells (server.listen): its host when it is one IP
+// address other than the loopback or the unspecified one, "" otherwise.
+// The self-signed certificate falls back to it when the host name cannot
+// be a certificate's name.
+func AccessAddress(listen string) string {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return ""
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
+		return ""
+	}
+	return ip.String()
+}
+
+// defaultName is what a certificate the administrator gave no name is
+// named: the host name, or fallback (the access address, see
+// AccessAddress) when the host name cannot be a certificate's name
+// ("my_host"). With neither, the host name stays, a certificate that
+// covers no name, and log hears of it.
+func defaultName(fallback string, log *slog.Logger) string {
+	host := HostName()
+	if Covers(host) {
+		return host
+	}
+	if fallback != "" {
+		return fallback
+	}
+	if log != nil {
+		log.Warn("the host name is not a valid DNS name and the panel's address is not known: the self-signed certificate covers no name; regenerate it with the address the panel is opened at",
+			"host", host)
+	}
+	return host
+}
+
 // StoredName returns the name the administrator gave the self-signed
 // certificate in dir, "" when there is none or the file does not hold a
 // valid one (the host name is used then).
@@ -110,34 +174,39 @@ func StoredName(dir string) string {
 	return name
 }
 
+// osHostname is os.Hostname, replaced by tests.
+var osHostname = os.Hostname
+
 // HostName is what the self-signed certificate is named after when the
 // administrator chose no name: the system's host name, or "localhost".
 func HostName() string {
-	if h, err := os.Hostname(); err == nil && h != "" {
+	if h, err := osHostname(); err == nil && h != "" {
 		return h
 	}
 	return "localhost"
 }
 
 // EnsureSelfSigned returns cert and key paths inside dir, generating a new
-// self-signed pair when either file is missing. A pair already there is
-// kept whatever it says: an upgrade never makes browsers warn again.
-func EnsureSelfSigned(dir string) (certFile, keyFile string, err error) {
+// self-signed pair when either file is missing (with the stored name, or
+// as defaultName says with fallback). A pair already there is kept
+// whatever it says: an upgrade never makes browsers warn again.
+func EnsureSelfSigned(dir, fallback string, log *slog.Logger) (certFile, keyFile string, err error) {
 	certFile, keyFile = selfSignedFiles(dir)
 	if exists(certFile) && exists(keyFile) {
 		return certFile, keyFile, nil
 	}
-	if _, err := newSelfSigned(dir, StoredName(dir)); err != nil {
+	if _, err := newSelfSigned(dir, StoredName(dir), fallback, log); err != nil {
 		return "", "", err
 	}
 	return certFile, keyFile, nil
 }
 
 // RegenerateSelfSigned makes a new self-signed pair in dir named name (""
-// for the host name) and keeps the name for the pairs made later on their
-// own. The name is checked as CleanName does.
-func RegenerateSelfSigned(dir, name string) (*x509.Certificate, error) {
-	name, err := CleanName(name)
+// for the host name, or fallback: see defaultName) and keeps the name for
+// the pairs made later on their own. The name is checked as CheckName
+// does.
+func RegenerateSelfSigned(dir, name, fallback string, log *slog.Logger) (*x509.Certificate, error) {
+	name, err := CheckName(name)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +222,7 @@ func RegenerateSelfSigned(dir, name string) (*x509.Certificate, error) {
 	} else if err := writeAtomic(filepath.Join(dir, NameFile), []byte(name+"\n"), 0o600); err != nil {
 		return nil, err
 	}
-	return newSelfSigned(dir, name)
+	return newSelfSigned(dir, name, fallback, log)
 }
 
 func selfSignedFiles(dir string) (certFile, keyFile string) {
@@ -161,15 +230,19 @@ func selfSignedFiles(dir string) (certFile, keyFile string) {
 }
 
 // newSelfSigned makes a new self-signed pair in dir, over the old one: its
-// subject is the common name alone, name or the host name. The names it
-// covers are localhost, the host name and the loopback addresses, and name
-// itself when it is a host name or an IP address: a browser matches the
-// address it opened against those alone, never against the common name,
-// so an administrator who trusts the certificate can open the panel by
-// that name without a warning. The machine's other addresses stay out:
-// anyone who connects reads the certificate, and the internal addresses
-// of the server are none of their business.
-func newSelfSigned(dir, name string) (*x509.Certificate, error) {
+// subject is the common name alone, name or the host name. The only name
+// it covers (its subject alternative name) is that same name, when it is
+// a host name or an IP address: a browser matches the address it opened
+// against those alone, never against the common name, so an
+// administrator who trusts the certificate can open the panel by that
+// name without a warning. Nothing else goes in: anyone who connects reads
+// the certificate, and neither the server's other names and addresses
+// nor a fixed set of names (localhost, the loopback addresses, as earlier
+// versions had) are their business; the fixed set would tell this panel's
+// certificates apart. Nothing on this machine needs them either: the
+// update's health check does not verify the certificate it gets over the
+// loopback (internal/helper: panelProbe).
+func newSelfSigned(dir, name, fallback string, log *slog.Logger) (*x509.Certificate, error) {
 	certFile, keyFile := selfSignedFiles(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -182,10 +255,9 @@ func newSelfSigned(dir, name string) (*x509.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	host := HostName()
 	cn := name
 	if cn == "" {
-		cn = host
+		cn = defaultName(fallback, log)
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
@@ -195,13 +267,8 @@ func newSelfSigned(dir, name string) (*x509.Certificate, error) {
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              []string{"localhost"},
-		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
 	}
-	if host != "localhost" {
-		tmpl.DNSNames = append(tmpl.DNSNames, host)
-	}
-	addSAN(tmpl, name)
+	addSAN(tmpl, cn)
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		return nil, err
@@ -224,10 +291,10 @@ func newSelfSigned(dir, name string) (*x509.Certificate, error) {
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// addSAN adds the name the administrator chose to the certificate's
-// subject alternative names when it is an IP address or a host name (RFC
-// 1123 labels, put in lower case) that is not there yet. Anything else
-// ("My server") stays in the common name alone.
+// addSAN adds the certificate's name to its subject alternative names
+// when it is an IP address or a host name (RFC 1123 labels, put in lower
+// case) that is not there yet. Anything else ("My server") stays in the
+// common name alone.
 func addSAN(tmpl *x509.Certificate, n string) {
 	if ip := net.ParseIP(n); ip != nil {
 		for _, have := range tmpl.IPAddresses {
@@ -324,6 +391,8 @@ func writeAndClose(f *os.File, data []byte, mode os.FileMode) error {
 // restart.
 type Holder struct {
 	dir               string
+	fallback          string
+	log               *slog.Logger
 	selfCert, selfKey string
 	mu                sync.Mutex
 	cert              *tls.Certificate
@@ -341,12 +410,16 @@ type Holder struct {
 // instead, and the browser's warning leads to the panel, where another
 // certificate can be set. A self-signed pair that does not load is made
 // anew, with the name the administrator gave it.
-func NewHolder(dir string, log *slog.Logger) (*Holder, error) {
-	certFile, keyFile, err := EnsureSelfSigned(dir)
+//
+// fallback is the panel's access address, if known (AccessAddress): the
+// self-signed certificates made without a name are named after it when
+// the host name cannot be a certificate's name.
+func NewHolder(dir, fallback string, log *slog.Logger) (*Holder, error) {
+	certFile, keyFile, err := EnsureSelfSigned(dir, fallback, log)
 	if err != nil {
 		return nil, err
 	}
-	h := &Holder{dir: dir, selfCert: certFile, selfKey: keyFile, CheckEvery: 5 * time.Second}
+	h := &Holder{dir: dir, fallback: fallback, log: log, selfCert: certFile, selfKey: keyFile, CheckEvery: 5 * time.Second}
 	err = h.Reload()
 	if err == nil {
 		return h, nil
@@ -359,7 +432,7 @@ func NewHolder(dir string, log *slog.Logger) (*Holder, error) {
 		}
 	}
 	log.Warn("the panel's self-signed certificate does not load; a new one is made", "dir", dir, "err", err)
-	if _, err := newSelfSigned(dir, StoredName(dir)); err != nil {
+	if _, err := newSelfSigned(dir, StoredName(dir), fallback, log); err != nil {
 		return nil, err
 	}
 	if err := h.loadSelfSigned(); err != nil {
@@ -425,18 +498,18 @@ var ErrDeployed = errors.New("the panel serves a deployed certificate, not its s
 // RegenerateSelfSigned makes a new self-signed certificate named name (""
 // for the host name), keeps the name for the ones made later on their own,
 // and serves it at once. It refuses with ErrDeployed while a deployed
-// certificate is in place, and with a *NameError for a name CleanName
+// certificate is in place, and with a *NameError for a name CheckName
 // refuses.
 func (h *Holder) RegenerateSelfSigned(name string) (*x509.Certificate, error) {
 	h.regen.Lock()
 	defer h.regen.Unlock()
-	if _, err := CleanName(name); err != nil {
+	if _, err := CheckName(name); err != nil {
 		return nil, err
 	}
 	if !h.ServesSelfSigned() {
 		return nil, ErrDeployed
 	}
-	cert, err := RegenerateSelfSigned(h.dir, name)
+	cert, err := RegenerateSelfSigned(h.dir, name, h.fallback, h.log)
 	if err != nil {
 		return nil, err
 	}

@@ -530,6 +530,9 @@ func (c *cli) nameError(err error) error {
 	if ne.Rule == "max_length" {
 		return errors.New(c.t("cli.reset_panel_cert.name_too_long", map[string]any{"Max": tlsutil.MaxNameLength}))
 	}
+	if ne.Rule == "cert_name" {
+		return errors.New(c.t("cli.reset_panel_cert.name_host", nil))
+	}
 	return errors.New(c.t("cli.reset_panel_cert.name_printable", nil))
 }
 
@@ -552,7 +555,7 @@ func colonHex(sum []byte) string {
 func (c *cli) resetPanelCert(name string, renew bool) error {
 	if renew {
 		var err error
-		if name, err = tlsutil.CleanName(name); err != nil {
+		if name, err = tlsutil.CheckName(name); err != nil {
 			return c.nameError(err)
 		}
 	}
@@ -591,7 +594,7 @@ func (c *cli) resetPanelCert(name string, renew bool) error {
 		fmt.Println(c.t("cli.reset_panel_cert.done", nil))
 		return nil
 	}
-	cert, err := tlsutil.RegenerateSelfSigned(tlsutil.Dir(c.cfg.Paths.DataDir), name)
+	cert, err := tlsutil.RegenerateSelfSigned(tlsutil.Dir(c.cfg.Paths.DataDir), name, tlsutil.AccessAddress(c.cfg.Server.Listen), nil)
 	if err != nil {
 		return err
 	}

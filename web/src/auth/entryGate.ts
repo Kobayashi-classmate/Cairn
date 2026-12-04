@@ -3,9 +3,12 @@
 // The panel's secret entry address, from the page's side. A browser keeps
 // access through it for a set number of hours; once that has run out (or
 // the address was changed), the server answers every request of this page
-// with a plain 404, the API's included. The API client recognizes that
-// answer (isEntryGateAnswer); this module turns it into one full-page
-// message (App.vue) instead of errors all over the page. The address itself
+// with its 404 for strangers, the API's included: nginx's 404 page, or Go's
+// 404 text (the setting security.unentered_response). The API client
+// recognizes that answer (isEntryGateAnswer); this module turns it into one
+// full-page message (App.vue) instead of errors all over the page. With
+// the setting's third style, "close", the server answers nothing at all,
+// and the page sees network errors it cannot tell from an outage. The address itself
 // is never kept in the browser: the user opens it from where they saved it.
 //
 // Behind the entry address, the panel's Basic Auth answers a browser whose

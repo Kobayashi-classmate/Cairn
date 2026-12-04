@@ -64,6 +64,7 @@
       "custom_fields": "Only the custom CA takes a directory URL and a root certificate.",
       "pair": "{field}: enter both values or neither.",
       "printable": "{field} may contain only printable characters.",
+      "cert_name": "{field} must be an IP address or a host name (letters, digits and hyphens between dots).",
       "max": "{field} is too long.",
       "size": "{field} is too large.",
       "command": "{field} must be one line without control characters.",

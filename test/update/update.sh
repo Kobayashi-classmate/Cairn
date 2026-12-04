@@ -72,7 +72,7 @@ port=$(sed -n 's/^listen = "0.0.0.0:\([0-9]*\)"/\1/p' /etc/cairn/config.toml)
 base="https://127.0.0.1:${port}"
 # 0.1.0 is a first install: it hides the panel behind a secret entry path,
 # and the updates keep the configuration, so the path too. A request
-# without the cookie the path sets gets a plain 404 (enough for the wait in
+# without the cookie the path sets gets a 404 (enough for the wait in
 # start, which only needs an answer); api passes the gate first.
 entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/config.toml)
 [ -n "$entry" ] || fail "no entry path in the configuration of a first install"

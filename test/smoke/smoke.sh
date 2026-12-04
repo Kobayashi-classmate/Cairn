@@ -81,15 +81,26 @@ grep -q "root helper reachable" /tmp/web.log || fail "web could not reach the he
 step "helper (root) and web (cairn) running, socket handshake ok"
 
 jar=/tmp/jar
-# Without the entry path's cookie the panel is a plain 404 that does not
-# give itself away (the wait loop above only needs an answer); the path
+# Without the entry path's cookie the panel answers as an nginx with no
+# site does, a 404 that does not give itself away and has none of the
+# panel's headers (the wait loop above only needs an answer); the path
 # answers 303 to "/", keeps the query (the setup link's token) and sets the
 # cookie, HttpOnly and Secure, for 12 hours.
 for p in / /api/v1/meta /login; do
-	code=$(curl -sk -o /tmp/gate.body -w '%{http_code}' "$base$p")
+	code=$(curl -sk -D /tmp/gate.h -o /tmp/gate.body -w '%{http_code}' "$base$p")
 	[ "$code" = 404 ] || fail "$p without the entry cookie returned $code"
 	if grep_q -i cairn /tmp/gate.body; then fail "the 404 for $p names the panel: $(head -c 200 /tmp/gate.body)"; fi
+	grep_q '<hr><center>nginx</center>' /tmp/gate.body || fail "the 404 for $p is not nginx's: $(head -c 200 /tmp/gate.body)"
+	if tr -d '\r' </tmp/gate.h | grep_q -iE '^(content-security-policy|strict-transport-security|set-cookie):'; then
+		fail "the 404 for $p has the panel's headers: $(cat /tmp/gate.h)"
+	fi
 done
+# Plain HTTP to the TLS port: closed without a byte (curl: "Empty reply
+# from server"), not net/http's own 400.
+rc=0
+rm -f /tmp/gate.body
+curl -s -m 10 -o /tmp/gate.body "http://127.0.0.1:$port/" || rc=$?
+[ "$rc" = 52 ] && [ ! -s /tmp/gate.body ] || fail "plain HTTP to the panel's port: rc $rc, $(head -c 200 /tmp/gate.body)"
 loc=$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$entry?token=probe")
 [ "$loc" = "303 $base/?token=probe" ] || fail "the entry path with a query answered '$loc'"
 loc=$(curl -sk -c "$jar" -b "$jar" -D /tmp/gate.h -o /dev/null -w '%{http_code} %{redirect_url}' "$base/$entry")
@@ -98,7 +109,7 @@ grep -q '#HttpOnly_127.0.0.1.*TRUE.*__Host-cairn_entry' "$jar" || fail "entry co
 # set_entry HEADERS: the entry cookie an answer set (curl -D), if any.
 set_entry() { tr -d '\r' <"$1" | grep -i '^set-cookie: *__Host-cairn_entry=' || true; }
 set_entry /tmp/gate.h | grep_q -i 'Max-Age=43200' || fail "the entry cookie does not last 12 hours: $(set_entry /tmp/gate.h)"
-step "without the entry cookie: 404 that does not name the panel; the entry path sets the cookie (303)"
+step "without the entry cookie: nginx's 404, none of the panel's headers; plain HTTP closed without a byte; the entry path sets the cookie (303)"
 # enter gives a jar the entry cookie: once, and again after the jar was
 # removed for a new sign-in; without an entry it does nothing.
 enter() {

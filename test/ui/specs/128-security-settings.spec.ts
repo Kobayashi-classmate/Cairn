@@ -8,8 +8,10 @@
 // value out of range refused by the page before any request, at its
 // field; an idle timeout longer than the longest sign-in refused by the
 // server, at both fields, and accepted once both change in one save; one
-// setting and then the whole group reset to the defaults. Every setting
-// is put back as it was, also after a failure.
+// setting and then the whole group reset to the defaults. The access
+// group shows the answer without the entry address (nginx by default)
+// with its three choices; nothing is saved there. Every setting is put
+// back as it was, also after a failure.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ApiSession, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
 
@@ -17,6 +19,7 @@ const lang: Lang = 'en'
 const IDLE = 'security.session_idle'
 const ABSOLUTE = 'security.session_absolute'
 const STEP_UP = 'security.step_up_window'
+const UNENTERED = 'security.unentered_response'
 
 interface Item {
   key: string
@@ -58,10 +61,10 @@ test.afterAll(async () => {
 
 const label = (name: string) => t(lang, `settings.security.items.${name}.label`)
 
-function groupCard(page: Page): Locator {
+function groupCard(page: Page, group = 'sessions'): Locator {
   return page
     .locator('section')
-    .filter({ has: page.getByRole('heading', { name: t(lang, 'settings.security.groups.sessions'), exact: true }) })
+    .filter({ has: page.getByRole('heading', { name: t(lang, `settings.security.groups.${group}`), exact: true }) })
 }
 
 function row(card: Locator, key: string): Locator {
@@ -69,9 +72,9 @@ function row(card: Locator, key: string): Locator {
 }
 
 // Opens the group's form and returns it with its fields.
-async function openForm(page: Page, card: Locator) {
+async function openForm(page: Page, card: Locator, group = 'sessions') {
   await card.getByRole('button', { name: t(lang, 'settings.security.change'), exact: true }).click()
-  const sheet = page.getByRole('dialog', { name: t(lang, 'settings.security.groups.sessions') })
+  const sheet = page.getByRole('dialog', { name: t(lang, `settings.security.groups.${group}`) })
   await expect(sheet).toBeVisible()
   return sheet
 }
@@ -197,5 +200,31 @@ test('security settings: defaults shown, changed in the group form, refused at t
   await s.close()
   await page.screenshot({ path: shot('128-security-reset'), fullPage: true })
 
+  expect(errors).toEqual([])
+})
+
+test('security settings: the answer without the entry address offers its three choices', async ({ page }) => {
+  const errors = watchErrors(page)
+  await prefer(page, { lang })
+  await signIn(page, lang)
+  await page.goto('/settings/security')
+  const card = groupCard(page, 'access')
+  await expect(card).toBeVisible()
+  const r = row(card, UNENTERED)
+  const option = (o: string) => t(lang, `settings.security.items.unentered_response.options.${o}`)
+  await expect(r.getByRole('heading', { name: label('unentered_response'), exact: true })).toBeVisible()
+  await expect(r.getByText(option('nginx'), { exact: true }).first()).toBeVisible()
+
+  const sheet = await openForm(page, card, 'access')
+  await sheet.getByRole('combobox', { name: label('unentered_response'), exact: true }).click()
+  await expect(page.getByRole('option')).toHaveCount(3)
+  for (const o of ['nginx', 'plain', 'close']) {
+    await expect(page.getByRole('option', { name: option(o), exact: true })).toBeVisible()
+  }
+  await page.screenshot({ path: shot('128-security-unentered'), fullPage: true })
+  // Nothing saved: the list of choices, then the form, closed.
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
   expect(errors).toEqual([])
 })

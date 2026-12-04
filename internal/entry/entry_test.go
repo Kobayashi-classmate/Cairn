@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,10 +54,19 @@ func sent(value string) *http.Cookie {
 	return &http.Cookie{Name: CookieName, Value: value, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}
 }
 
+// isHidden checks the unentered answer of the default style through a
+// writer that cannot be taken over (as over HTTP/2): nginx's 404 and its
+// headers, nothing else (no cookie, none of the panel's headers).
 func isHidden(w *httptest.ResponseRecorder) bool {
-	body := w.Body.String()
-	return w.Code == http.StatusNotFound && body == "404 page not found\n" &&
-		strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") && w.Header().Get("Set-Cookie") == ""
+	h := w.Header()
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return w.Code == http.StatusNotFound && w.Body.String() == realNginxBody() &&
+		slices.Equal(keys, []string{"Content-Length", "Content-Type", "Date", "Server"}) &&
+		h.Get("Server") == "nginx" && h.Get("Content-Type") == "text/html" && h.Get("Content-Length") == "146"
 }
 
 func TestNoEntryLetsEverythingThrough(t *testing.T) {

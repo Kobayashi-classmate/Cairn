@@ -99,8 +99,8 @@ const renewError = ref<string | null>(null)
 
 async function openRenew() {
   renewOpen.value = true
-  // The certificate covers only localhost, the host name and the name
-  // given here: offer the address this browser opened the panel at
+  // The certificate covers only the name given here (an IP address or a
+  // host name): offer the address this browser opened the panel at
   // ("[::1]" without its brackets) unless a name was chosen before.
   renewName.value = selfSigned.value?.customName || window.location.hostname.replace(/^\[(.*)\]$/, '$1')
   renewError.value = null

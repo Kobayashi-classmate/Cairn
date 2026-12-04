@@ -14,7 +14,7 @@ export const ADMIN = { username: 'admin', password: 'vm-test-password-1' }
 
 // The panel's secret entry path, read from the VM's configuration by
 // run.sh; empty when the panel has none. Until a visit to /<entry> has set
-// its cookie, the panel answers every request with a plain 404.
+// its cookie, the panel answers every request with a 404.
 export const ENTRY = process.env.CAIRN_ENTRY ?? ''
 
 // The entry cookie is per host name: a browser context passes the gate by

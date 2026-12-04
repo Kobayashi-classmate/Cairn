@@ -5,7 +5,7 @@
 // request; turned on (re-authenticated), this browser stays in and a
 // reload asks for nothing. A fresh browser that opened the entry address
 // gets the browser's own prompt (a 401 with WWW-Authenticate, whose page
-// names nothing); one without the entry's cookie still gets the plain 404
+// names nothing); one without the entry's cookie still gets the 404
 // and no prompt; one with the credentials goes on to the sign-in page,
 // one with a wrong password is asked again. When this browser's Basic
 // Auth cookie is gone, the page does not take it for an ended session: it
@@ -132,7 +132,7 @@ test('Basic Auth: turned on in its sheet, fresh browsers are asked, the credenti
   } finally {
     await asked.ctx.close()
   }
-  // Without the entry's cookie: the plain 404, no prompt.
+  // Without the entry's cookie: the 404, no prompt.
   if (ENTRY) {
     const outside = await fresh(browser, { httpCredentials: BASIC })
     try {

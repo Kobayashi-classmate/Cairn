@@ -42,10 +42,12 @@
     "panelTitle": "Panel security",
     "panelDescription": "For everyone who signs in to this panel. Changes apply at once.",
     "groups": {
-      "sessions": "Sign-in and sessions"
+      "sessions": "Sign-in and sessions",
+      "access": "Access to the panel"
     },
     "groupNotes": {
-      "sessions": "Changes apply at once to every signed-in session: a shorter time can sign people out, you included."
+      "sessions": "Changes apply at once to every signed-in session: a shorter time can sign people out, you included.",
+      "access": "A change applies from the next request on."
     },
     "items": {
       "session_idle": {
@@ -60,6 +62,15 @@
       "step_up_window": {
         "label": "Re-authentication lasts",
         "hint": "After confirming their identity for a sensitive operation, users are not asked again for this long."
+      },
+      "unentered_response": {
+        "label": "Answer without the entry address",
+        "hint": "How the panel answers requests that did not open the entry address first, whatever they ask for. None of these answers names the panel or carries its headers. It applies only while an entry address is set, and the port stays open: whoever connects still sees that a TLS server answers there.",
+        "options": {
+          "nginx": "Like nginx: a “404 Not Found” page",
+          "plain": "Minimal “404 page not found” text",
+          "close": "No answer: close the connection. A browser whose access through the entry address ran out then only shows a connection error, as if the panel were down; opening the entry address again lets it back in."
+        }
       }
     },
     "range": "From {min} to {max}.",
@@ -194,7 +205,7 @@
       "sources": "Only these addresses",
       "sourcesHint": "Other hosts cannot open the panel. The list stays with the panel when it moves to another port.",
       "closed": "No other host",
-      "closedHint": "Open the panel through an SSH tunnel to this server, for example: ssh -L {port}:127.0.0.1:{port} root{'@'}server, then https://localhost:{port}/"
+      "closedHint": "Open the panel through an SSH tunnel to this server, for example: ssh -L {port}:127.0.0.1:{port} root{'@'}server, then https://localhost:{port}/. A self-signed certificate made for another name does not cover localhost: regenerate the panel certificate with the name localhost (from the tunnel, the dialog fills it in), or accept the browser's warning where it lets you."
     },
     "state": {
       "open": "Every host can reach the panel",
@@ -211,7 +222,7 @@
     "warning": {
       "cut": "Other hosts can no longer open the panel (port {ports}). Connections already open stay up.",
       "kept": "This server (127.0.0.1, ::1) and the firewall's trusted addresses are not affected. Your address is {ip}: a setting that would keep it out is refused.",
-      "tunnel": "From then on, open the panel through an SSH tunnel: ssh -L {port}:127.0.0.1:{port} root{'@'}server, then https://localhost:{port}/",
+      "tunnel": "From then on, open the panel through an SSH tunnel: ssh -L {port}:127.0.0.1:{port} root{'@'}server, then https://localhost:{port}/. A self-signed certificate made for another name does not cover localhost: regenerate the panel certificate with the name localhost, or accept the browser's warning where it lets you.",
       "console": "If the panel cannot be reached any more, log in through your cloud provider's console (VNC) and run as root: {command}",
       "confirm": "After the change the browser checks over a new connection that the panel can still be reached; without that confirmation within 60 seconds, the previous setting comes back on its own."
     },
@@ -327,7 +338,7 @@
     "fingerprint": "SHA-256 fingerprint: {fingerprint}",
     "renew": "Regenerate",
     "renewName": "Name in the certificate",
-    "renewHint": "Filled in with the address this browser opened the panel at. The certificate covers localhost, {host} and this name when it is a host name or an IP address, so that a browser that trusts the certificate accepts it at that address; no other address of the server is written into it. Leave it empty for the host name.",
+    "renewHint": "Filled in with the address this browser opened the panel at. The name must be a host name or an IP address; the certificate covers it alone, so that a browser that trusts the certificate accepts it at that address; no other name or address of the server is written into it. Leave it empty for the host name ({host}).",
     "renewTitle": "Regenerate the self-signed certificate?",
     "renewText": "The panel replaces its self-signed certificate with a new one at once, named:",
     "renewWarning": "Browsers show the certificate warning again, this one included, even where the old certificate was trusted. Reload the page, check that the fingerprint the browser shows is the one shown here, then trust the new certificate.",

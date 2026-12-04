@@ -149,7 +149,7 @@ func TestBasicAuthSetting(t *testing.T) {
 		!strings.Contains(log, `msg="sign-in failed" remote=127.0.0.5 reason=basic user=admin`) || strings.Contains(log, "not the password") {
 		t.Fatalf("log: %s", log)
 	}
-	// Without the entry cookie, still the plain 404, credentials or not.
+	// Without the entry cookie, still the 404, credentials or not.
 	hidden(t, "credentials without the entry", e.client().do("GET", "/api/v1/auth/me", nil, "Authorization", basicAuth("gate-keeper", basicPassword)))
 	// An API token passes without either.
 	bot := e.client()

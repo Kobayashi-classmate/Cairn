@@ -29,7 +29,7 @@ entry=$(sed -n "s/^entry = [\"']\([A-Za-z0-9_-]*\)[\"']\$/\1/p" /etc/cairn/confi
 base="https://127.0.0.1:${port}"
 jar=/root/reboot-jar
 pw=vm-test-password-1
-# Without the cookie the entry path sets, every request gets a plain 404:
+# Without the cookie the entry path sets, every request gets a 404:
 # enter visits the path once for the jar (again after sign_in removed it).
 enter() {
 	[ -n "$entry" ] || return 0

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { sessionKey } from './credentials'
+import { isBasicGateAnswer, isEntryGateAnswer } from './gateAnswers'
+
+export { isBasicGateAnswer, isEntryGateAnswer }
 
 /** Base path of the Cairn HTTP API. */
 export const API_BASE = '/api/v1'
@@ -110,40 +113,6 @@ export function isStepUpRequired(err: unknown): boolean {
 }
 
 type UnauthorizedHandler = (error: ApiError) => void
-
-/** The plain answer of the entry gate (internal/entry: NotFound). */
-const ENTRY_GATE_BODY = '404 page not found'
-
-/**
- * Whether an error answer to an API request is the entry gate's rather
- * than the API's: the API answers its own 404s in JSON, the gate with the
- * plain text every request gets that has not come through the panel's
- * secret entry address (or whose access through it ran out).
- */
-export function isEntryGateAnswer(status: number, contentType: string | null, body: string): boolean {
-  return (
-    status === 404 &&
-    (contentType ?? '').trim().toLowerCase().startsWith('text/plain') &&
-    body.trim() === ENTRY_GATE_BODY
-  )
-}
-
-/** The plain answer of the panel's Basic Auth (internal/entry: Unauthorized). */
-const BASIC_GATE_BODY = '401 Unauthorized'
-
-/**
- * Whether an error answer is Basic Auth's rather than the API's: the API
- * answers its own 401s in JSON, Basic Auth (behind the entry address,
- * before the panel's sign-in) with plain text, which also tells the browser
- * to ask for its user name and password.
- */
-export function isBasicGateAnswer(status: number, contentType: string | null, body: string): boolean {
-  return (
-    status === 401 &&
-    (contentType ?? '').trim().toLowerCase().startsWith('text/plain') &&
-    body.trim() === BASIC_GATE_BODY
-  )
-}
 
 /**
  * Asks the user to re-authenticate. Resolves once the session is elevated;

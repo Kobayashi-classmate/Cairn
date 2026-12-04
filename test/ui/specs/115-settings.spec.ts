@@ -162,7 +162,7 @@ test('API tokens: the secret shows once, works for reads, is refused where re-au
     .click()
   // Exact: the closing confirmation's title names the token too.
   await expect(page.getByText(TOKEN, { exact: true })).toBeHidden()
-  // Revoked, the token no longer passes the entry gate (its plain 404);
+  // Revoked, the token no longer passes the entry gate (its 404);
   // with the gate's cookie the request reaches the API, which refuses the
   // token itself (401).
   const revoked = () => request.get(`${base}/api/v1/system/overview`, { headers: auth, ignoreHTTPSErrors: true })

@@ -129,7 +129,7 @@ wait_web() {
 wait_web
 jar=/root/jar elevated=/root/elevated-at
 # A fresh install hides the panel behind a secret entry path: a request
-# without the cookie that path sets gets a plain 404 (enough for wait_web,
+# without the cookie that path sets gets a 404 (enough for wait_web,
 # which only waits for an answer). enter visits the path once for a jar,
 # and again once the jar was removed for a new sign-in; without an entry
 # it does nothing. The updates keep the configuration, and the entry.

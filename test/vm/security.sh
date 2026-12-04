@@ -143,7 +143,7 @@ base="https://127.0.0.1:${port}"
 for _ in $(seq 120); do curl -sk -o /dev/null "$base/api/v1/meta" && break; sleep 1; done
 jar=/root/jar elevated=/root/elevated-at
 # A fresh install hides the panel behind a secret entry path: a request
-# without the cookie that path sets gets a plain 404 (enough for the loop
+# without the cookie that path sets gets a 404 (enough for the loop
 # above, which only waits for an answer). enter visits the path once for a
 # jar, and again once the jar was removed for a new sign-in; without an
 # entry it does nothing. The entry's own checks below change the path and
@@ -269,7 +269,7 @@ fwstate=/var/lib/cairn-helper/firewall/state.json
 urlq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 
 # The secret entry path. A fresh install sets a random one: without its
-# cookie the pages and the API answer a plain 404 that does not give the
+# cookie the pages and the API answer a 404 that does not give the
 # panel away; the path sets the cookie and sends the browser on to "/". An
 # API token passes without it, a wrong or revoked one gets the same 404.
 # Changing the path takes a step-up and turns every older cookie away at
@@ -282,14 +282,19 @@ urlq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv
 # The checks end behind a new path, with the jar's cookie for it, for the
 # rest of the script.
 seen=""
-# hidden CURL-ARGS...: without the entry's cookie the plain 404 (text, not
-# JSON, no word of Cairn); what came is in $seen.
+# hidden CURL-ARGS...: without the entry's cookie the answer of the
+# default style (security.unentered_response): nginx's 404 page (not JSON,
+# no word of Cairn), "Server: nginx" and none of the panel's headers, no
+# cookie; what came is in $seen.
 hidden() {
 	local r
-	r=$(curl -sk -o /root/gate.out -w '%{http_code} %{content_type}' "$@" || true)
-	seen="$r: $(head -c 200 /root/gate.out)"
-	case "$r" in "404 text/plain"*) ;; *) return 1 ;; esac
-	! grep -qi cairn /root/gate.out && ! python3 -c 'import json, sys; json.load(open(sys.argv[1]))' /root/gate.out 2>/dev/null
+	r=$(curl -sk -D /root/gate-hidden.h -o /root/gate.out -w '%{http_code} %{content_type}' "$@" || true)
+	seen="$r: $(head -c 200 /root/gate.out) [$(tr -d '\r' </root/gate-hidden.h 2>/dev/null | tr '\n' ' ')]"
+	[ "$r" = "404 text/html" ] || return 1
+	! grep -qi cairn /root/gate.out && grep -q '<hr><center>nginx</center>' /root/gate.out &&
+		! python3 -c 'import json, sys; json.load(open(sys.argv[1]))' /root/gate.out 2>/dev/null &&
+		tr -d '\r' </root/gate-hidden.h | grep -qix 'server: nginx' &&
+		! tr -d '\r' </root/gate-hidden.h | grep -qiE '^(content-security-policy|strict-transport-security|x-frame-options|referrer-policy|cross-origin-opener-policy|permissions-policy|x-content-type-options|set-cookie|cache-control):'
 }
 # let_in PATH JAR: PATH answers 303 to "/" and sets the entry's cookie in
 # JAR (made anew), with which the API answers; what came is in $seen.
@@ -470,13 +475,97 @@ journalctl -u cairn-web -u cairn-helper --no-pager >/root/gate-journal.txt 2>&1 
 ! grep -F -e "$first" -e "$new" -e "$e2" -e "$entry" /root/gate-journal.txt >/dev/null ||
 	fail "the journal holds an entry path: $(grep -F -e "$first" -e "$new" -e "$e2" -e "$entry" /root/gate-journal.txt | head -5)"
 rm -f /root/gate-jar /root/jar-old /root/gate-journal.txt /root/hours.h /root/entry-hours.txt
-step "secret entry: a fresh install's (12 characters, 12 hours); without its cookie /, /login and the API a plain 404 (an API token passes, a wrong, made-up or revoked one does not); the path: 303 to / (the query kept) with a __Host- cookie, HttpOnly, Secure, SameSite=Lax, Max-Age 12 h, given anew by a sign-in but not by other requests, none for a WebSocket handshake; changed only with a step-up (bad and reserved values refused), the old path and cookie turned away at once, audited without the path; the hours changed only with a step-up (out of range refused), the answer's and the path's cookie for 2 h, audited; cairn panel-url (with the hours), entry-hours (followed in ${t0}s), reset-entry (${t1}s), --off (${t2}s, the overview warns) and on again (${t3}s); no path in the journal"
+step "secret entry: a fresh install's (12 characters, 12 hours); without its cookie /, /login and the API a 404 (an API token passes, a wrong, made-up or revoked one does not); the path: 303 to / (the query kept) with a __Host- cookie, HttpOnly, Secure, SameSite=Lax, Max-Age 12 h, given anew by a sign-in but not by other requests, none for a WebSocket handshake; changed only with a step-up (bad and reserved values refused), the old path and cookie turned away at once, audited without the path; the hours changed only with a step-up (out of range refused), the answer's and the path's cookie for 2 h, audited; cairn panel-url (with the hours), entry-hours (followed in ${t0}s), reset-entry (${t1}s), --off (${t2}s, the overview warns) and on again (${t3}s); no path in the journal"
+
+# The answer without the entry is a security setting
+# (security.unentered_response, settings > Security), followed from the
+# next request on without a restart: nginx's 404 by default, byte for byte
+# but the date (HTTP/1.1, the connection closed after it), the same over
+# HTTP/2 (curl's default) with the names in lower case; "plain" Go's own
+# 404 text; "close" nothing (HTTP/1.1 closed, HTTP/2 reset). Past the
+# entry the panel keeps its headers. Plain HTTP to the panel's port is
+# closed without a byte, and the self-signed certificate of this fresh
+# install covers the host name alone (no localhost, no loopback address).
+# unentered STYLE REQUEST: the panel's answer to REQUEST (\r\n written
+# out) over TLS (HTTP/1.1) is that of STYLE; "ok", or what came. For
+# plain, the request asks to close the connection (Go keeps it open).
+unentered() {
+	python3 -c '
+import codecs, re, socket, ssl, sys
+style, req = sys.argv[1], codecs.decode(sys.argv[2], "unicode_escape")
+if style == "plain":
+    first, rest = req.split("\r\n", 1)
+    req = first + "\r\nConnection: close\r\n" + rest
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+ctx.check_hostname = False
+ctx.verify_mode = ssl.CERT_NONE
+ctx.set_alpn_protocols(["http/1.1"])
+s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", int(sys.argv[3])), timeout=10))
+s.sendall(req.encode())
+out = b""
+try:
+    while True:
+        b = s.recv(65536)
+        if not b:
+            break
+        out += b
+except (ConnectionError, ssl.SSLError):
+    pass
+out = re.sub(rb"\r\nDate: (Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT\r\n", b"\r\nDate: *\r\n", out)
+page = (b"<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n"
+        b"<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n")
+head = (b"HTTP/1.1 404 Not Found\r\nServer: nginx\r\nDate: *\r\nContent-Type: text/html\r\n"
+        b"Content-Length: 146\r\nConnection: close\r\n\r\n")
+want = {"nginx": head + (b"" if req.startswith("HEAD ") else page), "close": b""}.get(style)
+if style == "plain":
+    good = out.startswith(b"HTTP/1.1 404 Not Found\r\n") and out.endswith(b"\r\n\r\n404 page not found\n") and b"Server:" not in out
+else:
+    good = out == want
+print("ok" if good else repr(out))
+' "$1" "$2" "$port"
+}
+set_unentered() {
+	elevate
+	[ "$(api -o /root/un.out -w '%{http_code}' -X PUT "$base/api/v1/settings/security" -d "{\"values\":{\"security.unentered_response\":$1}}")" = 200 ] ||
+		fail "setting the answer without the entry to $1: $(cat /root/un.out)"
+}
+asks="GET / HTTP/1.1\r\nHost: x\r\n\r\n|HEAD /login HTTP/1.1\r\nHost: x\r\n\r\n|POST /api/v1/auth/login HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}|GET /api/v1/system/overview HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer vm-not-a-token\r\n\r\n|GET /assets/index.js HTTP/1.1\r\nHost: x\r\n\r\n"
+IFS='|' read -r -a asks <<<"$asks"
+for style in nginx plain close; do
+	[ "$style" = nginx ] || set_unentered "\"$style\""
+	for ask in "${asks[@]}"; do
+		got=$(unentered "$style" "$ask")
+		[ "$got" = ok ] || fail "$style answer to ${ask%%\\r*}: $got"
+	done
+done
+# HTTP/2 (curl's default with ALPN): "close" resets the stream, nothing
+# comes; the panel past the entry answers with its headers.
+rc=0
+rm -f /root/un.out
+out=$(curl -sk --http2 -o /root/un.out -w '%{http_code}' "$base/" 2>&1) || rc=$?
+[ "$rc" -ne 0 ] && [ ! -s /root/un.out ] || fail "close over HTTP/2: rc $rc, $out $(head -c 200 /root/un.out)"
+code=$(api -D /root/un.h -o /dev/null -w '%{http_code}' "$base/api/v1/auth/me")
+[ "$code" = 200 ] && tr -d '\r' </root/un.h | grep -qi '^content-security-policy:' && tr -d '\r' </root/un.h | grep -qi '^strict-transport-security:' ||
+	fail "the panel past the entry without its headers: $code $(cat /root/un.h)"
+set_unentered null
+hidden --http2 "$base/api/v1/meta" || fail "the default again, over HTTP/2: $seen"
+hidden --http1.1 "$base/api/v1/meta" || fail "the default again, over HTTP/1.1: $seen"
+# Plain HTTP to the TLS port: no byte, the connection closed (curl: "Empty
+# reply from server").
+rc=0
+rm -f /root/un.out
+curl -s -m 10 -o /root/un.out "http://127.0.0.1:$port/" || rc=$?
+[ "$rc" = 52 ] && [ ! -s /root/un.out ] || fail "plain HTTP to the panel's port: rc $rc, $(head -c 200 /root/un.out)"
+san=$(timeout 30 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName 2>/dev/null | tr -d ' ' | tail -n +2)
+[ "$san" = "DNS:$(hostname | tr '[:upper:]' '[:lower:]')" ] || fail "the self-signed certificate's names: '$san' (host $(hostname))"
+rm -f /root/un.out /root/un.h
+step "the answer without the entry: nginx's 404 byte for byte by default (GET, HEAD, POST, an invalid token, an asset), Go's 404 text with plain, nothing with close (HTTP/2 reset), each at once without a restart, back to the default; the panel past the entry keeps its headers; plain HTTP to the port closed without a byte; the self-signed certificate covers the host name alone ($san)"
 
 # Basic Auth behind the entry: turned on through the API with a step-up
 # (the helper writes the user name and an argon2id hash, never the
 # password; the answer brings this jar its cookie). A browser past the
 # entry is asked (401, WWW-Authenticate with a realm that names nothing),
-# one without the entry's cookie still gets the plain 404 and no
+# one without the entry's cookie still gets the 404 and no
 # WWW-Authenticate; wrong credentials are asked again and logged for
 # fail2ban, the right ones pass with a cookie of their own. An API token
 # passes without them, and so do the update's health check's requests
@@ -571,7 +660,7 @@ sys.exit(0 if on and off else 1)' /root/audit-basic.json || fail "Basic Auth is 
 journalctl -u cairn-web -u cairn-helper --no-pager >/root/basic-journal.txt 2>&1 || true
 ! grep -F -e "$basic_pw" -e argon2id /root/basic-journal.txt >/dev/null || fail "the journal holds Basic Auth's password or hash"
 rm -f /root/basic.h /root/basic.out /root/basic-jar /root/basic-entry-jar /root/probe-jar /root/basic-auth.txt /root/basic-journal.txt /root/audit-basic.json
-step "Basic Auth: on with a step-up (a hash in the configuration, never the password; the answer's __Host- cookie, HttpOnly, Secure, SameSite=Lax, 12 h); past the entry /, /login and the API asked (401 with a realm that names nothing), without the entry's cookie still the plain 404 and no WWW-Authenticate; a wrong password asked again and logged for fail2ban, the right one passes with a cookie; an API token passes with and without the entry's cookie; the health check's entry and metadata over the loopback pass, nothing else there; cairn basic-auth and panel-url tell it, cairn basic-auth off turns it off (followed in ${t0}s), audited without the credentials; neither password nor hash in the journal"
+step "Basic Auth: on with a step-up (a hash in the configuration, never the password; the answer's __Host- cookie, HttpOnly, Secure, SameSite=Lax, 12 h); past the entry /, /login and the API asked (401 with a realm that names nothing), without the entry's cookie still the 404 and no WWW-Authenticate; a wrong password asked again and logged for fail2ban, the right one passes with a cookie; an API token passes with and without the entry's cookie; the health check's entry and metadata over the loopback pass, nothing else there; cairn basic-auth and panel-url tell it, cairn basic-auth off turns it off (followed in ${t0}s), audited without the credentials; neither password nor hash in the journal"
 
 # Firewall: a change is kept when confirmed over a new connection, and
 # rolled back by its timer when not.
@@ -1361,7 +1450,7 @@ step "SSH access: every host, then only 10.99.0.2 (the other source blocked$else
 
 # Panel access (R3-2, Q-014): who may reach the panel's port, the way SSH
 # access limits SSH. Whoever reaches the panel gets an HTTP answer (behind
-# the secret entry a plain 404 without its cookie); "000" is no connection.
+# the secret entry a 404 without its cookie); "000" is no connection.
 # panel_from SOURCE [PORT]: the HTTP status another host gets from the panel
 # ("000" when it cannot connect).
 panel_from() {
