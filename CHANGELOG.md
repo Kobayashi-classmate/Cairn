@@ -78,6 +78,28 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   header the proxy sets itself.
 - Firewall changes and moves of the panel's port made through a
   trusted proxy refuse to block either your own address or the proxy's.
+- Intrusion prevention counts requests that guess at the panel's
+  secret entry address as a third source, on by default: 20 in 10
+  minutes block the address from the panel's port for an hour. Only
+  requests someone makes on their own count, not what other web pages,
+  open panel tabs or unlisted proxies send, nor those from addresses an
+  administrator worked from in the last 7 days. A load balancer or
+  monitor that checks the panel's port belongs on the trusted proxies
+  or the never-blocked list.
+- Failed API token checks are logged like failed sign-ins
+  (`reason=token`) and count toward intrusion prevention's panel
+  source: a script that keeps trying a revoked token gets its host
+  blocked. A token that stopped working for being unused does not
+  count.
+- Behind trusted proxies, the panel itself keeps out the clients that
+  intrusion prevention blocked from the panel, since the network cannot
+  tell them apart there. Trusted proxies are never blocked from the
+  panel; on SSH they are blocked like anyone.
+- Advanced intrusion prevention settings: the longest repeated block,
+  when an address is forgotten, how long ended blocks are kept, how
+  long an administrator's address keeps reaching the panel and for how
+  many days it is not counted for entry probes. `cairn guard` shows
+  them.
 - A security setting for the lowest TLS version the panel accepts: TLS
   1.2 (the default, as before) or TLS 1.3 only. It applies to new
   connections at once; the Security page shows the TLS version of your
@@ -154,6 +176,10 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   certificate settings or with `cairn reset-panel-cert --name` to get
   the new shape. For an SSH tunnel to `https://localhost`, regenerate
   it as `localhost`.
+- A page whose entry access ran out sends no more requests. A page
+  that gets no answer spaces its requests out, fails changes at once
+  instead of sending them late, and stops after a few minutes with a
+  reload button.
 - The switch for re-authentication before sensitive operations moved
   from Settings › General to Settings › Security.
 - A terminal opened in the panel runs at most until an hour after the
