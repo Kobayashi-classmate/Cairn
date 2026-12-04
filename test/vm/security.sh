@@ -622,12 +622,19 @@ curl -sk -c /root/basic-entry-jar -o /dev/null "$base/$entry" || true
 	fail "an API token with Basic Auth on, the entry's cookie: $(head -c 200 /root/gate.out)"
 api -X DELETE "$base/api/v1/me/tokens/$btid" >/dev/null
 # The update's health check, as the helper makes it: a new jar, the entry
-# (its redirect not followed), then the metadata over the loopback.
+# (its redirect not followed), then the metadata over the loopback, under
+# the probe's own User-Agent. Only that exact request passes Basic Auth:
+# the same one under another User-Agent, or with a proxy's header (a
+# reverse proxy on this host reaches the panel over the loopback too), is
+# asked for the credentials.
 rm -f /root/probe-jar
 r=$(curl -sk -c /root/probe-jar -o /dev/null -w '%{http_code}' "https://127.0.0.1:$port/$entry" || true)
 [ "$r" = 303 ] || fail "the health check's entry with Basic Auth on: $r"
-r=$(curl -sk -b /root/probe-jar -o /root/basic.out -w '%{http_code}' "https://127.0.0.1:$port/api/v1/meta" || true)
+r=$(curl -sk -A cairn-update-check -b /root/probe-jar -o /root/basic.out -w '%{http_code}' "https://127.0.0.1:$port/api/v1/meta" || true)
 [ "$r" = 200 ] && grep_q '"version":"' /root/basic.out || fail "the health check's metadata with Basic Auth on: $r $(head -c 200 /root/basic.out)"
+asked -b /root/probe-jar "https://127.0.0.1:$port/api/v1/meta" || fail "the metadata over the loopback without the probe's User-Agent: $seen"
+asked -A cairn-update-check -b /root/probe-jar -H 'X-Forwarded-For: 203.0.113.7' "https://127.0.0.1:$port/api/v1/meta" ||
+	fail "the metadata over the loopback with a proxy's header: $seen"
 asked -b /root/probe-jar "https://127.0.0.1:$port/api/v1/auth/me" || fail "the loopback beyond the metadata: $seen"
 asked -b /root/probe-jar -X POST "https://127.0.0.1:$port/api/v1/meta" || fail "a POST of the metadata over the loopback: $seen"
 # The command line.
