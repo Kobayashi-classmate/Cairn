@@ -8,6 +8,8 @@
 #   SCRIPT=sites.sh bash test/vm/run.sh rocky-9           (sites and databases)
 #   SCRIPT=forward.sh bash test/vm/run.sh debian-13       (port forwards, Docker)
 #   SCRIPT=docker.sh bash test/vm/run.sh rocky-9          (Docker through the panel)
+#   SCRIPT=guard.sh bash test/vm/run.sh alma-10           (intrusion prevention:
+#                                real sshd, journald, nftables; a reboot)
 #   SCRIPT=kernel.sh bash test/vm/run.sh debian-13        (a kernel update, reboot)
 #   SCRIPT=powercut.sh bash test/vm/run.sh rocky-9        (power cuts after changes)
 #   SCRIPT=published.sh RELEASE=0.1.0-rc.1 bash test/vm/run.sh debian-13
@@ -59,7 +61,7 @@ fi
 case "$target" in
 	debian-13 | debian-12) ;;
 	ubuntu-22.04 | ubuntu-24.04 | ubuntu-26.04 | rocky-9 | alma-10)
-		[ "$script" != inside.sh ] || { echo "$target runs SCRIPT=security.sh, sites.sh, accept.sh, update.sh, forward.sh, kernel.sh, powercut.sh, published.sh or docker.sh" >&2; exit 2; } ;;
+		[ "$script" != inside.sh ] || { echo "$target runs SCRIPT=security.sh, sites.sh, accept.sh, update.sh, forward.sh, kernel.sh, powercut.sh, published.sh, docker.sh or guard.sh" >&2; exit 2; } ;;
 	*) echo "unsupported VM target: $target" >&2; exit 2 ;;
 esac
 
