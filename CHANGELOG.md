@@ -97,6 +97,32 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   through is never blocked until the panel listens on all addresses
   again. The settings page and the dashboard warn when the panel's
   service has not restarted after a switch.
+- More security settings under Settings › Security, each with its
+  default equal to what was fixed before, and a standing notice on any
+  that is set weaker than its default: the sign-in limits (failures
+  before the first wait, the first wait, the longest wait per address
+  and per user name; they also govern re-entering the password, Basic
+  Auth, the setup link and API token checks), the shortest password for
+  new passwords, and for API tokens the longest lifetime, the lifetime
+  a new token is offered, and after how many unused days a token stops
+  working until its owner re-enables it.
+- Two-step verification can be required, for administrators or for
+  everyone, with a grace period (7 days by default) counted from when
+  the requirement first applied to the account. Until then the account
+  works and a banner counts the days; after it, a session or API token
+  of the account can do nothing but set two-step verification up, and
+  an open terminal ends. Signing in is never refused, so the last
+  administrator cannot be shut out, and `cairn reset-2fa` starts the
+  grace period again. An account under the requirement cannot remove
+  its own second factor.
+- A security check-up at the top of Settings › Security, with a line on
+  the dashboard: whether the panel's port is open to everyone,
+  administrators without two-step verification, the entry address, the
+  panel's certificate, API tokens that never expire or are unused,
+  intrusion prevention, SSH password sign-in, a proxy that is not
+  listed, Basic Auth and re-authentication. It changes nothing by
+  itself; each finding leads to where it is fixed, and shows only what
+  the reader may see elsewhere.
 - `sudo cairn security` lists the security settings with their values,
   defaults and ranges; `sudo cairn security defaults` puts all of them,
   or the ones named, back to their defaults from the server's console.
@@ -128,6 +154,8 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   certificate settings or with `cairn reset-panel-cert --name` to get
   the new shape. For an SSH tunnel to `https://localhost`, regenerate
   it as `localhost`.
+- The switch for re-authentication before sensitive operations moved
+  from Settings › General to Settings › Security.
 - A terminal opened in the panel runs at most until an hour after the
   session that opened it would end, instead of a fixed 13 hours; with
   the default settings that is still 13 hours.
@@ -161,6 +189,12 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   without an answer instead of Go's "Client sent an HTTP request to an
   HTTPS server", and `OPTIONS *` no longer gets Go's own 200. The TLS
   handshake still looks like a Go program's.
+- The audit log replaces values whose name says password, token, key
+  or the like with "[redacted]" at any depth, and the password inside
+  a URL, before storing an entry, and cuts very long values. No entry
+  written so far held such a value; a container's start command, which
+  was stored as given, now has the values of its password options
+  masked.
 - The update's health check is let past Basic Auth only for the exact
   request the update makes, and never for one that carries a proxy
   header: a reverse proxy on the same host made the panel's version and
