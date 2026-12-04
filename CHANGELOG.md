@@ -68,6 +68,18 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ### Changed
 
+- Requests that did not open the panel's entry address now get the 404
+  page of an nginx with no site, without any of the panel's headers,
+  instead of a plain-text 404 with them. This applies on upgrade.
+  Settings › Security offers the previous plain-text 404 (without the
+  headers) or no answer at all instead.
+- New self-signed panel certificates cover only the name or address
+  they are made for (the host name by default), no longer localhost and
+  the loopback addresses, and the name must be an IP address or a host
+  name. Existing certificates are kept; regenerate one in the
+  certificate settings or with `cairn reset-panel-cert --name` to get
+  the new shape. For an SSH tunnel to `https://localhost`, regenerate
+  it as `localhost`.
 - A terminal opened in the panel runs at most until an hour after the
   session that opened it would end, instead of a fixed 13 hours; with
   the default settings that is still 13 hours.
@@ -92,6 +104,15 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   web root or working directory is not a folder in `app/` (missing, or a
   link) is refused; existing sites keep working until their settings are
   saved.
+
+### Security
+
+- A scanner that finds the panel's port can no longer recognize Cairn
+  by its security headers (the text of their Content-Security-Policy is
+  public) or by Go's 404 text. Plain HTTP sent to the port is closed
+  without an answer instead of Go's "Client sent an HTTP request to an
+  HTTPS server", and `OPTIONS *` no longer gets Go's own 200. The TLS
+  handshake still looks like a Go program's.
 
 ## [0.2.0-beta.1] - 2026-12-03
 
