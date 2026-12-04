@@ -49,6 +49,18 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   session: a shorter time ends the sessions it no longer covers, a
   longer one never extends a session beyond what it was given at
   sign-in. Changes are audited and notify administrators.
+- Trusted proxies: a panel behind a reverse proxy or a CDN can name it
+  under Settings › Security, with the header that carries the client's
+  address (X-Forwarded-For, recommended, or X-Real-IP, CF-Connecting-IP
+  or True-Client-IP). Sign-in limits, Basic Auth limits, API token
+  source addresses, sign-in notices, the audit log and the failed
+  sign-in journal line then use the client's real address. The page
+  shows which address the panel sees for you, and warns when your
+  request came through a proxy that is not listed. List a proxy only
+  when the panel's port cannot be reached past it, and only with a
+  header the proxy sets itself.
+- Firewall changes and moves of the panel's port made through a
+  trusted proxy refuse to block either your own address or the proxy's.
 - `sudo cairn security` lists the security settings with their values,
   defaults and ranges; `sudo cairn security defaults` puts all of them,
   or the ones named, back to their defaults from the server's console.
@@ -113,6 +125,10 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   without an answer instead of Go's "Client sent an HTTP request to an
   HTTPS server", and `OPTIONS *` no longer gets Go's own 200. The TLS
   handshake still looks like a Go program's.
+- The update's health check is let past Basic Auth only for the exact
+  request the update makes, and never for one that carries a proxy
+  header: a reverse proxy on the same host made the panel's version and
+  setup state readable from anywhere without the Basic Auth password.
 
 ## [0.2.0-beta.1] - 2026-12-03
 
