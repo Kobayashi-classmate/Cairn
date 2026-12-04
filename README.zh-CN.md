@@ -123,8 +123,6 @@ curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0
 - **审计。** 对服务器和账号的修改都记入审计日志。
 - **零遥测。** 不上报任何数据，不强制更新，不需要绑定账号。面板只从项目拉取签名的公开数据（版本索引、官方消息），这一项可以关闭。
 
-详细说明见 [docs/security.zh-CN.md](docs/security.zh-CN.md)：入侵防御计什么、设置在哪里，隐藏的面板仍能被认出的地方，面板在 nginx 或 Cloudflare 后面，隧道模式，登录策略和安全体检。
-
 <details>
 <summary><b><code>root_access = "never"</code> 能做什么、不能做什么</b></summary>
 

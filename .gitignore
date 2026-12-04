@@ -28,9 +28,6 @@
 !/README.md
 !/README.*.md
 !/CHANGELOG.md
-# User documentation that does not fit in the READMEs (English, and its
-# translations next to it)
-!/docs/
 
 # ---- Still ignored inside allowed directories ----
 # Build output and dependencies

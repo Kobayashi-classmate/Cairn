@@ -123,8 +123,6 @@ The update channel is set under Settings › Cloud service. **Automatic**, the d
 - **Audit.** Changes to the server and to accounts are recorded in the audit log.
 - **No telemetry.** Nothing is reported, updates are never forced, and there is no account to bind. The panel fetches only signed public data from the project (the release index, official messages), and that can be switched off.
 
-[docs/security.md](docs/security.md) has the details: what intrusion prevention counts and where its settings are, what still identifies a hidden panel, the panel behind nginx or Cloudflare, tunnel mode, the sign-in policies and the security check-up.
-
 <details>
 <summary><b>What <code>root_access = "never"</code> does, and does not do</b></summary>
 
