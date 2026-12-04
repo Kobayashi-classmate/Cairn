@@ -85,7 +85,7 @@ func TestPanelProbePassesTheEntryGate(t *testing.T) {
 	for _, step := range []struct {
 		path string
 		want int
-	}{{"/probeentry42", http.StatusSeeOther}, {"/api/v1/auth/me", http.StatusUnauthorized}} {
+	}{{"/probeentry42", http.StatusSeeOther}, {"/api/v1/auth/me", http.StatusUnauthorized}, {"/api/v1/meta", http.StatusUnauthorized}} {
 		res, err := browser.Get(web.URL + step.path)
 		if err != nil {
 			t.Fatal(err)

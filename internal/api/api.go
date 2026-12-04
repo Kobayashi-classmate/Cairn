@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -98,16 +97,6 @@ func DecodeJSON(r *http.Request, v any) error {
 		return ErrInvalidJSON
 	}
 	return nil
-}
-
-// ClientIP returns the peer address. Forwarded headers are not trusted: the
-// panel is reached directly, and a reverse-proxy mode would be explicit.
-func ClientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 type ctxKey int

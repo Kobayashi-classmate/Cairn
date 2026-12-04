@@ -298,14 +298,15 @@ func TestPanelHeadersOnlyPastTheGate(t *testing.T) {
 	}
 
 	// Basic Auth behind the entry: its 401 has the panel's headers; the
-	// health check of the metadata from this machine passes with them.
+	// health check of the metadata from this machine (the probe's exact
+	// request, see healthCheck) passes with them.
 	p.gate.SetBasic(gateBasic)
 	p.gate.SetBasicCheck(func(*http.Request, string, string, Basic) bool { return false })
 	if res := get("/", "Cookie", entered); res.StatusCode != http.StatusUnauthorized || len(missingPanelHeaders(res.Header)) != 0 ||
 		res.Header.Get("WWW-Authenticate") == "" {
 		t.Fatalf("Basic Auth: %d %v", res.StatusCode, res.Header)
 	}
-	if res := get("/api/v1/meta", "Cookie", entered); res.StatusCode != 200 || len(missingPanelHeaders(res.Header)) != 0 {
+	if res := get("/api/v1/meta", "Cookie", entered, "User-Agent", HealthCheckAgent); res.StatusCode != 200 || len(missingPanelHeaders(res.Header)) != 0 {
 		t.Fatalf("the health check from the loopback: %d %v", res.StatusCode, res.Header)
 	}
 	// Without the entry's cookie, Basic Auth or not: the unentered answer.

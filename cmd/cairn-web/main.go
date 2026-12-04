@@ -257,10 +257,10 @@ func run(cfgPath string, log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr: cfg.Server.Listen,
-		// The gate first, so that an answer to a request that has not
-		// come through the entry has nothing of the panel's: it sets the
-		// security headers itself on the others.
-		Handler:           api.Recover(log, gate.Handler(mux)),
+		// The client resolver, Recover and the gate, in the order the
+		// tests use too (core.Chain): an answer to a request that has not
+		// come through the entry has nothing of the panel's.
+		Handler:           core.Chain(settings.Clients(), gate, log, mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ConnContext:       api.ConnContext,

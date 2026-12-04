@@ -158,7 +158,7 @@ func TestBasicAuthSetting(t *testing.T) {
 	// the entry; nothing else.
 	probe := e.client()
 	probe.enter("/basicentry1")
-	if r := probe.do("GET", "/api/v1/meta", nil); r.status != 200 || r.body["version"] == nil {
+	if r := probe.do("GET", "/api/v1/meta", nil, "User-Agent", entry.HealthCheckAgent); r.status != 200 || r.body["version"] == nil {
 		t.Fatalf("meta: %d %q", r.status, r.raw)
 	}
 	asked(t, "the loopback beyond the metadata", probe.do("GET", "/api/v1/settings", nil))

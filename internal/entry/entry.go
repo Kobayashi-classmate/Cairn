@@ -47,6 +47,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Kobayashi-classmate/Cairn/internal/api"
 	"github.com/Kobayashi-classmate/Cairn/internal/config"
 )
 
@@ -433,15 +434,34 @@ func (g *Gate) basicPasses(w http.ResponseWriter, r *http.Request, st state, tok
 	return true
 }
 
-// healthCheck reports whether r is the update's health check: a GET or
-// HEAD of the API's metadata from this machine. The panel has no proxy in
-// front of it, so the peer address is the client's. The check asks for
-// the address the panel listens on, which is the loopback for a panel
-// that listens on every address; for one that listens on a single
-// address, the connection comes from that very address.
+// HealthCheckAgent is the User-Agent of the update's health check
+// (internal/helper: panelProbe), part of the shape healthCheck requires.
+const HealthCheckAgent = "cairn-update-check"
+
+// healthCheck reports whether r is the update's health check: exactly the
+// request the helper's probe makes, a GET of the API's metadata without a
+// query, with the probe's User-Agent, no credentials and no cookie but
+// the entry's, from this machine. It goes by the peer of the connection,
+// never by what a header says. The check asks for the address the panel
+// listens on, which is the loopback for a panel that listens on every
+// address; for one that listens on a single address, the connection comes
+// from that very address. A request with a forwarding header (Via,
+// X-Forwarded-*, X-Real-IP and the like, see api.Forwarded) is not the
+// check, which sends none: it came through a proxy, and a reverse proxy
+// on this machine (nginx on 127.0.0.1 in front of the panel) connects
+// from the loopback for every client on the Internet. What remains is a
+// proxy on this machine that forwards a request exactly of this shape
+// and adds no header of its own: it reaches this one read-only answer
+// (the version, whether setup is needed) without Basic Auth.
 func healthCheck(r *http.Request) bool {
-	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.URL.Path != metaPath {
+	if r.Method != http.MethodGet || r.URL.Path != metaPath || r.URL.RawQuery != "" ||
+		r.UserAgent() != HealthCheckAgent || r.Header.Get("Authorization") != "" || api.Forwarded(r) {
 		return false
+	}
+	for _, c := range r.Cookies() {
+		if c.Name != CookieName {
+			return false
+		}
 	}
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {

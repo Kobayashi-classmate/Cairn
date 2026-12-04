@@ -81,7 +81,8 @@ func TestSecurityCommands(t *testing.T) {
 			t.Errorf("list lacks %s:\n%s", d.Key, out)
 		}
 	}
-	for _, want := range []string{"  session_idle: 30m (default 2h; from 5m to 1d), set in the panel\n", "sudo cairn security defaults"} {
+	for _, want := range []string{"  session_idle: 30m (default 2h; from 5m to 1d), set in the panel\n", "sudo cairn security defaults",
+		"  trusted_proxies: none (default none; at most 64 entries)\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list lacks %q:\n%s", want, out)
 		}
@@ -183,5 +184,17 @@ func TestSecurityIgnoredValues(t *testing.T) {
 	_ = c.db.QueryRow(`SELECT count(*) FROM kv WHERE key = 'security.session_idle'`).Scan(&n)
 	if n != 0 {
 		t.Fatal("the ignored row stayed")
+	}
+}
+
+// A list reads as its entries separated by commas, or "none".
+func TestSecurityListValue(t *testing.T) {
+	c := securityCLI(t, "en")
+	d, _ := secset.Panel().Def(secset.TrustedProxies)
+	if got := c.securityValue(d, "127.0.0.1\n10.0.0.0/8"); got != "127.0.0.1, 10.0.0.0/8" {
+		t.Errorf("%q", got)
+	}
+	if got := c.securityValue(d, ""); got != "none" {
+		t.Errorf("%q", got)
 	}
 }

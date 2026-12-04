@@ -57,12 +57,18 @@ type Settings struct {
 	security        *secset.Registry
 	securityIgnored []string
 	securityLog     sync.Once
+
+	// clients finds the client of every request under the trusted-proxy
+	// settings (proxies.go); proxyMu orders putting them in force.
+	clients api.ClientResolver
+	proxyMu sync.Mutex
 }
 
 // NewSettings returns settings initialized from the config.
 func NewSettings(defaultLocale string) *Settings {
 	s := &Settings{defaultLocale: defaultLocale, security: secset.Panel()}
 	s.brand.stored.Card = defaultCard
+	s.followProxies()
 	return s
 }
 

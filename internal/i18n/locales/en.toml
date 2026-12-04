@@ -62,6 +62,8 @@
 "cli.security.options" = "one of {{.Options}}"
 "cli.security.on" = "on"
 "cli.security.off" = "off"
+"cli.security.none" = "none"
+"cli.security.max_items" = "at most {{.Max}} entries"
 "cli.security.ignored" = "Stored values that do not fit their setting are ignored, the defaults apply: {{.Names}}"
 "cli.security.defaults_hint" = "Change them in the panel (Settings › Security). If a value keeps you out, put the settings back to their defaults with: sudo cairn security defaults (or only some: sudo cairn security defaults NAME...)"
 "cli.security.unknown" = "{{.Name}} is not a security setting. The settings are: {{.Names}}"

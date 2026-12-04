@@ -139,3 +139,14 @@ func Audit(r *http.Request, db *sql.DB, log *slog.Logger, who Actor, action, res
 		log.Error("audit write failed", "action", action, "user", who.Username, "remote", api.ClientIP(r), "err", err)
 	}
 }
+
+// Addresses are a request's addresses for a helper caller
+// (helperapi.Caller): the client (api.ClientIP), and the trusted proxy
+// its request came through, or "" when it connected directly.
+func Addresses(r *http.Request) (remote, peer string) {
+	c := api.ClientOf(r)
+	if c.Peer == c.Address {
+		return c.Address, ""
+	}
+	return c.Address, c.Peer
+}

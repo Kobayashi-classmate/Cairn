@@ -7,10 +7,10 @@
 // `npm test` runs it with Node alone (security.test.ts).
 
 /** What a setting's value is. */
-export type SecurityKind = 'int' | 'duration' | 'bool' | 'enum'
+export type SecurityKind = 'int' | 'duration' | 'bool' | 'enum' | 'list'
 
-/** A value: a number (int, duration in seconds), a switch or an option. */
-export type SecurityValue = number | boolean | string
+/** A value: a number (int, duration in seconds), a switch, an option or a list's entries. */
+export type SecurityValue = number | boolean | string | string[]
 
 /** One setting as the server describes it (GET /settings/security). */
 export interface SecuritySetting {
@@ -28,28 +28,48 @@ export interface SecuritySetting {
   max: number | null
   /** The values of an enum; null otherwise. */
   options: string[] | null
+  /** The most entries of a list; null otherwise (absent from older servers). */
+  maxItems?: number | null
   /** The administrator set it, even if to the default. */
   changed: boolean
+}
+
+/**
+ * Where the request for the settings came from, under the trusted-proxy
+ * settings as they are after it: the address the panel uses for the
+ * caller, the connection's peer, whether a trusted proxy named the
+ * address, and whether the request carries forwarding headers the panel
+ * did not use (a proxy in front that is not on the list).
+ */
+export interface SecurityClient {
+  address: string
+  peer: string
+  viaProxy: boolean
+  forwarded: boolean
 }
 
 /** The settings, in the order the page shows them. */
 export interface SecuritySettingsView {
   items: SecuritySetting[]
+  client?: SecurityClient
 }
 
 /** A change: new values by key, null for "back to the default". */
 export type SecurityChanges = Record<string, SecurityValue | null>
 
 /** Why a value is refused (the server's error `settings.security_invalid`). */
-export type SecurityRule = 'unknown' | 'type' | 'range' | 'option' | 'conflict'
+export type SecurityRule = 'unknown' | 'type' | 'range' | 'option' | 'conflict' | 'item' | 'too_wide' | 'count'
 
 /** A refused value, from the server or the page's own check. */
 export interface SecurityFieldError {
   rule: SecurityRule
   min?: number
+  /** The upper bound of a range, or the most entries of a list (count). */
   max?: number
   /** The key of the setting a conflicting value does not go with. */
   other?: string
+  /** The refused entry of a list (item, too_wide). */
+  item?: string
 }
 
 /** The server's error code for a refused value. */
@@ -104,20 +124,43 @@ export function joinDuration(text: string, unit: DurationUnit): number | null {
 /**
  * What a form field holds for one setting. Only the part for its kind is
  * used: `text` (and `unit`) for int and duration, `flag` for bool,
- * `option` for enum. `reset` asks for the default as such (the setting
- * then follows the default, also a later one).
+ * `option` for enum, `entries` for list. `reset` asks for the default as
+ * such (the setting then follows the default, also a later one).
  */
 export interface SecurityDraft {
   text: string
   unit: DurationUnit
   flag: boolean
   option: string
+  entries: string[]
   reset: boolean
+}
+
+/**
+ * A list's entries as typed: trimmed, empty ones dropped, duplicates
+ * dropped with the first kept, the order kept. The server checks each
+ * entry and writes it in its canonical form.
+ */
+export function cleanEntries(entries: readonly string[]): string[] {
+  const out: string[] = []
+  for (const raw of entries) {
+    const entry = raw.trim()
+    if (entry !== '' && !out.includes(entry)) out.push(entry)
+  }
+  return out
+}
+
+/** Whether two values are the same (lists entry by entry, in order). */
+export function sameValue(a: SecurityValue | null | undefined, b: SecurityValue | null | undefined): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((entry, i) => entry === b[i])
+  }
+  return a === b
 }
 
 /** The field's content for a value of the setting. */
 export function draftFor(item: SecuritySetting, value: SecurityValue = item.value, reset = false): SecurityDraft {
-  const draft: SecurityDraft = { text: '', unit: 'second', flag: false, option: '', reset }
+  const draft: SecurityDraft = { text: '', unit: 'second', flag: false, option: '', entries: [], reset }
   switch (item.kind) {
     case 'duration': {
       const { amount, unit } = splitDuration(Number(value))
@@ -133,6 +176,9 @@ export function draftFor(item: SecuritySetting, value: SecurityValue = item.valu
       break
     case 'enum':
       draft.option = String(value)
+      break
+    case 'list':
+      draft.entries = Array.isArray(value) ? [...value] : []
       break
   }
   return draft
@@ -157,6 +203,11 @@ export function checkValue(item: SecuritySetting, value: SecurityValue): Securit
       return typeof value === 'boolean' ? null : { rule: 'type' }
     case 'enum':
       return typeof value === 'string' && (item.options ?? []).includes(value) ? null : { rule: 'option' }
+    case 'list': {
+      if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string')) return { rule: 'type' }
+      const max = item.maxItems ?? null
+      return max !== null && value.length > max ? { rule: 'count', max } : null
+    }
   }
   return { rule: 'unknown' }
 }
@@ -180,6 +231,9 @@ export function draftValue(
     case 'enum':
       value = draft.option
       break
+    case 'list':
+      value = cleanEntries(draft.entries)
+      break
     default:
       return { value: null, error: { rule: 'unknown' } }
   }
@@ -190,7 +244,7 @@ export function draftValue(
 
 /** Whether the setting holds something else than its default. */
 export function differsFromDefault(item: SecuritySetting): boolean {
-  return item.value !== item.default
+  return !sameValue(item.value, item.default)
 }
 
 /** Whether the page offers "Reset to default" for the setting. */
@@ -223,7 +277,7 @@ export function buildChanges(
       errors[item.key] = checked.error
       continue
     }
-    if (checked.value !== item.value) changes[item.key] = checked.value
+    if (!sameValue(checked.value, item.value)) changes[item.key] = checked.value
   }
   return { changes, errors }
 }
@@ -248,13 +302,15 @@ export function serverFieldErrors(
   if (code !== SECURITY_INVALID || !params) return []
   const key = typeof params.key === 'string' ? params.key : ''
   if (key === '') return []
-  const rules: readonly SecurityRule[] = ['unknown', 'type', 'range', 'option', 'conflict']
+  const rules: readonly SecurityRule[] = ['unknown', 'type', 'range', 'option', 'conflict', 'item', 'too_wide', 'count']
   const rule = rules.find((r) => r === params.rule) ?? 'type'
   const error: SecurityFieldError = { rule }
   if (rule === 'range') {
     if (typeof params.min === 'number' && Number.isFinite(params.min)) error.min = params.min
     if (typeof params.max === 'number' && Number.isFinite(params.max)) error.max = params.max
   }
+  if (rule === 'count' && typeof params.max === 'number' && Number.isFinite(params.max)) error.max = params.max
+  if ((rule === 'item' || rule === 'too_wide') && typeof params.item === 'string') error.item = params.item
   const other = rule === 'conflict' && typeof params.other === 'string' && params.other !== key ? params.other : ''
   if (other === '') return [{ key, error }]
   return [
@@ -319,12 +375,38 @@ export function groupTitle(texts: SecurityTexts, group: string): string {
   return texts.te(key) ? texts.t(key) : group
 }
 
+/**
+ * The warning that goes with an enum's option while it is chosen
+ * (settings.security.items.<name>.optionWarnings.<option>), or "" for an
+ * option without one.
+ */
+export function optionWarning(texts: SecurityTexts, item: SecuritySetting, value: SecurityValue): string {
+  if (item.kind !== 'enum' || typeof value !== 'string') return ''
+  return itemText(texts, item.name, `optionWarnings.${value}`, '')
+}
+
 /** The label of an enum's option; the option itself when the page has no text for it. */
 export function optionLabel(texts: SecurityTexts, name: string, option: string): string {
   return itemText(texts, name, `options.${option}`, option)
 }
 
-/** A value of the setting as the page shows it ("2 hours", "On", an option's label). */
+/** How many entries of a list the page writes out before "and N more". */
+export const LIST_SHOWN = 3
+
+/**
+ * A list in words: "None", "1 entry: 10.0.0.0/8", "5 entries: a, b, c and
+ * 2 more".
+ */
+export function formatList(texts: SecurityTexts, entries: readonly unknown[]): string {
+  const base = 'settings.security.list'
+  const all = entries.map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
+  if (all.length === 0) return texts.t(`${base}.none`)
+  let shown = all.slice(0, LIST_SHOWN).join(', ')
+  if (all.length > LIST_SHOWN) shown = texts.t(`${base}.more`, { entries: shown, more: all.length - LIST_SHOWN })
+  return all.length === 1 ? texts.t(`${base}.one`, { entries: shown }) : texts.t(`${base}.many`, { count: all.length, entries: shown })
+}
+
+/** A value of the setting as the page shows it ("2 hours", "On", an option's label, a list). */
 export function formatSettingValue(texts: SecurityTexts, item: SecuritySetting, value: SecurityValue): string {
   switch (item.kind) {
     case 'duration':
@@ -335,6 +417,8 @@ export function formatSettingValue(texts: SecurityTexts, item: SecuritySetting, 
       return texts.t(value === true ? 'common.status.on' : 'common.status.off')
     case 'enum':
       return optionLabel(texts, item.name, String(value))
+    case 'list':
+      return formatList(texts, Array.isArray(value) ? value : [])
   }
   return String(value)
 }
@@ -382,8 +466,14 @@ export function fieldErrorMessage(
       return texts.t(`${base}.option`)
     case 'unknown':
       return texts.t(`${base}.unknown`)
+    case 'item':
+      return texts.t(`${base}.item`, { item: error.item ?? '' })
+    case 'too_wide':
+      return texts.t(`${base}.tooWide`, { item: error.item ?? '' })
+    case 'count':
+      return error.max === undefined ? texts.t(`${base}.outOfRange`) : texts.t(`${base}.count`, { max: texts.number(error.max) })
     default:
-      return texts.t(`${base}.type`)
+      return texts.t(item?.kind === 'list' ? `${base}.list` : `${base}.type`)
   }
 }
 
@@ -404,6 +494,7 @@ function auditValue(texts: SecurityTexts, name: string, kind: unknown, value: un
   if (kind === 'int' && typeof value === 'number') return texts.number(value)
   if (kind === 'enum' && typeof value === 'string') return optionLabel(texts, name, value)
   if (kind === 'bool' && typeof value === 'boolean') return texts.t(value ? 'common.status.on' : 'common.status.off')
+  if (kind === 'list' && Array.isArray(value)) return formatList(texts, value)
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 

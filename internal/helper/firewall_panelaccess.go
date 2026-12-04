@@ -156,7 +156,7 @@ func (f *Firewall) OpenPanel(ctx context.Context, log io.Writer) error {
 // limited no rule of the backend's own lets other hosts reach the new port
 // (the limit would not hold there). Nothing is checked while the firewall
 // is off.
-func (f *Firewall) checkPanelMove(ctx context.Context, remote string, port int) error {
+func (f *Firewall) checkPanelMove(ctx context.Context, c helperapi.Caller, port int) error {
 	f.mu.Lock()
 	cfg, err := f.load()
 	f.mu.Unlock()
@@ -178,5 +178,5 @@ func (f *Firewall) checkPanelMove(ctx context.Context, remote string, port int) 
 			return fwErr(helperapi.CodeFirewallPanelElsewhere, map[string]any{"rules": strings.Join(rules, "; ")})
 		}
 	}
-	return f.checkFor(cfg, remote, f.sshKept(ctx, cfg).ports, addPorts(slices.Clone(f.panelPorts()), port))
+	return f.checkFor(cfg, c, f.sshKept(ctx, cfg).ports, addPorts(slices.Clone(f.panelPorts()), port))
 }

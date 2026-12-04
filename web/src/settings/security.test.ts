@@ -11,17 +11,21 @@ import {
   buildChanges,
   canReset,
   checkValue,
+  cleanEntries,
   defaultDraft,
   draftFor,
   draftValue,
   fieldErrorMessage,
+  formatList,
   formatSettingValue,
+  optionWarning,
   groupSettings,
   groupTitle,
   joinDuration,
   optionLabel,
   rangeHint,
   resetChanges,
+  sameValue,
   serverFieldErrors,
   settingLabel,
   splitDuration,
@@ -81,6 +85,16 @@ const MESSAGES: Record<string, string> = {
   'settings.security.invalid.option': 'Choose one of the listed options.',
   'settings.security.invalid.unknown': 'Unknown setting.',
   'settings.security.invalid.conflict': 'Does not go with “{other}”.',
+  'settings.security.items.trusted_proxies.label': 'Trusted proxies',
+  'settings.security.items.unentered_response.optionWarnings.close': 'Closing may confuse monitors.',
+  'settings.security.invalid.item': '“{item}” is not an address or a network.',
+  'settings.security.invalid.tooWide': '“{item}” is too wide.',
+  'settings.security.invalid.count': 'At most {max} entries.',
+  'settings.security.invalid.list': 'Enter a list of entries.',
+  'settings.security.list.none': 'None',
+  'settings.security.list.one': '1 entry: {entries}',
+  'settings.security.list.many': '{count} entries: {entries}',
+  'settings.security.list.more': '{entries} and {more} more',
   'audit.detail.securityChange': '{name}: {from} → {to}',
   'audit.detail.securityReset': '{name}: back to the default ({to})',
   'common.status.on': 'On',
@@ -141,8 +155,8 @@ describe('durations', () => {
   })
 
   test('make a field that holds the value in its best unit', () => {
-    assert.deepEqual(draftFor(idle), { text: '2', unit: 'hour', flag: false, option: '', reset: false })
-    assert.deepEqual(draftFor(stepUp, 90), { text: '90', unit: 'second', flag: false, option: '', reset: false })
+    assert.deepEqual(draftFor(idle), { text: '2', unit: 'hour', flag: false, option: '', entries: [], reset: false })
+    assert.deepEqual(draftFor(stepUp, 90), { text: '90', unit: 'second', flag: false, option: '', entries: [], reset: false })
     assert.equal(defaultDraft(absolute).reset, true)
     assert.equal(defaultDraft(absolute).text, '12')
   })
@@ -349,5 +363,95 @@ describe('audit entries', () => {
     assert.deepEqual(auditSecurityDetails(texts, { key: idle.key, rule: 'range' }), ['Idle timeout'])
     assert.deepEqual(auditSecurityDetails(texts, {}), [])
     assert.deepEqual(auditSecurityDetails(texts, { changes: [null, 3, { old: 1 }] }), [])
+  })
+})
+
+const proxies = setting({
+  name: 'trusted_proxies',
+  group: 'proxy',
+  kind: 'list',
+  value: ['127.0.0.1'],
+  default: [],
+  min: null,
+  max: null,
+  maxItems: 3,
+})
+
+describe('lists', () => {
+  test('take the entries as typed: trimmed, without empty ones and duplicates, in order', () => {
+    assert.deepEqual(cleanEntries([' 10.0.0.0/8 ', '', '127.0.0.1', '10.0.0.0/8', '  ']), ['10.0.0.0/8', '127.0.0.1'])
+    const draft = draftFor(proxies)
+    assert.deepEqual(draft.entries, ['127.0.0.1'])
+    assert.notEqual(draft.entries, proxies.value, 'the draft has its own copy')
+    assert.deepEqual(draftValue(proxies, { ...draft, entries: ['::1', ' ::1 ', '127.0.0.1'] }), { value: ['::1', '127.0.0.1'], error: null })
+    assert.deepEqual(defaultDraft(proxies).entries, [])
+  })
+
+  test('are checked for their length only; the server checks each entry', () => {
+    assert.equal(checkValue(proxies, ['a', 'b', 'c']), null)
+    assert.deepEqual(checkValue(proxies, ['a', 'b', 'c', 'd']), { rule: 'count', max: 3 })
+    assert.deepEqual(checkValue(proxies, 'a'), { rule: 'type' })
+    assert.equal(checkValue({ ...proxies, maxItems: undefined }, ['a', 'b', 'c', 'd']), null)
+  })
+
+  test('compare entry by entry', () => {
+    assert.equal(sameValue(['a', 'b'], ['a', 'b']), true)
+    assert.equal(sameValue(['a', 'b'], ['b', 'a']), false)
+    assert.equal(sameValue([], []), true)
+    assert.equal(sameValue([], ''), false)
+    assert.equal(canReset({ ...proxies, changed: true }), true)
+    assert.equal(canReset({ ...proxies, value: [], changed: true }), false)
+    // Unchanged entries send nothing; another order is a change.
+    assert.deepEqual(buildChanges([proxies], drafts([proxies, { entries: [' 127.0.0.1', '127.0.0.1'] }])).changes, {})
+    assert.deepEqual(buildChanges([proxies], drafts([proxies, { entries: ['::1', '127.0.0.1'] }])).changes, {
+      [proxies.key]: ['::1', '127.0.0.1'],
+    })
+    assert.deepEqual(buildChanges([proxies], drafts([proxies, { entries: [] }])).changes, { [proxies.key]: [] })
+    assert.deepEqual(buildChanges([proxies], drafts([proxies, { entries: ['a', 'b', 'c', 'd'] }])).errors, {
+      [proxies.key]: { rule: 'count', max: 3 },
+    })
+  })
+
+  test('show the count and the first entries', () => {
+    assert.equal(formatList(texts, []), 'None')
+    assert.equal(formatList(texts, ['10.0.0.0/8']), '1 entry: 10.0.0.0/8')
+    assert.equal(formatList(texts, ['a', 'b', 'c']), '3 entries: a, b, c')
+    assert.equal(formatList(texts, ['a', 'b', 'c', 'd', 'e']), '5 entries: a, b, c and 2 more')
+    assert.equal(formatSettingValue(texts, proxies, ['127.0.0.1', '::1']), '2 entries: 127.0.0.1, ::1')
+    assert.equal(formatSettingValue(texts, proxies, 'not a list'), 'None')
+  })
+
+  test('name the refused entry of the server', () => {
+    const item = serverFieldErrors('settings.security_invalid', { key: proxies.key, rule: 'item', item: 'proxy.example' })
+    assert.deepEqual(item, [{ key: proxies.key, error: { rule: 'item', item: 'proxy.example' } }])
+    assert.equal(fieldErrorMessage(texts, proxies, item[0]!.error), '“proxy.example” is not an address or a network.')
+    const wide = serverFieldErrors('settings.security_invalid', { key: proxies.key, rule: 'too_wide', item: '0.0.0.0/0', max: 0 })
+    assert.equal(fieldErrorMessage(texts, proxies, wide[0]!.error), '“0.0.0.0/0” is too wide.')
+    const count = serverFieldErrors('settings.security_invalid', { key: proxies.key, rule: 'count', max: 64, item: '' })
+    assert.deepEqual(count[0]!.error, { rule: 'count', max: 64 })
+    assert.equal(fieldErrorMessage(texts, proxies, count[0]!.error), 'At most 64 entries.')
+    assert.equal(fieldErrorMessage(texts, proxies, { rule: 'type' }), 'Enter a list of entries.')
+    assert.equal(fieldErrorMessage(texts, idle, { rule: 'type' }), 'Enter a whole number.')
+  })
+
+  test('read in the audit log', () => {
+    const params = {
+      changes: [
+        { key: proxies.key, kind: 'list', old: [], new: ['127.0.0.1', '10.0.0.0/8'], reset: false },
+        { key: proxies.key, kind: 'list', old: ['a', 'b', 'c', 'd'], new: [], reset: true },
+      ],
+    }
+    assert.deepEqual(auditSecurityDetails(texts, params), [
+      'Trusted proxies: None → 2 entries: 127.0.0.1, 10.0.0.0/8',
+      'Trusted proxies: back to the default (None)',
+    ])
+  })
+})
+
+describe('option warnings', () => {
+  test('go with the chosen option only, when the page has one', () => {
+    assert.equal(optionWarning(texts, answer, 'close'), 'Closing may confuse monitors.')
+    assert.equal(optionWarning(texts, answer, 'nginx'), '')
+    assert.equal(optionWarning(texts, idle, 7200), '')
   })
 })

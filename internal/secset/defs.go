@@ -2,6 +2,12 @@
 
 package secset
 
+import (
+	"errors"
+	"net/netip"
+	"strings"
+)
+
 // The panel's security settings. Adding one takes exactly this:
 //
 //  1. Its definition here: a key constant ("security.<name>") and an entry
@@ -12,7 +18,8 @@ package secset
 //     group gets a Group constant.
 //  2. Its texts in both of the web UI's locales (settings.json):
 //     settings.security.items.<name>.label and .hint, for a choice
-//     .options.<option> for each option, for a new group
+//     .options.<option> for each option, for a list Item (the check of
+//     one entry) and MaxItems, for a new group
 //     settings.security.groups.<group>. TestEverySettingHasItsTexts
 //     enforces them.
 //  3. Reading it where it applies, through the registry (the panel's
@@ -65,6 +72,9 @@ func PanelDefs() []Def {
 		// Not the answer from before the setting ("plain"): the owner
 		// decided that upgrades hide the panel at once (P2 plan 4.9).
 		{Key: UnenteredResponse, Kind: KindEnum, Group: GroupAccess, Default: "nginx", Options: []string{"nginx", "plain", "close"}},
+		// Trusted proxies: none, and the header unused.
+		{Key: TrustedProxies, Kind: KindList, Group: GroupProxy, Default: "", Item: ProxyNetwork, MaxItems: MaxTrustedProxies},
+		{Key: ClientIPHeader, Kind: KindEnum, Group: GroupProxy, Default: ClientIPHeaders[0], Options: ClientIPHeaders},
 	}
 }
 
@@ -83,3 +93,91 @@ func PanelRules() []Rule {
 
 // Panel builds the panel's registry.
 func Panel() *Registry { return Must(PanelDefs(), PanelRules()...) }
+
+// Trusted proxies (api.ClientIP): who may tell the panel the client's
+// address in a request header. With no proxy listed, no header is read.
+const (
+	GroupProxy = "proxy"
+	// TrustedProxies are the addresses and networks of the reverse
+	// proxies or CDNs in front of the panel.
+	TrustedProxies = "security.trusted_proxies"
+	// ClientIPHeader is the header such a proxy puts the client's address
+	// in (ClientIPHeaders).
+	ClientIPHeader = "security.client_ip_header"
+	// MaxTrustedProxies bounds TrustedProxies.
+	MaxTrustedProxies = 64
+)
+
+// ClientIPHeaders are the options of ClientIPHeader, header names in
+// lower case: X-Forwarded-For (a list every proxy appends to), the others
+// a single address. The first is the default.
+var ClientIPHeaders = []string{"x-forwarded-for", "x-real-ip", "cf-connecting-ip", "true-client-ip"}
+
+// The narrowest networks still too wide to trust: a proxy network of
+// /7 or wider (IPv4) or /15 or wider (IPv6) holds a large part of the
+// Internet, and trusting it trusts what any client there writes into the
+// header. 0.0.0.0/0 and ::/0 are the extreme of it.
+const (
+	minProxyBits4 = 8
+	minProxyBits6 = 16
+)
+
+// ProxyNetwork checks an entry of TrustedProxies, an address or a network
+// in CIDR form (IPv4 or IPv6, no zone), and writes it the way the firewall
+// writes sources: an address of an IPv4 network mapped into IPv6 as IPv4,
+// the network masked (10.1.2.3/8 is 10.0.0.0/8), a single address without
+// a prefix length. Networks wider than /8 (IPv4) or /16 (IPv6), and those
+// that hold a whole 6to4, Teredo or NAT64 network, are refused with
+// ErrTooWide.
+func ProxyNetwork(s string) (string, error) {
+	// A zone names an interface of the host that wrote it: nothing a
+	// proxy's address is compared with.
+	if strings.Contains(s, "%") {
+		return "", errNotNetwork
+	}
+	var p netip.Prefix
+	if a, err := netip.ParseAddr(s); err == nil {
+		p = netip.PrefixFrom(a, a.BitLen())
+	} else if p, err = netip.ParsePrefix(s); err != nil {
+		return "", errNotNetwork
+	}
+	if p.Addr().Is4In6() {
+		if p.Bits() < 96 {
+			return "", ErrTooWide
+		}
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	p = p.Masked()
+	if (p.Addr().Is4() && p.Bits() < minProxyBits4) || (p.Addr().Is6() && p.Bits() < minProxyBits6 && !uniqueLocal(p)) {
+		return "", ErrTooWide
+	}
+	for _, t := range translated {
+		if p.Bits() <= t.Bits() && p.Contains(t.Addr()) {
+			return "", ErrTooWide
+		}
+	}
+	if p.IsSingleIP() {
+		return p.Addr().String(), nil
+	}
+	return p.String(), nil
+}
+
+var errNotNetwork = errors.New("secset: not an address or a network")
+
+// uniqueLocal reports whether p lies within the IPv6 unique local
+// addresses (fc00::/7), private like 10.0.0.0/8: they may be listed whole.
+func uniqueLocal(p netip.Prefix) bool {
+	ula := netip.MustParsePrefix("fc00::/7")
+	return p.Bits() >= ula.Bits() && ula.Contains(p.Addr())
+}
+
+// translated are IPv6 networks that carry IPv4 hosts or tunnels anyone can
+// send from: 6to4, Teredo, the NAT64 prefixes. A proxy entry that holds
+// one of them whole trusts a large part of the Internet, however narrow
+// its prefix looks; a single host inside one stays possible.
+var translated = []netip.Prefix{
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+}

@@ -83,7 +83,10 @@ func (m *Module) Info() module.Info {
 	}
 }
 
-// View is the firewall page's data.
+// View is the firewall page's data. ClientIP is the address the firewall
+// sees the caller's request connect to the panel from: the peer of the
+// connection, which behind a trusted proxy is the proxy (api.PeerIP), not
+// the client the proxy names.
 type View struct {
 	helperapi.FirewallStatus
 	ClientIP string `json:"clientIp"`
@@ -163,9 +166,13 @@ func (m *Module) Routes(r *api.Router) {
 		doc("Take the container's or its project's rule for a published port away (confirm within 60 s)"), change)
 }
 
+// callerOf is the caller of the firewall's actions, with both of its
+// addresses behind a trusted proxy (the client and the proxy): the
+// helper's lock-out checks keep each reachable where it connects.
 func callerOf(r *http.Request) helperapi.Caller {
 	who := modutil.ActorOf(r)
-	return helperapi.Caller{UserID: who.UserID, Username: who.Username, Remote: api.ClientIP(r), Source: who.Source}
+	remote, peer := modutil.Addresses(r)
+	return helperapi.Caller{UserID: who.UserID, Username: who.Username, Remote: remote, Peer: peer, Source: who.Source}
 }
 
 func helperError(err error) error {
@@ -196,7 +203,7 @@ func (m *Module) status(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return helperError(err)
 	}
-	return api.WriteJSON(w, http.StatusOK, View{FirewallStatus: st, ClientIP: api.ClientIP(r)})
+	return api.WriteJSON(w, http.StatusOK, View{FirewallStatus: st, ClientIP: api.PeerIP(r)})
 }
 
 // detach gives a request that changes the firewall a context of its own.
@@ -594,9 +601,13 @@ func (m *Module) plan(w http.ResponseWriter, r *http.Request) error {
 // startJob starts kind and audits it with params (the job's ID added).
 func (m *Module) startJob(w http.ResponseWriter, r *http.Request, kind string, params map[string]any, fn jobs.Func) error {
 	who := modutil.ActorOf(r)
+	remote, peer := modutil.Addresses(r)
 	job, err := m.Jobs.Start(r.Context(), jobs.Spec{
 		Kind: kind, Params: map[string]any{}, Permission: Read, ManagePermission: Manage, Locks: []string{"firewall"},
-		Actor: jobs.Actor{UserID: who.UserID, Username: who.Username, Source: who.Source, Remote: api.ClientIP(r)},
+		// Both addresses, like callerOf: switching the firewall on checks
+		// that the caller can still reach the panel. The job records the
+		// client.
+		Actor: jobs.Actor{UserID: who.UserID, Username: who.Username, Source: who.Source, Remote: remote, Peer: peer},
 	}, fn)
 	if err != nil {
 		return err

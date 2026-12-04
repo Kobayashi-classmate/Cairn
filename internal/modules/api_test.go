@@ -75,6 +75,15 @@ type fakeHelper struct {
 	errs      map[string]error // per-action failures
 	// fds answer CallFD per action.
 	fds map[string]func() (*os.File, error)
+	// callers are the callers of the last call of each action.
+	callers map[string]helperapi.Caller
+}
+
+// callerOf is the caller of the last call of action.
+func (f *fakeHelper) callerOf(action string) helperapi.Caller {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.callers[action]
 }
 
 // CallFD answers like Call, with the file fds gives for the action.
@@ -113,10 +122,14 @@ func (f *fakeHelper) called(action string) bool {
 	return slices.Contains(f.calls, action)
 }
 
-func (f *fakeHelper) Call(_ context.Context, action string, _ helperapi.Caller, req, resp any) error {
+func (f *fakeHelper) Call(_ context.Context, action string, caller helperapi.Caller, req, resp any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, action)
+	if f.callers == nil {
+		f.callers = map[string]helperapi.Caller{}
+	}
+	f.callers[action] = caller
 	if f.requests == nil {
 		f.requests = map[string]json.RawMessage{}
 	}
@@ -331,7 +344,7 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	registry.Mount(router)
 	router.Handle("GET /api/v1/openapi.json", router.ServeOpenAPI("Cairn API", "test"),
 		api.Require(authz.Self), api.Doc("meta", "This OpenAPI document"))
-	srv := httptest.NewUnstartedServer(api.Recover(log, gate.Handler(router)))
+	srv := httptest.NewUnstartedServer(core.Chain(settings.Clients(), gate, log, router))
 	srv.Config.ConnContext = api.ConnContext
 	srv.Config.DisableGeneralOptionsHandler = true
 	srv.Listener = tlsutil.HandshakeOnly(srv.Listener)

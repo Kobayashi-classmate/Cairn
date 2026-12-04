@@ -224,10 +224,13 @@ func (s *Server) audit(action string, c helperapi.Caller, cred *unix.Ucred, resu
 	if cred != nil {
 		uid = cred.Uid
 	}
-	s.Log.Info("audit",
-		"action", action, "result", result,
-		"user", c.Username, "user_id", c.UserID, "source", c.Source, "remote", c.Remote,
-		"peer_uid", uid, "duration_ms", time.Since(start).Milliseconds())
+	args := []any{"action", action, "result", result,
+		"user", c.Username, "user_id", c.UserID, "source", c.Source, "remote", c.Remote}
+	if c.Peer != "" {
+		// The trusted proxy the request came through.
+		args = append(args, "via", c.Peer)
+	}
+	s.Log.Info("audit", append(args, "peer_uid", uid, "duration_ms", time.Since(start).Milliseconds())...)
 }
 
 func writeErr(w http.ResponseWriter, status int, e *helperapi.Error) {

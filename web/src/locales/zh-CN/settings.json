@@ -43,11 +43,13 @@
     "panelDescription": "对所有登录本面板的人生效，修改后立即生效。",
     "groups": {
       "sessions": "登录和会话",
-      "access": "面板访问"
+      "access": "面板访问",
+      "proxy": "反向代理和 CDN"
     },
     "groupNotes": {
       "sessions": "修改立即对所有已登录的会话生效：时间改短后，可能有人被退出登录，也包括你自己。",
-      "access": "修改后，从下一个请求起按新的设置应答。"
+      "access": "修改后，从下一个请求起按新的设置应答。",
+      "proxy": "只有面板端口只能经由这些代理访问时（在“防火墙 › 面板访问”中把端口只开放给它们），并且代理会自己设置所选的请求头，才可以添加。修改立即生效，不会让任何人退出登录；但限定了来源地址的 API 令牌和“新网络登录”通知按客户端地址判断，会随这个列表变化。添加 127.0.0.1 后，本服务器上的任何程序都能自己声明客户端地址。"
     },
     "items": {
       "session_idle": {
@@ -70,6 +72,25 @@
           "nginx": "像 nginx 一样返回“404 Not Found”页面",
           "plain": "返回最简的“404 page not found”文本",
           "close": "不应答，直接断开连接。这时入口地址访问已到期的浏览器只会显示连接错误，看起来和面板停机一样；重新打开入口地址即可进入。"
+        }
+      },
+      "trusted_proxies": {
+        "label": "可信代理",
+        "hint": "面板前面的反向代理或 CDN 的地址或网段（CIDR）。只有来自它们的请求才能用请求头告知客户端地址；不填时不读取任何请求头，每个请求按连接来源的地址算。"
+      },
+      "client_ip_header": {
+        "label": "客户端地址请求头",
+        "hint": "列表中的代理用来告知客户端地址的请求头。代理必须在每个请求上自己设置它，覆盖客户端发来的值。X-Forwarded-For 并列出链路上的每一个代理（Cloudflare 在本机 nginx 前面时：127.0.0.1 和 Cloudflare 的网段）是安全的选择。没有填写可信代理时不起作用。",
+        "options": {
+          "x-forwarded-for": "X-Forwarded-For（推荐）",
+          "x-real-ip": "X-Real-IP",
+          "cf-connecting-ip": "CF-Connecting-IP（Cloudflare）",
+          "true-client-ip": "True-Client-IP"
+        },
+        "optionWarnings": {
+          "x-real-ip": "只要请求来自列表中的代理，X-Real-IP 就会被采信。只有该代理总是自己设置它、覆盖客户端发来的值时才可以使用（nginx：proxy_set_header X-Real-IP $remote_addr;）；否则任何客户端都能自选地址。X-Forwarded-For 是安全的选择。",
+          "cf-connecting-ip": "只要请求来自列表中的代理，CF-Connecting-IP 就会被采信。Cloudflare 会覆盖它，所以只有 Cloudflare 直接连接面板、列表中只有 Cloudflare 的网段时才可以使用。Cloudflare 和面板之间还有 nginx 等代理时，请选 X-Forwarded-For 并把两者都列出。",
+          "true-client-ip": "只要请求来自列表中的代理，True-Client-IP 就会被采信。只有该代理或 CDN 总是自己设置它、覆盖客户端发来的值时才可以使用；否则任何客户端都能自选地址。X-Forwarded-For 是安全的选择。"
         }
       }
     },
@@ -102,7 +123,23 @@
       "outOfRange": "超出允许的范围。",
       "option": "请从列表中选择。",
       "unknown": "面板不认识这项设置，请刷新页面。",
-      "conflict": "与“{other}”不相容，请两项一起修改后保存。"
+      "conflict": "与“{other}”不相容，请两项一起修改后保存。",
+      "item": "“{item}”不是地址或网段。",
+      "tooWide": "“{item}”这个网段太大：IPv4 不能大于 /8，IPv6 不能大于 /16。",
+      "count": "最多 {max} 项。",
+      "list": "请填写条目列表。"
+    },
+    "list": {
+      "none": "无",
+      "one": "1 项：{entries}",
+      "many": "{count} 项：{entries}",
+      "more": "{entries} 及另外 {more} 项",
+      "placeholder": "填写地址或网段后按回车"
+    },
+    "proxy": {
+      "seen": "面板看到你的地址是 {address}。",
+      "via": "经由可信代理 {peer} 转发。",
+      "untrusted": "你的请求经过了一个不在列表里的代理（{peer}）：在添加之前，面板把它后面的所有客户端都当作 {peer}，登录限制和日志里都是如此。"
     }
   },
   "recoveryCodes": {

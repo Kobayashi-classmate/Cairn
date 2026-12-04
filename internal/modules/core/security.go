@@ -67,7 +67,13 @@ func (s *Settings) loadSecurity(ctx context.Context, db *sql.DB, log *slog.Logge
 	if len(ignored) > 0 && !repeated {
 		log.Warn("stored security settings ignored: they do not fit their range or each other, the defaults apply",
 			"keys", strings.Join(ignored, ","))
+		if proxiesIgnored(ignored) {
+			log.Warn("no proxy is trusted until the trusted-proxy settings are saved again: a stored value of them was ignored")
+		}
 	}
+	// What the read ignored decides whether the trusted proxies are in
+	// force (applyProxies), also when no value changed.
+	s.applyProxies()
 	return changes, nil
 }
 
@@ -111,26 +117,33 @@ func (s *Settings) WatchSecurity(ctx context.Context, db *sql.DB, every time.Dur
 
 // securityItem is a security setting as the settings page shows it.
 // Counts and durations (in seconds) are numbers, switches booleans,
-// choices strings; Min and Max bound counts and durations, Options are a
-// choice's values.
+// choices strings, lists arrays of strings; Min and Max bound counts and
+// durations, Options are a choice's values, MaxItems bounds a list.
 type securityItem struct {
 	Key string `json:"key"`
 	// Name is the key without "security.": the settings page's texts are
 	// settings.security.items.<name>.
-	Name    string   `json:"name"`
-	Group   string   `json:"group"`
-	Kind    string   `json:"kind"`
-	Value   any      `json:"value"`
-	Default any      `json:"default"`
-	Min     *int64   `json:"min"`
-	Max     *int64   `json:"max"`
-	Options []string `json:"options"`
+	Name     string   `json:"name"`
+	Group    string   `json:"group"`
+	Kind     string   `json:"kind"`
+	Value    any      `json:"value"`
+	Default  any      `json:"default"`
+	Min      *int64   `json:"min"`
+	Max      *int64   `json:"max"`
+	Options  []string `json:"options"`
+	MaxItems *int     `json:"maxItems"`
 	// Changed: an administrator set the value (it may equal the default).
 	Changed bool `json:"changed"`
 }
 
 type securityResponse struct {
 	Items []securityItem `json:"items"`
+	// Client is where this request came from under the trusted-proxy
+	// settings as they are now: the address the panel uses for the
+	// caller, the connection's peer, whether a trusted proxy named the
+	// address, and whether the request carries forwarding headers that
+	// were not used (a proxy in front that is not on the list).
+	Client api.Client `json:"client"`
 }
 
 // securityBody sets security settings by key; null puts one back to its
@@ -139,7 +152,7 @@ type securityBody struct {
 	Values map[string]any `json:"values"`
 }
 
-func (m *Module) securityItems() securityResponse {
+func (m *Module) securityItems(r *http.Request) securityResponse {
 	items := m.Settings.security.Items()
 	out := make([]securityItem, 0, len(items))
 	for _, it := range items {
@@ -151,18 +164,23 @@ func (m *Module) securityItems() securityResponse {
 		if it.Kind == secset.KindInt || it.Kind == secset.KindDuration {
 			v.Min, v.Max = &it.Min, &it.Max
 		}
+		if it.Kind == secset.KindList {
+			v.MaxItems = &it.MaxItems
+		}
 		out = append(out, v)
 	}
-	return securityResponse{Items: out}
+	return securityResponse{Items: out, Client: m.securityClient(r)}
 }
 
-func (m *Module) getSecurity(w http.ResponseWriter, _ *http.Request) error {
-	return api.WriteJSON(w, http.StatusOK, m.securityItems())
+func (m *Module) getSecurity(w http.ResponseWriter, r *http.Request) error {
+	return api.WriteJSON(w, http.StatusOK, m.securityItems(r))
 }
 
 // storedForm turns a value of the request into the setting's stored form,
 // strictly by the setting's kind: a whole number for counts and durations,
-// a boolean for switches, a string for choices. nil is nil (the default).
+// a boolean for switches, a string for choices, an array of strings for
+// lists (each entry checked and made canonical, see secset.Def.List). nil
+// is nil (the default).
 func storedForm(d secset.Def, v any) (*string, error) {
 	if v == nil {
 		return nil, nil
@@ -195,6 +213,22 @@ func storedForm(d secset.Def, v any) (*string, error) {
 			return nil, bad
 		}
 		s = str
+	case secset.KindList:
+		arr, ok := v.([]any)
+		if !ok {
+			return nil, bad
+		}
+		entries := make([]string, len(arr))
+		for i, e := range arr {
+			if entries[i], ok = e.(string); !ok {
+				return nil, bad
+			}
+		}
+		list, err := d.List(entries)
+		if err != nil {
+			return nil, err
+		}
+		s = list
 	default:
 		return nil, bad
 	}
@@ -224,10 +258,14 @@ func securityValues(reg *secset.Registry, in map[string]any) (map[string]*string
 	return out, nil
 }
 
+// maxErrorItem bounds the refused entry of a list in an error, which
+// repeats what the request sent.
+const maxErrorItem = 128
+
 // securityError is the API's answer to a refused value.
 func securityError(e *secset.Error) error {
 	return api.NewError(http.StatusBadRequest, "settings.security_invalid", map[string]any{
-		"key": e.Key, "name": secset.Name(e.Key), "rule": e.Rule, "min": e.Min, "max": e.Max, "other": e.Other,
+		"key": e.Key, "name": secset.Name(e.Key), "rule": e.Rule, "min": e.Min, "max": e.Max, "other": e.Other, "item": clip(e.Item, maxErrorItem),
 	})
 }
 
@@ -262,6 +300,8 @@ func (m *Module) setSecurity(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Apply removed the rows its read ignored.
+	m.Settings.securityStoredClean()
 	if len(changes) > 0 {
 		list := reg.Params(changes)
 		m.audit(r, modutil.ActorOf(r), "settings.security", "ok", map[string]any{"changes": list})
@@ -269,5 +309,5 @@ func (m *Module) setSecurity(w http.ResponseWriter, r *http.Request) error {
 		m.Events.Publish(events.Event{Type: events.SecuritySettingsChanged, Level: events.Warning,
 			Params: map[string]any{"source": securitySourceWeb, "user": p.Username, "ip": api.ClientIP(r), "changes": list}})
 	}
-	return api.WriteJSON(w, http.StatusOK, m.securityItems())
+	return api.WriteJSON(w, http.StatusOK, m.securityItems(r))
 }

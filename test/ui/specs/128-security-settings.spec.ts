@@ -10,8 +10,10 @@
 // server, at both fields, and accepted once both change in one save; one
 // setting and then the whole group reset to the defaults. The access
 // group shows the answer without the entry address (nginx by default)
-// with its three choices; nothing is saved there. Every setting is put
-// back as it was, also after a failure.
+// with its three choices; nothing is saved there. The proxy group says
+// which address the panel sees for the browser, and a network too wide
+// to trust is refused at its field (nothing is stored). Every setting is
+// put back as it was, also after a failure.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ApiSession, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
 
@@ -23,7 +25,7 @@ const UNENTERED = 'security.unentered_response'
 
 interface Item {
   key: string
-  value: number | boolean | string
+  value: number | boolean | string | string[]
   changed: boolean
 }
 
@@ -226,5 +228,42 @@ test('security settings: the answer without the entry address offers its three c
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   await expect(sheet).toBeHidden()
+  expect(errors).toEqual([])
+})
+
+test('security settings: the proxy group shows the address the panel sees and refuses a network too wide', async ({ page }) => {
+  const errors = watchErrors(page, ['settings.security_invalid'])
+  await prefer(page, { lang })
+  await signIn(page, lang)
+  const s = await ApiSession.open()
+  const view = (await s.call('GET', '/settings/security')).body
+  await s.close()
+  await page.goto('/settings/security')
+  const card = groupCard(page, 'proxy')
+  await expect(card).toBeVisible()
+  // The test machine reaches the panel directly: the address is the
+  // peer, the same for the page and for this API session.
+  const seen = card.locator('[data-proxy-client]')
+  await expect(seen.getByText(t(lang, 'settings.security.proxy.seen', { address: view.client.address }))).toBeVisible()
+  await expect(row(card, 'security.trusted_proxies').getByText(t(lang, 'settings.security.list.none'), { exact: true })).toBeVisible()
+
+  await card.getByRole('button', { name: t(lang, 'settings.security.change'), exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: t(lang, 'settings.security.groups.proxy') })
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByText(t(lang, 'settings.security.groupNotes.proxy'))).toBeVisible()
+  const field = sheet.getByLabel(label('trusted_proxies'), { exact: true })
+  await field.fill('0.0.0.0/0')
+  await field.press('Enter')
+  await sheet.getByRole('button', { name: t(lang, 'settings.security.save'), exact: true }).click()
+  await stepUpIfAsked(page, lang, { withinMs: 8000 })
+  await expect(sheet.getByText(t(lang, 'settings.security.invalid.tooWide', { item: '0.0.0.0/0' }), { exact: true })).toBeVisible()
+  await page.screenshot({ path: shot('128-security-proxy-too-wide') })
+  await sheet.getByRole('button', { name: t(lang, 'common.action.cancel'), exact: true }).click()
+  await expect(sheet).toBeHidden()
+
+  const after = await ApiSession.open()
+  const stored = (await after.call('GET', '/settings/security')).body.items.find((i: Item) => i.key === 'security.trusted_proxies')
+  await after.close()
+  expect(stored).toMatchObject({ value: [], changed: false })
   expect(errors).toEqual([])
 })

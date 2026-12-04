@@ -566,12 +566,33 @@ func coversPort(r helperapi.FirewallRule, port int) bool {
 // check refuses configurations that would block the caller's own address
 // from the panel or SSH, and trusted addresses overlapping blocked ones:
 // backends order rules differently, so the result must not depend on it.
-func (f *Firewall) check(cfg fwConfig, remote string, ssh []int) error {
-	return f.checkFor(cfg, remote, ssh, f.panelPorts())
+//
+// The caller has two addresses when a trusted reverse proxy forwarded its
+// request (helperapi.Caller): the client (Remote) and the connection to
+// the panel's port (Peer, the proxy). Each is checked where it connects:
+// a blocked address cuts off every port, so both are checked against the
+// blocked addresses; the panel's port, its access limit included, is
+// reached by the connection, so the peer is checked there and the client
+// is not (it never connects to that port: "the panel's port for the proxy
+// only" must stay possible); SSH is reached directly, so the client is
+// checked against deny rules on the SSH ports. Without a proxy both are
+// the same address.
+func (f *Firewall) check(cfg fwConfig, c helperapi.Caller, ssh []int) error {
+	return f.checkFor(cfg, c, ssh, f.panelPorts())
+}
+
+// callerAddr reads one of the caller's addresses; ok is false for none
+// (the command line).
+func callerAddr(s string) (netip.Addr, bool) {
+	ip, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ip.Unmap(), true
 }
 
 // checkFor is check with the panel on the ports panel.
-func (f *Firewall) checkFor(cfg fwConfig, remote string, ssh, panel []int) error {
+func (f *Firewall) checkFor(cfg fwConfig, c helperapi.Caller, ssh, panel []int) error {
 	type entry struct {
 		p    netip.Prefix
 		text string
@@ -619,37 +640,58 @@ func (f *Firewall) checkFor(cfg fwConfig, remote string, ssh, panel []int) error
 	if err := checkForwards(cfg.Forwards, append(slices.Clone(ssh), panel...)); err != nil {
 		return err
 	}
-	ip, err := netip.ParseAddr(remote)
-	if err != nil {
-		return nil //nolint:nilerr // no caller address (command line): nothing to protect
-	}
-	ip = ip.Unmap()
-	for _, a := range cfg.Addresses {
-		if p, ok := helperapi.ParseSource(a.Address); ok && a.Action == helperapi.FirewallDeny && p.Contains(ip) {
-			return fwErr(helperapi.CodeFirewallSelfBlock, map[string]any{"address": remote})
-		}
-	}
-	if err := panelReaches(cfg, ip, remote); err != nil {
-		return err
-	}
-	keep := append(portStrings(ssh), portStrings(panel)...)
-	for _, r := range denyRules {
-		hit := false
-		for _, s := range r.Sources {
-			if p, ok := helperapi.ParseSource(s); ok && p.Contains(ip) {
-				hit = true
-			}
-		}
-		if !hit {
+	client, clientOK := callerAddr(c.Remote)
+	peer, peerOK := callerAddr(c.Connection())
+	// Blocked addresses: both, every port.
+	for _, who := range []struct {
+		ip   netip.Addr
+		ok   bool
+		text string
+	}{{client, clientOK, c.Remote}, {peer, peerOK, c.Connection()}} {
+		if !who.ok {
 			continue
 		}
-		for _, k := range keep {
-			if n, _ := strconv.Atoi(k); n > 0 && coversPort(r, n) {
-				return fwErr(helperapi.CodeFirewallSelfBlock, map[string]any{"address": remote})
+		for _, a := range cfg.Addresses {
+			if p, ok := helperapi.ParseSource(a.Address); ok && a.Action == helperapi.FirewallDeny && p.Contains(who.ip) {
+				return fwErr(helperapi.CodeFirewallSelfBlock, map[string]any{"address": who.text})
 			}
+		}
+	}
+	// The panel's port: the connection.
+	if peerOK {
+		if err := panelReaches(cfg, peer, c.Connection()); err != nil {
+			return err
+		}
+	}
+	for _, r := range denyRules {
+		if clientOK && sourcesContain(r, client) && coversAny(r, ssh) {
+			return fwErr(helperapi.CodeFirewallSelfBlock, map[string]any{"address": c.Remote})
+		}
+		if peerOK && sourcesContain(r, peer) && coversAny(r, panel) {
+			return fwErr(helperapi.CodeFirewallSelfBlock, map[string]any{"address": c.Connection()})
 		}
 	}
 	return nil
+}
+
+// sourcesContain reports whether a rule's sources hold ip.
+func sourcesContain(r helperapi.FirewallRule, ip netip.Addr) bool {
+	for _, s := range r.Sources {
+		if p, ok := helperapi.ParseSource(s); ok && p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// coversAny reports whether a rule covers one of the ports.
+func coversAny(r helperapi.FirewallRule, ports []int) bool {
+	for _, n := range ports {
+		if n > 0 && coversPort(r, n) {
+			return true
+		}
+	}
+	return false
 }
 
 // Changes -----------------------------------------------------------------
@@ -737,7 +779,7 @@ func (f *Firewall) change(ctx context.Context, c helperapi.Caller, kind string, 
 		return helperapi.FirewallChange{}, err
 	}
 	ssh := f.sshRemember(ctx, &cfg)
-	if err := f.check(cfg, c.Remote, ssh.ports); err != nil {
+	if err := f.check(cfg, c, ssh.ports); err != nil {
 		return helperapi.FirewallChange{}, err
 	}
 	if !on {
@@ -1182,7 +1224,7 @@ func (f *Firewall) enable(ctx context.Context, c helperapi.Caller, o fwEnable, l
 	}
 	ssh := f.sshRemember(ctx, &cfg, o.keepSSH...)
 	cfg.Enabled, cfg.Backend = true, sys.backend
-	if err := f.check(cfg, c.Remote, ssh.ports); err != nil {
+	if err := f.check(cfg, c, ssh.ports); err != nil {
 		return nil, err
 	}
 	r := f.render(cfg, ssh.ports)

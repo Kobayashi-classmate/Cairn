@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/config"
+	entrygate "github.com/Kobayashi-classmate/Cairn/internal/entry"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 )
 
@@ -211,6 +212,8 @@ func (p *panelProbe) webVersion(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The shape cairn-web lets past Basic Auth (entrygate.HealthCheckAgent).
+	req.Header.Set("User-Agent", entrygate.HealthCheckAgent)
 	res, err := web.Do(req)
 	if err != nil {
 		return "", err

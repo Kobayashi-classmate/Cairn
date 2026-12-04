@@ -27,7 +27,7 @@ func (r *Registry) Find(name string) (Def, bool) {
 
 // Typed is a stored form as the API and the audit log give it: an int64
 // for counts and durations (seconds), a bool for switches, the string for
-// choices.
+// choices, a []string (never nil) for lists.
 func (d Def) Typed(stored string) any {
 	switch d.Kind {
 	case KindInt, KindDuration:
@@ -36,6 +36,8 @@ func (d Def) Typed(stored string) any {
 		}
 	case KindBool:
 		return stored == On
+	case KindList:
+		return splitList(stored)
 	}
 	return stored
 }

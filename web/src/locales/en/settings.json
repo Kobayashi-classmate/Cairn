@@ -43,11 +43,13 @@
     "panelDescription": "For everyone who signs in to this panel. Changes apply at once.",
     "groups": {
       "sessions": "Sign-in and sessions",
-      "access": "Access to the panel"
+      "access": "Access to the panel",
+      "proxy": "Reverse proxy and CDN"
     },
     "groupNotes": {
       "sessions": "Changes apply at once to every signed-in session: a shorter time can sign people out, you included.",
-      "access": "A change applies from the next request on."
+      "access": "A change applies from the next request on.",
+      "proxy": "Only list proxies when the panel’s port cannot be reached except through them (limit it to their addresses in Firewall › Panel access), and only proxies that set the chosen header themselves. Changes apply at once and sign nobody out, but API tokens limited to source addresses and the “new network” sign-in notices follow the client’s address, so they change with this list. Once 127.0.0.1 is listed, any program on this server can state its own client address."
     },
     "items": {
       "session_idle": {
@@ -70,6 +72,25 @@
           "nginx": "Like nginx: a “404 Not Found” page",
           "plain": "Minimal “404 page not found” text",
           "close": "No answer: close the connection. A browser whose access through the entry address ran out then only shows a connection error, as if the panel were down; opening the entry address again lets it back in."
+        }
+      },
+      "trusted_proxies": {
+        "label": "Trusted proxies",
+        "hint": "Addresses or networks (CIDR) of the reverse proxies or CDN in front of the panel. Only requests from them may name the client’s address in a header; with none listed, no header is read and every request has the address it connects from."
+      },
+      "client_ip_header": {
+        "label": "Client address header",
+        "hint": "The header in which a listed proxy states the client’s address. The proxy must set it itself on every request, overwriting what the client sent. X-Forwarded-For, with every proxy of the chain listed (for Cloudflare in front of nginx on this server: 127.0.0.1 and Cloudflare’s ranges), is the safe choice. No effect while no proxy is listed.",
+        "options": {
+          "x-forwarded-for": "X-Forwarded-For (recommended)",
+          "x-real-ip": "X-Real-IP",
+          "cf-connecting-ip": "CF-Connecting-IP (Cloudflare)",
+          "true-client-ip": "True-Client-IP"
+        },
+        "optionWarnings": {
+          "x-real-ip": "X-Real-IP is believed whenever a request comes from a listed proxy. Keep it only if that proxy always sets it itself, overwriting the client’s (nginx: proxy_set_header X-Real-IP $remote_addr;). Otherwise any client can choose its address; X-Forwarded-For is the safe choice.",
+          "cf-connecting-ip": "CF-Connecting-IP is believed whenever a request comes from a listed proxy. Cloudflare overwrites it, so keep it only when Cloudflare connects to the panel directly and only Cloudflare’s ranges are listed. With nginx or another proxy between Cloudflare and the panel, choose X-Forwarded-For and list both.",
+          "true-client-ip": "True-Client-IP is believed whenever a request comes from a listed proxy. Keep it only if that proxy or CDN always sets it itself, overwriting the client’s; otherwise any client can choose its address. X-Forwarded-For is the safe choice."
         }
       }
     },
@@ -102,7 +123,23 @@
       "outOfRange": "This value is outside the allowed range.",
       "option": "Choose one of the listed options.",
       "unknown": "The panel does not know this setting. Reload the page.",
-      "conflict": "Does not go with “{other}”. Change both and save them together."
+      "conflict": "Does not go with “{other}”. Change both and save them together.",
+      "item": "“{item}” is not an address or a network.",
+      "tooWide": "“{item}” is too wide a network: IPv4 networks must be /8 or narrower, IPv6 networks /16 or narrower.",
+      "count": "At most {max} entries.",
+      "list": "Enter a list of entries."
+    },
+    "list": {
+      "none": "None",
+      "one": "1 entry: {entries}",
+      "many": "{count} entries: {entries}",
+      "more": "{entries} and {more} more",
+      "placeholder": "An address or a network, then Enter"
+    },
+    "proxy": {
+      "seen": "The panel sees your address as {address}.",
+      "via": "It came from the trusted proxy {peer}.",
+      "untrusted": "Your request came through a proxy ({peer}) that is not on the list: until it is, every client behind it looks like {peer} to the panel, in sign-in limits and in the logs."
     }
   },
   "recoveryCodes": {

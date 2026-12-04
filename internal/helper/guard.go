@@ -640,8 +640,11 @@ func (g *Guard) ban(ctx context.Context, c helperapi.Caller, q helperapi.GuardBa
 		return helperapi.GuardBans{}, guardErr("validation.invalid", map[string]any{"field": "address", "rule": "ip"})
 	}
 	a = a.Unmap()
-	if sameHost(c.Remote, a) {
-		return helperapi.GuardBans{}, guardErr(helperapi.CodeGuardSelfBan, map[string]any{"address": c.Remote})
+	// Neither the client nor the proxy it came through (helperapi.Caller).
+	for _, own := range []string{c.Remote, c.Peer} {
+		if sameHost(own, a) {
+			return helperapi.GuardBans{}, guardErr(helperapi.CodeGuardSelfBan, map[string]any{"address": own})
+		}
 	}
 	if on, err := g.enabled(); err != nil {
 		return helperapi.GuardBans{}, err

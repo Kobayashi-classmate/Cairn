@@ -53,9 +53,14 @@ func (m *Module) panelPortRoutes(r *api.Router) {
 		doc("Keep a move of the panel, with the token its answer gave; only over the new port"), api.Returns(200, struct{}{}))
 }
 
+// panelCaller is the caller of a move of the panel's port, with both of
+// its addresses behind a trusted proxy: the helper checks that the
+// firewall lets the connection (the proxy) reach the new port, and that
+// no blocked address holds either of them.
 func panelCaller(r *http.Request) helperapi.Caller {
 	who := modutil.ActorOf(r)
-	return helperapi.Caller{UserID: who.UserID, Username: who.Username, Remote: api.ClientIP(r), Source: who.Source}
+	remote, peer := modutil.Addresses(r)
+	return helperapi.Caller{UserID: who.UserID, Username: who.Username, Remote: remote, Peer: peer, Source: who.Source}
 }
 
 func panelPortError(err error) error {
@@ -163,7 +168,7 @@ func (m *Module) confirmPanelPort(w http.ResponseWriter, r *http.Request) error 
 	defer cancel()
 	r = r.WithContext(ctx)
 	var kept helperapi.PanelPortPending
-	if err := m.Helper.Call(ctx, helperapi.ActionPanelPortConfirm, helperapi.Caller{Remote: api.ClientIP(r), Source: "web"}, req, &kept); err != nil {
+	if err := m.Helper.Call(ctx, helperapi.ActionPanelPortConfirm, panelConfirmCaller(r), req, &kept); err != nil {
 		if he, ok := helperapi.AsError(err); ok && he.Code == helperapi.CodePanelPortNoPending {
 			return noPending
 		}
@@ -223,4 +228,11 @@ func (m *Module) CheckPanelPort(ctx context.Context) {
 	}
 	m.Events.Publish(events.Event{Type: events.SystemPanelPortRolledBack, Level: events.Warning,
 		Params: map[string]any{"port": rb.OldPort, "unconfirmed": rb.NewPort, "user": rb.User}, DedupeKey: "panel.port_rollback:" + rb.ID})
+}
+
+// panelConfirmCaller is the caller of a confirmation, which comes without
+// a session: its addresses only.
+func panelConfirmCaller(r *http.Request) helperapi.Caller {
+	remote, peer := modutil.Addresses(r)
+	return helperapi.Caller{Remote: remote, Peer: peer, Source: "web"}
 }

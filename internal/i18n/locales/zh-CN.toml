@@ -61,6 +61,8 @@
 "cli.security.options" = "可选 {{.Options}}"
 "cli.security.on" = "开"
 "cli.security.off" = "关"
+"cli.security.none" = "无"
+"cli.security.max_items" = "最多 {{.Max}} 项"
 "cli.security.ignored" = "以下设置保存的值不符合要求，已忽略，按默认值生效：{{.Names}}"
 "cli.security.defaults_hint" = "可以在面板的“设置 › 安全”中修改。如果某个值让你无法进入面板，可以运行 sudo cairn security defaults 把设置恢复默认（只恢复其中几项：sudo cairn security defaults 名称...）"
 "cli.security.unknown" = "{{.Name}} 不是安全设置。可用的设置有：{{.Names}}"

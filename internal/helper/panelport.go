@@ -350,7 +350,7 @@ func (p *PanelPort) set(ctx context.Context, c helperapi.Caller, q helperapi.Pan
 		return helperapi.PanelPortChange{}, err
 	}
 	if p.Firewall != nil {
-		if err := p.Firewall.checkPanelMove(ctx, c.Remote, q.Port); err != nil {
+		if err := p.Firewall.checkPanelMove(ctx, c, q.Port); err != nil {
 			return helperapi.PanelPortChange{}, err
 		}
 	}

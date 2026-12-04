@@ -58,6 +58,7 @@ func basicHeader(user, password string) map[string]string {
 func serveFrom(g *Gate, remote, local, method, target string, cookies []*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, target, nil)
 	r.RemoteAddr = remote
+	r.Header.Set("User-Agent", HealthCheckAgent)
 	if local != "" {
 		addr, err := net.ResolveTCPAddr("tcp", local)
 		if err != nil {
@@ -363,8 +364,8 @@ func TestBasicTokensPass(t *testing.T) {
 	}
 }
 
-// The update's health check (GET or HEAD of the metadata from this
-// machine, through the entry) passes without Basic Auth; nothing else on
+// The update's health check (a GET of the metadata from this machine with
+// the probe's User-Agent, through the entry) passes without Basic Auth; nothing else on
 // the loopback does, and the metadata from anywhere else does not.
 func TestBasicLetsTheHealthCheckThrough(t *testing.T) {
 	g, _, c := basicGate(t, nil)
@@ -374,7 +375,7 @@ func TestBasicLetsTheHealthCheckThrough(t *testing.T) {
 		pass                          bool
 	}{
 		{"127.0.0.1:40000", "", "GET", "/api/v1/meta", true},
-		{"127.0.0.1:40000", "", "HEAD", "/api/v1/meta", true},
+		{"127.0.0.1:40000", "", "HEAD", "/api/v1/meta", false},
 		{"127.8.9.10:40000", "", "GET", "/api/v1/meta", true},
 		{"[::1]:40000", "", "GET", "/api/v1/meta", true},
 		{"[::ffff:127.0.0.1]:40000", "", "GET", "/api/v1/meta", true},
@@ -386,7 +387,7 @@ func TestBasicLetsTheHealthCheckThrough(t *testing.T) {
 		{"10.0.0.1:40000", "127.0.0.1:28443", "GET", "/api/v1/meta", false},
 		{"127.0.0.1:40000", "", "POST", "/api/v1/meta", false},
 		{"127.0.0.1:40000", "", "GET", "/api/v1/meta/", false},
-		{"127.0.0.1:40000", "", "GET", "/api/v1/meta?x=1", true},
+		{"127.0.0.1:40000", "", "GET", "/api/v1/meta?x=1", false},
 		{"127.0.0.1:40000", "", "GET", "/api/v1/auth/me", false},
 		{"127.0.0.1:40000", "", "GET", "/api/v1/settings", false},
 		{"127.0.0.1:40000", "", "GET", "/", false},

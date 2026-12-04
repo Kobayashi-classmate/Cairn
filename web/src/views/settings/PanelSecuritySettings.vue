@@ -20,13 +20,16 @@ import {
   formatSettingValue,
   groupSettings,
   groupTitle,
+  optionWarning,
   resetChanges,
   serverFieldErrors,
   settingHint,
   settingLabel,
   type SecurityChanges,
+  type SecurityClient,
   type SecurityGroup,
   type SecuritySetting,
+  type SecuritySettingsView,
 } from '@/settings/security'
 import { securityTexts } from '@/settings/securityTexts'
 import { useSessionStore } from '@/stores/session'
@@ -45,6 +48,8 @@ const session = useSessionStore()
 
 const canManage = computed(() => session.can('settings.manage'))
 const items = ref<SecuritySetting[] | null>(null)
+/** Where the page's last request for the settings came from (the proxy group shows it). */
+const client = ref<SecurityClient | null>(null)
 const loadError = ref<unknown>(null)
 /** Refusals of a reset, shown at their row. */
 const rowErrors = ref<Record<string, string>>({})
@@ -54,7 +59,7 @@ const sheetOpen = ref(false)
 async function load() {
   loadError.value = null
   try {
-    items.value = (await fetchSecuritySettings()).items
+    applied(await fetchSecuritySettings())
   } catch (err) {
     loadError.value = err
   }
@@ -69,11 +74,18 @@ const hint = (item: SecuritySetting) => settingHint(securityTexts(), item.name)
 const shown = (item: SecuritySetting) => formatSettingValue(securityTexts(), item, item.value)
 const defaultText = (item: SecuritySetting) => defaultHint(securityTexts(), item)
 const title = (group: SecurityGroup) => groupTitle(securityTexts(), group.group)
+/** The standing warnings of a group: those of the options its settings hold now. */
+const warnings = (group: SecurityGroup) =>
+  group.items.map((item) => optionWarning(securityTexts(), item, item.value)).filter((text) => text !== '')
 
-function applied(view: { items: SecuritySetting[] }) {
+function applied(view: SecuritySettingsView) {
   items.value = view.items
+  client.value = view.client ?? null
   rowErrors.value = {}
 }
+
+/** Whether the request came through a proxy that is not on the list. */
+const untrustedProxy = computed(() => client.value?.forwarded === true)
 
 function openSheet(group: SecurityGroup) {
   sheetGroup.value = group
@@ -165,6 +177,23 @@ function askResetGroup(group: SecurityGroup) {
           {{ t('settings.security.change') }}
         </Button>
       </template>
+      <div v-if="warnings(group).length > 0" class="flex flex-col gap-2 px-4 pt-3 md:px-[18px]" data-option-warnings>
+        <Notice v-for="text in warnings(group)" :key="text" tone="warning">{{ text }}</Notice>
+      </div>
+      <div
+        v-if="group.group === 'proxy' && client"
+        class="flex flex-col gap-2 px-4 pt-3 text-sm md:px-[18px]"
+        data-proxy-client
+      >
+        <p class="m-0" role="status">
+          <span>{{ t('settings.security.proxy.seen', { address: client.address }) }}</span>
+          <span v-if="client.viaProxy" class="text-muted-foreground">
+            {{ ' ' + t('settings.security.proxy.via', { peer: client.peer }) }}
+          </span>
+        </p>
+        <Notice v-if="untrustedProxy" tone="warning">{{ t('settings.security.proxy.untrusted', { peer: client.peer }) }}</Notice>
+        <Notice tone="info">{{ t('settings.security.groupNotes.proxy') }}</Notice>
+      </div>
       <SettingRows>
         <SettingRow
           v-for="item in group.items"

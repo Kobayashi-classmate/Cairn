@@ -5,9 +5,12 @@ import { useI18n } from 'vue-i18n'
 import FormField from '@/components/common/FormField.vue'
 import SelectField from '@/components/common/SelectField.vue'
 import SwitchField from '@/components/common/SwitchField.vue'
+import TagInput from '@/components/common/TagInput.vue'
 import type { SelectOption } from '@/components/common/types'
+import { isIpOrCidr } from '@/forms/rules'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import Notice from '@/components/common/Notice.vue'
 import {
   DURATION_UNITS,
   defaultDraft,
@@ -15,7 +18,9 @@ import {
   draftValue,
   formatSettingValue,
   optionLabel,
+  optionWarning,
   rangeHint,
+  sameValue,
   settingHint,
   settingLabel,
   type DurationUnit,
@@ -26,8 +31,9 @@ import { securityTexts } from '@/settings/securityTexts'
 
 // One security setting in its group's form, drawn by its kind: a number
 // with a unit for a duration, a number for an int, a switch, a list of
-// options. Its texts come from the locales by the setting's name; one
-// without texts (newer than this page) shows its raw name.
+// options, entries for a list. Its texts come from the locales by the
+// setting's name; one without texts (newer than this page) shows its raw
+// name.
 const props = defineProps<{
   item: SecuritySetting
   error?: string | null
@@ -43,12 +49,23 @@ const hint = computed(() => {
   const texts = securityTexts()
   return [settingHint(texts, props.item.name), rangeHint(texts, props.item)].filter(Boolean).join(' ')
 })
+/** The warning of the option the field holds, if it has one. */
+const warning = computed(() => (props.item.kind === 'enum' ? optionWarning(securityTexts(), props.item, draft.value.option) : ''))
 const defaultText = computed(() => defaultHint(securityTexts(), props.item))
 const defaultValue = computed(() => formatSettingValue(securityTexts(), props.item, props.item.default))
 
 const unitOptions = computed<SelectOption[]>(() =>
   DURATION_UNITS.map(({ unit }) => ({ value: unit, label: t(`settings.security.units.${unit}`) })),
 )
+/**
+ * The page's own check of a list's entries, by setting, for marking the
+ * ones the server will refuse; the server checks every entry anyway.
+ */
+const LIST_ENTRY_CHECKS: Record<string, (entry: string) => boolean> = {
+  trusted_proxies: isIpOrCidr,
+}
+const entryValid = computed(() => LIST_ENTRY_CHECKS[props.item.name])
+
 const enumOptions = computed<SelectOption[]>(() =>
   (props.item.options ?? []).map((option) => ({ value: option, label: optionLabel(securityTexts(), props.item.name, option) })),
 )
@@ -60,7 +77,7 @@ const enumOptions = computed<SelectOption[]>(() =>
  */
 const offerDefault = computed(() => {
   if (draft.value.reset) return false
-  return props.item.changed || draftValue(props.item, draft.value).value !== props.item.default
+  return props.item.changed || !sameValue(draftValue(props.item, draft.value).value, props.item.default)
 })
 
 // Any edit is a value of its own, no longer "the default".
@@ -107,6 +124,17 @@ function useDefault() {
             @update:model-value="edit({ unit: $event as DurationUnit })"
           />
         </div>
+        <TagInput
+          v-else-if="item.kind === 'list'"
+          v-bind="field"
+          :model-value="draft.entries"
+          :valid="entryValid"
+          :max="item.maxItems ?? undefined"
+          :disabled="disabled"
+          :placeholder="t('settings.security.list.placeholder')"
+          mono
+          @update:model-value="edit({ entries: $event })"
+        />
         <Input
           v-else-if="item.kind === 'int'"
           v-bind="field"
@@ -127,6 +155,7 @@ function useDefault() {
         />
       </template>
     </FormField>
+    <Notice v-if="warning" tone="warning">{{ warning }}</Notice>
     <div class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
       <span>{{ draft.reset ? t('settings.security.followsDefault', { value: defaultValue }) : defaultText }}</span>
       <Button

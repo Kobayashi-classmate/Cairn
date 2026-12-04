@@ -87,8 +87,11 @@ type Record struct {
 	StartedAt  int64          `json:"startedAt"`
 	FinishedAt int64          `json:"finishedAt"`
 
-	UserID           int64            `json:"-"`
-	Remote           string           `json:"-"`
+	UserID int64  `json:"-"`
+	Remote string `json:"-"`
+	// Peer is the trusted proxy the starter's request came through (see
+	// helperapi.Caller); it goes to the helper only and is not stored.
+	Peer             string           `json:"-"`
 	OpID             string           `json:"-"`
 	Permission       authz.Permission `json:"-"`
 	ManagePermission authz.Permission `json:"-"`
@@ -99,7 +102,11 @@ type Actor struct {
 	UserID   int64
 	Username string
 	Source   string // web | api | system
-	Remote   string
+	// Remote is the client's address (api.ClientIP), recorded with the
+	// job; Peer the trusted proxy its request came through, if any, for
+	// the helper's lock-out checks only (helperapi.Caller).
+	Remote string
+	Peer   string
 }
 
 // Spec describes a job to start.
@@ -215,7 +222,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec, fn Func) (Record, error)
 	rec := Record{
 		ID: hex.EncodeToString(b), Kind: spec.Kind, Params: spec.Params, State: Queued, Cancelable: true,
 		Username: spec.Actor.Username, Source: src, CreatedAt: m.now().Unix(),
-		UserID: spec.Actor.UserID, Remote: spec.Actor.Remote,
+		UserID: spec.Actor.UserID, Remote: spec.Actor.Remote, Peer: spec.Actor.Peer,
 		Permission: spec.Permission, ManagePermission: spec.ManagePermission,
 	}
 	if rec.Params == nil {
@@ -635,7 +642,7 @@ func (j *Job) ID() string { return j.rec.ID }
 
 // Caller identifies the job's starter towards the helper.
 func (j *Job) Caller() helperapi.Caller {
-	return helperapi.Caller{UserID: j.rec.UserID, Username: j.rec.Username, Remote: j.rec.Remote, Source: j.rec.Source}
+	return helperapi.Caller{UserID: j.rec.UserID, Username: j.rec.Username, Remote: j.rec.Remote, Peer: j.rec.Peer, Source: j.rec.Source}
 }
 
 // Log returns the writer for the job's log.

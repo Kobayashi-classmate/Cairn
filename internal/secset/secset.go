@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,7 +44,17 @@ const (
 	KindBool Kind = "bool"
 	// KindEnum is one of Options.
 	KindEnum Kind = "enum"
+	// KindList is a list of up to MaxItems entries, each checked and
+	// written in its canonical form by Item (see Def.List).
+	KindList Kind = "list"
 )
+
+// listSep joins the entries of a KindList in its stored form: one row of
+// the kv table, the entries in their order, one per line. Entries are
+// canonical tokens (Item refuses anything with spaces or line breaks), so
+// a line break cannot be part of one; plain text keeps the row readable
+// with sqlite3 and the command line, and "" is the empty list.
+const listSep = "\n"
 
 // Stored forms of a switch.
 const (
@@ -71,7 +82,16 @@ type Def struct {
 	Min, Max int64
 	// Options are the values of a KindEnum.
 	Options []string
+	// Item checks one entry of a KindList and returns it in its canonical
+	// form; an error (ErrTooWide among them) refuses it. MaxItems bounds
+	// the number of entries, duplicates removed.
+	Item     func(string) (string, error)
+	MaxItems int
 }
+
+// ErrTooWide is what Item returns for an entry that covers too much (a
+// network that holds a large part of the Internet).
+var ErrTooWide = errors.New("secset: the entry covers too much")
 
 // Rules a value can break (Error.Rule).
 const (
@@ -80,16 +100,26 @@ const (
 	RuleRange    = "range"
 	RuleOption   = "option"
 	RuleConflict = "conflict"
+	// RuleItem: an entry of a list is not valid (Error.Item names it).
+	RuleItem = "item"
+	// RuleTooWide: an entry of a list covers too much (ErrTooWide).
+	RuleTooWide = "too_wide"
+	// RuleCount: a list has more than Max entries.
+	RuleCount = "count"
 )
 
 // Error refuses a value.
 type Error struct {
 	Key  string
 	Rule string
-	// Min and Max are the bounds a RuleRange value is outside of; Other
-	// is the setting a RuleConflict value does not go with.
+	// Min and Max are the bounds a RuleRange value is outside of (Max is
+	// the most entries for RuleCount); Other is the setting a
+	// RuleConflict value does not go with.
 	Min, Max int64
 	Other    string
+	// Item is the refused entry of a list, as it was given (RuleItem,
+	// RuleTooWide).
+	Item string
 }
 
 func (e *Error) Error() string {
@@ -98,8 +128,52 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("secset: %s must be within %d..%d", e.Key, e.Min, e.Max)
 	case RuleConflict:
 		return fmt.Sprintf("secset: %s does not go with %s", e.Key, e.Other)
+	case RuleCount:
+		return fmt.Sprintf("secset: %s takes at most %d entries", e.Key, e.Max)
+	case RuleItem, RuleTooWide:
+		return fmt.Sprintf("secset: %s: entry %q: %s", e.Key, e.Item, e.Rule)
 	}
 	return "secset: " + e.Key + ": " + e.Rule
+}
+
+// List turns entries into a KindList's stored form: each one trimmed and
+// put in its canonical form by Item, duplicates (after that) dropped with
+// the first one kept, the administrator's order otherwise kept. It refuses
+// the first entry Item refuses (an empty one too) and a list of more than
+// MaxItems entries.
+func (d Def) List(entries []string) (string, error) {
+	if d.Kind != KindList || d.Item == nil {
+		return "", &Error{Key: d.Key, Rule: RuleType}
+	}
+	out := make([]string, 0, min(len(entries), d.MaxItems))
+	seen := map[string]bool{}
+	for _, e := range entries {
+		c, err := d.Item(strings.TrimSpace(e))
+		if err != nil {
+			rule := RuleItem
+			if errors.Is(err, ErrTooWide) {
+				rule = RuleTooWide
+			}
+			return "", &Error{Key: d.Key, Rule: rule, Item: e}
+		}
+		if seen[c] {
+			continue
+		}
+		if len(out) == d.MaxItems {
+			return "", &Error{Key: d.Key, Rule: RuleCount, Max: int64(d.MaxItems)}
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	return strings.Join(out, listSep), nil
+}
+
+// splitList reads a KindList's stored form.
+func splitList(stored string) []string {
+	if stored == "" {
+		return []string{}
+	}
+	return strings.Split(stored, listSep)
 }
 
 // check validates a stored form against the definition.
@@ -121,6 +195,20 @@ func (d Def) check(v string) error {
 		if !slices.Contains(d.Options, v) {
 			return &Error{Key: d.Key, Rule: RuleOption}
 		}
+	case KindList:
+		// A stored list is canonical: what List would write for it.
+		if d.Item == nil {
+			return &Error{Key: d.Key, Rule: RuleType}
+		}
+		entries := splitList(v)
+		if len(entries) > d.MaxItems {
+			return &Error{Key: d.Key, Rule: RuleCount, Max: int64(d.MaxItems)}
+		}
+		if c, err := d.List(entries); err != nil {
+			return err
+		} else if c != v {
+			return &Error{Key: d.Key, Rule: RuleType}
+		}
 	default:
 		return &Error{Key: d.Key, Rule: RuleType}
 	}
@@ -134,6 +222,7 @@ type Values interface {
 	Int(key string) int64
 	Duration(key string) time.Duration
 	Bool(key string) bool
+	List(key string) []string
 }
 
 // Rule is a condition between settings. It returns an *Error (with
@@ -180,6 +269,9 @@ func New(defs []Def, rules ...Rule) (*Registry, error) {
 		}
 		if (d.Kind == KindInt || d.Kind == KindDuration) && d.Min > d.Max {
 			return nil, fmt.Errorf("secset: %s has an empty range", d.Key)
+		}
+		if d.Kind == KindList && (d.Item == nil || d.MaxItems <= 0) {
+			return nil, fmt.Errorf("secset: %s needs Item and MaxItems", d.Key)
 		}
 		if err := d.check(d.Default); err != nil {
 			return nil, fmt.Errorf("secset: the default of %s: %w", d.Key, err)
@@ -232,6 +324,7 @@ func (v view) Int(key string) int64 {
 
 func (v view) Duration(key string) time.Duration { return time.Duration(v.Int(key)) * time.Second }
 func (v view) Bool(key string) bool              { return v.String(key) == On }
+func (v view) List(key string) []string          { return splitList(v.String(key)) }
 
 func (r *Registry) checkRules(v Values) error {
 	for _, rule := range r.rules {
@@ -263,6 +356,9 @@ func (r *Registry) Duration(key string) time.Duration {
 
 // Bool returns a KindBool setting.
 func (r *Registry) Bool(key string) bool { return r.String(key) == On }
+
+// List returns a KindList setting's entries (a new slice, empty for none).
+func (r *Registry) List(key string) []string { return splitList(r.String(key)) }
 
 // Item is a setting as the settings page shows it.
 type Item struct {

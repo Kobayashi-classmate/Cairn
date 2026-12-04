@@ -127,7 +127,7 @@ async function submit() {
         @update:draft="setDraft(item.key, $event)"
       />
     </template>
-    <Notice v-if="note" tone="info">{{ note }}</Notice>
+    <Notice v-if="note" :tone="group?.group === 'proxy' ? 'warning' : 'info'">{{ note }}</Notice>
     <Notice v-if="error" tone="destructive">{{ errorMessage(error) }}</Notice>
   </FormSheet>
 </template>

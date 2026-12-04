@@ -32,8 +32,15 @@ const CallerHeader = "X-Cairn-Caller"
 type Caller struct {
 	UserID   int64  `json:"uid,omitempty"`
 	Username string `json:"user,omitempty"`
-	Remote   string `json:"remote,omitempty"`
-	Source   string `json:"src"` // web | cli
+	// Remote is the client's address: behind a trusted reverse proxy,
+	// the client the proxy names (api.ClientIP), as the audit log has it.
+	Remote string `json:"remote,omitempty"`
+	// Peer is the address the request's connection came from when it is
+	// not Remote: the trusted proxy in front of the panel (api.PeerIP).
+	// Empty: the client connected directly. Lock-out checks keep both
+	// reachable (see Connection).
+	Peer   string `json:"peer,omitempty"`
+	Source string `json:"src"` // web | cli
 	// PeerRoot is set by the helper from the peer's credentials, never
 	// from the request: the action comes from a root process (the command
 	// line, the install), not from the web process.
@@ -41,6 +48,15 @@ type Caller struct {
 	// PeerPID is the peer's process, from its credentials too (0: not
 	// known).
 	PeerPID int `json:"-"`
+}
+
+// Connection is the address the caller's request connected to the panel
+// from: Peer when a proxy forwarded it, Remote otherwise.
+func (c Caller) Connection() string {
+	if c.Peer != "" {
+		return c.Peer
+	}
+	return c.Remote
 }
 
 // Encode serializes the caller for CallerHeader.

@@ -91,7 +91,7 @@ func TestSecuritySettingsAPI(t *testing.T) {
 		}
 	}
 	raw, _ := json.Marshal(items[0])
-	if want := `{"changed":false,"default":7200,"group":"sessions","key":"security.session_idle","kind":"duration","max":86400,"min":300,"name":"session_idle","options":null,"value":7200}`; string(raw) != want {
+	if want := `{"changed":false,"default":7200,"group":"sessions","key":"security.session_idle","kind":"duration","max":86400,"maxItems":null,"min":300,"name":"session_idle","options":null,"value":7200}`; string(raw) != want {
 		t.Fatalf("first item %s, want %s", raw, want)
 	}
 

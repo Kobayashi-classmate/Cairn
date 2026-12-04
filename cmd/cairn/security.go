@@ -57,6 +57,8 @@ func (c *cli) renderSecurity(reg *secset.Registry, ignored []string) []string {
 				"Min": c.securityValue(it.Def, strconv.FormatInt(it.Min, 10)), "Max": c.securityValue(it.Def, strconv.FormatInt(it.Max, 10))})
 		case secset.KindEnum:
 			data["Range"] = c.t("cli.security.options", map[string]any{"Options": strings.Join(it.Options, ", ")})
+		case secset.KindList:
+			data["Range"] = c.t("cli.security.max_items", map[string]any{"Max": it.MaxItems})
 		}
 		lines = append(lines, c.t("cli.security.item", data))
 	}
@@ -71,7 +73,8 @@ func (c *cli) renderSecurity(reg *secset.Registry, ignored []string) []string {
 }
 
 // securityValue writes a stored value for the console: durations in days,
-// hours, minutes and seconds (1h30m), switches as on or off.
+// hours, minutes and seconds (1h30m), switches as on or off, lists with
+// their entries separated by commas.
 func (c *cli) securityValue(d secset.Def, stored string) string {
 	switch d.Kind {
 	case secset.KindDuration:
@@ -85,6 +88,11 @@ func (c *cli) securityValue(d secset.Def, stored string) string {
 			return c.t("cli.security.on", nil)
 		}
 		return c.t("cli.security.off", nil)
+	case secset.KindList:
+		if stored == "" {
+			return c.t("cli.security.none", nil)
+		}
+		return strings.Join(d.Typed(stored).([]string), ", ")
 	}
 	return stored
 }
