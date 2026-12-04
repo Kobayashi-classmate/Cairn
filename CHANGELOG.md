@@ -78,6 +78,25 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   header the proxy sets itself.
 - Firewall changes and moves of the panel's port made through a
   trusted proxy refuse to block either your own address or the proxy's.
+- A security setting for the lowest TLS version the panel accepts: TLS
+  1.2 (the default, as before) or TLS 1.3 only. It applies to new
+  connections at once; the Security page shows the TLS version of your
+  own connection and warns before a choice that would cut off your
+  browser. `sudo cairn security defaults tls_min_version` undoes it.
+- The panel can listen on the server itself only (127.0.0.1 and ::1),
+  reached through an SSH tunnel: Settings › Panel shows the tunnel
+  command and the address to open, and the switch is rolled back after
+  two minutes unless it is confirmed through the tunnel. The firewall
+  then no longer opens the panel's port, the self-signed certificate is
+  made for localhost, and `sudo cairn panel-url` prints the tunnel.
+  `sudo cairn panel-listen all` switches back at once from the console.
+- While the panel listens on the server itself only, the SSH sessions
+  that carry tunnels to it are protected: firewall changes and bans
+  that would cut them off are refused, their addresses are not blocked
+  on SSH while a tunnel is open, and the address a switch was confirmed
+  through is never blocked until the panel listens on all addresses
+  again. The settings page and the dashboard warn when the panel's
+  service has not restarted after a switch.
 - `sudo cairn security` lists the security settings with their values,
   defaults and ranges; `sudo cairn security defaults` puts all of them,
   or the ones named, back to their defaults from the server's console.
