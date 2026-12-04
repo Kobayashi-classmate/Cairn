@@ -55,7 +55,8 @@ type Status struct {
 	Bans []Ban  `json:"bans"`
 	// History holds the bans that ended, newest first.
 	History []Record `json:"history"`
-	// Exempt lists the addresses currently exempt.
+	// Exempt lists the addresses currently exempt: they reach the panel's
+	// ports whatever they are banned in.
 	Exempt []string `json:"exempt"`
 	// Tracked counts the addresses with failures in their window.
 	Tracked int `json:"tracked"`
@@ -244,7 +245,14 @@ func (e *Engine) Handle(ctx context.Context, entry Entry) {
 	if now.Sub(ev.Time) > src.Window() {
 		return
 	}
-	if contains(e.allow, ev.Addr) || e.exempt[key].After(now) {
+	if contains(e.allow, ev.Addr) {
+		return
+	}
+	// An exempt address is an administrator at work in the panel: its
+	// panel failures do not count (it reaches the panel whatever happens,
+	// see Render). Its SSH failures count as anyone's: the exemption may
+	// cover a NAT address or a /64 others share.
+	if ev.Source == SourcePanel && e.exempt[key].After(now) {
 		return
 	}
 	if ev.Time.Unix() <= e.st.Offences[offenceKey(ev.Source, key.String())].LastStart {
@@ -514,8 +522,11 @@ func (e *Engine) BanManual(ctx context.Context, address string, d time.Duration)
 	return b, nil
 }
 
-// Exempt keeps address out of the bans' reach for d: the address of an
-// administrator at work in the panel. With the guard off it does nothing.
+// Exempt keeps address able to reach the panel's ports for d, whatever
+// it is banned in, and keeps its failed panel sign-ins from counting: the
+// address of an administrator at work in the panel. It is no way past the
+// other bans: SSH failures from it count and ban as anyone's, and a ban
+// blocks its other ports. With the guard off it does nothing.
 func (e *Engine) Exempt(ctx context.Context, address string, d time.Duration) error {
 	a, err := netip.ParseAddr(address)
 	if err != nil {
@@ -537,7 +548,6 @@ func (e *Engine) Exempt(ctx context.Context, address string, d time.Duration) er
 		return fmt.Errorf("guard: exempt %s: %w", key, err)
 	}
 	e.exempt[key] = e.now().Add(d)
-	e.tr.reset(trackKey{SourceSSH, key})
 	e.tr.reset(trackKey{SourcePanel, key})
 	return nil
 }

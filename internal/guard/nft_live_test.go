@@ -57,7 +57,9 @@ func TestNFTLive(t *testing.T) {
 		t.Fatal("the table is not there after a load")
 	}
 	out := list()
-	for _, want := range []string{"203.0.113.7 timeout 1h", "2001:db8:1:2:: timeout 30m", "198.51.100.1 timeout 1m", "hook prerouting priority -350"} {
+	for _, want := range []string{"203.0.113.7 timeout 1h", "2001:db8:1:2:: timeout 30m", "198.51.100.1 timeout 1m", "hook prerouting priority -350",
+		// The exempt addresses pass for the panel's port only.
+		"tcp dport 8443 ip saddr @exempt4 return", "tcp dport 8443 ip6 saddr & ffff:ffff:ffff:ffff:: == @exempt6 return"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the loaded table lacks %q:\n%s", want, out)
 		}

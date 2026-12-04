@@ -23,10 +23,14 @@ import (
 // included (their packets never pass input), and its open connections stop
 // too. Rules, in order: loopback, IPv6 neighbour discovery (a ban of a
 // /64 the host itself is in must not cut it off its router) and the
-// addresses never banned pass on to the firewall; the exempt set
-// (administrators at work in the panel) likewise; then the bans. IPv6 is banned by /64: the rules mask the
-// source and the sets hold network addresses, which keeps them plain hash
-// sets whose elements can carry a timeout each.
+// addresses never banned pass on to the firewall; an address in the
+// exempt set (an administrator at work in the panel) passes on to the
+// firewall for the panel's ports only, whatever it is banned in, and
+// stays banned everywhere else (a NAT address or a /64 it shares with
+// others is no way past the SSH bans); then the bans. IPv6 is banned by
+// /64: the rules mask the source and the sets hold network addresses,
+// which keeps them plain hash sets whose elements can carry a timeout
+// each.
 const (
 	Table = "cairn_guard"
 
@@ -140,7 +144,13 @@ func Render(spec TableSpec) string {
 	b.WriteString("\t\tiifname \"lo\" return\n")
 	b.WriteString("\t\ticmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } return\n")
 	b.WriteString("\t\tip saddr @" + setAllow + "4 return\n\t\tip6 saddr @" + setAllow + "6 return\n")
-	b.WriteString("\t\tip saddr @" + setExempt + "4 return\n\t\tip6 saddr & " + mask64 + " @" + setExempt + "6 return\n")
+	// The exempt addresses reach the panel; without its ports known there
+	// is nothing they are let through to.
+	if len(spec.PanelPorts) > 0 {
+		ports := portSet(spec.PanelPorts)
+		b.WriteString("\t\ttcp dport " + ports + " ip saddr @" + setExempt + "4 return\n")
+		b.WriteString("\t\ttcp dport " + ports + " ip6 saddr & " + mask64 + " @" + setExempt + "6 return\n")
+	}
 	b.WriteString("\t\tip saddr @" + SetAll + "4 counter drop\n\t\tip6 saddr & " + mask64 + " @" + SetAll + "6 counter drop\n")
 	for _, svc := range []struct {
 		set   string

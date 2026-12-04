@@ -333,9 +333,14 @@ func TestNeverBanned(t *testing.T) {
 	}
 }
 
+// An exempt address (an administrator at work in the panel) keeps
+// reaching the panel: its panel failures do not count, and its count so
+// far is forgotten. Its SSH failures count and ban as anyone's: the
+// address may be a NAT address or a /64 others share.
 func TestExempt(t *testing.T) {
 	te := newTestEngine(t, testConfig(), "")
 	ctx := context.Background()
+	te.panelFail("203.0.113.7", 4)
 	te.fail("203.0.113.7", 4)
 	if err := te.Exempt(ctx, "203.0.113.7", 30*time.Minute); err != nil {
 		t.Fatal(err)
@@ -343,9 +348,14 @@ func TestExempt(t *testing.T) {
 	if ttl := te.fw.sets["exempt 203.0.113.7/32"]; ttl != 30*time.Minute {
 		t.Errorf("exempt time = %v", ttl)
 	}
-	te.fail("203.0.113.7", 10)
+	te.panelFail("203.0.113.7", 10)
 	if got := te.bans(); len(got) != 0 {
-		t.Fatalf("an exempt address was banned: %v", got)
+		t.Fatalf("an exempt address was banned for its panel failures: %v", got)
+	}
+	// The fifth SSH failure bans it, exempt or not.
+	te.fail("203.0.113.7", 1)
+	if got := te.bans(); !slices.Equal(got, []string{"ssh 203.0.113.7/32"}) {
+		t.Fatalf("the SSH failures of an exempt address: %v", got)
 	}
 	// A new table keeps the exemption with the time it has left.
 	te.now = te.now.Add(10 * time.Minute)
@@ -355,14 +365,14 @@ func TestExempt(t *testing.T) {
 	if ttl := te.fw.sets["exempt 203.0.113.7/32"]; ttl != 20*time.Minute {
 		t.Errorf("exempt time after a reload = %v", ttl)
 	}
-	// Once it is over, failures count again, from nothing.
+	// Once it is over, panel failures count again, from nothing.
 	te.now = te.now.Add(21 * time.Minute)
-	te.fail("203.0.113.7", 4)
-	if got := te.bans(); len(got) != 0 {
+	te.panelFail("203.0.113.7", 4)
+	if got := te.bans(); len(got) != 1 {
 		t.Fatalf("bans = %v", got)
 	}
-	te.fail("203.0.113.7", 1)
-	if got := te.bans(); len(got) != 1 {
+	te.panelFail("203.0.113.7", 1)
+	if got := te.bans(); len(got) != 2 {
 		t.Fatalf("bans = %v", got)
 	}
 	if err := te.Exempt(ctx, "127.0.0.1", time.Hour); err != nil {
@@ -722,6 +732,16 @@ func TestRender(t *testing.T) {
 			t.Errorf("the table lacks %q:\n%s", want, out)
 		}
 	}
+	// The exempt addresses pass for the panel's ports only, never for
+	// everything.
+	for _, want := range []string{"tcp dport { 8443 } ip saddr @exempt4 return", "tcp dport { 8443 } ip6 saddr & ffff:ffff:ffff:ffff:: @exempt6 return"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the table lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "\t\tip saddr @exempt4 return") || strings.Contains(out, "\t\tip6 saddr & ffff:ffff:ffff:ffff:: @exempt6 return") {
+		t.Errorf("an exempt address passes on every port:\n%s", out)
+	}
 	// The order decides: never banned and exempt before any drop.
 	order := []string{`iifname "lo" return`, "@allow4 return", "@allow6 return", "@exempt4 return", "@exempt6 return", "@all4 counter drop", "@ssh4 counter drop", "@panel4 counter drop"}
 	at := -1
@@ -735,6 +755,10 @@ func TestRender(t *testing.T) {
 	// A service without ports has no rule (and its bans no effect).
 	if out := Render(TableSpec{PanelPorts: []int{8443}}); strings.Contains(out, "@ssh4") || !strings.Contains(out, "@panel4") {
 		t.Errorf("rules without ports:\n%s", out)
+	}
+	// Without the panel's ports the exempt addresses pass nowhere.
+	if out := Render(TableSpec{SSHPorts: []int{22}}); strings.Contains(out, "@exempt4 return") || strings.Contains(out, "@exempt6 return") {
+		t.Errorf("exempt rules without the panel's ports:\n%s", out)
 	}
 
 	key := netip.MustParsePrefix("2001:db8:1:2::/64")
