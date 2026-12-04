@@ -16,7 +16,9 @@ import (
 
 // Exemption times an administrator's address may be given.
 const (
-	MinExempt = time.Minute
+	// MinExempt is twice the panel's renewal interval (a minute): an
+	// exemption renewed a minute ago still has a minute left.
+	MinExempt = 2 * time.Minute
 	MaxExempt = 24 * time.Hour
 )
 
@@ -64,17 +66,31 @@ type Status struct {
 	ExemptSSH []string `json:"exemptSsh"`
 	// Tracked counts the addresses with failures in their window.
 	Tracked int `json:"tracked"`
+	// Last24h counts the bans made in the last 24 hours, in whole hours
+	// (the current one and the 23 before it); Daily the bans made on each
+	// of the last days (UTC) that had any, oldest first. Unlike History,
+	// neither is cut short on a busy day.
+	Last24h int        `json:"last24h"`
+	Daily   []DayCount `json:"daily"`
+}
+
+// DayCount is how many bans were made on a day (UTC, "2006-01-02").
+type DayCount struct {
+	Day   string `json:"day"`
+	Count int    `json:"count"`
 }
 
 // Engine decides. Its methods may be called from several goroutines.
 type Engine struct {
-	mu     sync.Mutex
-	cfg    Config
-	allow  []netip.Prefix
-	rules  Rules
-	tr     *tracker
-	st     state
-	exempt map[netip.Prefix]time.Time
+	mu    sync.Mutex
+	cfg   Config
+	allow []netip.Prefix
+	// proxies are the trusted proxies: never blocked from the panel.
+	proxies []netip.Prefix
+	rules   Rules
+	tr      *tracker
+	st      state
+	exempt  map[netip.Prefix]time.Time
 	// exemptSSH is ExemptSSH's: until when each address reaches SSH.
 	exemptSSH map[netip.Prefix]time.Time
 	fw        Firewall
@@ -112,7 +128,7 @@ func setKnown(set string) bool {
 
 // spec is the table for the current configuration and bans.
 func (e *Engine) spec(now time.Time) TableSpec {
-	spec := TableSpec{SSHPorts: e.cfg.SSHPorts, PanelPorts: e.cfg.PanelPorts, Allow: e.allow, Elements: map[string][]Element{}}
+	spec := TableSpec{SSHPorts: e.cfg.SSHPorts, PanelPorts: e.cfg.PanelPorts, Allow: e.allow, Proxies: e.proxies, Elements: map[string][]Element{}}
 	for _, b := range e.st.Bans {
 		key, err := netip.ParsePrefix(b.Key)
 		if ttl := time.Unix(b.End, 0).Sub(now); err == nil && setKnown(b.Set) && ttl > 0 {
@@ -191,7 +207,7 @@ func (e *Engine) SetConfig(ctx context.Context, cfg Config) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.cfg, e.allow = cfg, cfg.allowed()
+	e.cfg, e.allow, e.proxies = cfg, cfg.allowed(), cfg.proxies()
 	now := e.now()
 	if !cfg.Enabled {
 		e.end(now, EndUnbanned, func(Ban) bool { return true })
@@ -202,6 +218,11 @@ func (e *Engine) SetConfig(ctx context.Context, cfg Config) error {
 		e.end(now, EndAllowed, func(b Ban) bool {
 			key, err := netip.ParsePrefix(b.Key)
 			if err != nil || within(key, e.allow) {
+				return true
+			}
+			// A trusted proxy reaches the panel whatever happens: its bans
+			// for the panel's sake end; those for SSH stay.
+			if (b.Source == SourcePanel || b.Source == SourceProbe) && within(key, e.proxies) {
 				return true
 			}
 			_, on := cfg.source(b.Source)
@@ -260,11 +281,16 @@ func (e *Engine) Handle(ctx context.Context, entry Entry) {
 	if contains(e.allow, ev.Addr) {
 		return
 	}
+	// A trusted proxy forwards everyone's requests: its panel failures and
+	// probes are not its own. Its SSH failures count as anyone's.
+	if (ev.Source == SourcePanel || ev.Source == SourceProbe) && contains(e.proxies, ev.Addr) {
+		return
+	}
 	// An exempt address is an administrator at work in the panel: its
-	// panel failures do not count (it reaches the panel whatever happens,
-	// see Render). Its SSH failures count as anyone's: the exemption may
-	// cover a NAT address or a /64 others share.
-	if ev.Source == SourcePanel && e.exempt[key].After(now) {
+	// panel failures and probes do not count (it reaches the panel
+	// whatever happens, see Render). Its SSH failures count as anyone's:
+	// the exemption may cover a NAT address or a /64 others share.
+	if (ev.Source == SourcePanel || ev.Source == SourceProbe) && e.exempt[key].After(now) {
 		return
 	}
 	// The client of an SSH tunnel to a panel that listens on this machine
@@ -277,10 +303,7 @@ func (e *Engine) Handle(ctx context.Context, entry Entry) {
 		// Part of a ban already made (the journal read again).
 		return
 	}
-	set := ev.Source
-	if src.Scope == ScopeAll {
-		set = SetAll
-	}
+	set := setOf(ev.Source, src)
 	if e.banned(set, key) {
 		return
 	}
@@ -305,13 +328,13 @@ func (e *Engine) Handle(ctx context.Context, entry Entry) {
 func (e *Engine) ban(ctx context.Context, now time.Time, set string, key netip.Prefix, source string, base time.Duration, reason, user string) (Ban, error) {
 	id := offenceKey(source, key.String())
 	off := e.st.Offences[id]
-	if off.LastEnd > 0 && now.Sub(time.Unix(off.LastEnd, 0)) > forgetAfter {
+	if off.LastEnd > 0 && now.Sub(time.Unix(off.LastEnd, 0)) > e.cfg.Tuning.Forget() {
 		off.Count = 0
 	}
 	off.Count++
 	dur := base
 	if source != SourceManual {
-		dur = banDuration(base, off.Count)
+		dur = banDuration(base, off.Count, e.cfg.Tuning.Escalated())
 	}
 	if err := e.fw.Put(ctx, set, key, dur); err != nil {
 		e.stale = true
@@ -323,6 +346,10 @@ func (e *Engine) ban(ctx context.Context, now time.Time, set string, key netip.P
 	off.LastStart, off.LastEnd = b.Start, b.End
 	e.st.Offences[id] = off
 	e.st.Bans = append(e.st.Bans, b)
+	if e.st.Made == nil {
+		e.st.Made = map[int64]int{}
+	}
+	e.st.Made[hourOf(now)]++
 	e.tr.reset(trackKey{source, key})
 	e.dirty = true
 	e.save()
@@ -336,13 +363,25 @@ func (e *Engine) expire(now time.Time) {
 	for _, b := range e.end(now, EndExpired, func(b Ban) bool { return b.End <= now.Unix() }) {
 		e.log.Info("ban expired", "address", b.Key, "source", b.Source)
 	}
-	cut := now.Add(-historyDays * 24 * time.Hour).Unix()
-	e.st.History = slices.DeleteFunc(e.st.History, func(r Record) bool { return r.Ended < cut })
+	cut := now.Add(-e.cfg.Tuning.History()).Unix()
+	if n := len(e.st.History); n > 0 {
+		e.st.History = slices.DeleteFunc(e.st.History, func(r Record) bool { return r.Ended < cut })
+		if len(e.st.History) != n {
+			e.dirty = true
+		}
+	}
 	if n := len(e.st.History) - historyMax; n > 0 {
 		e.st.History = slices.Delete(e.st.History, 0, n)
 	}
+	for h := range e.st.Made {
+		if h <= hourOf(now)-madeHours {
+			delete(e.st.Made, h)
+			e.dirty = true
+		}
+	}
+	forget := e.cfg.Tuning.Forget()
 	for id, off := range e.st.Offences {
-		if now.Sub(time.Unix(off.LastEnd, 0)) > forgetAfter {
+		if now.Sub(time.Unix(off.LastEnd, 0)) > forget {
 			delete(e.st.Offences, id)
 			e.dirty = true
 		}
@@ -454,7 +493,34 @@ func (e *Engine) Status(ctx context.Context, history int) Status {
 		}
 	}
 	slices.Sort(s.ExemptSSH)
+	s.Last24h, s.Daily = e.made(now)
 	return s
+}
+
+// madeHours is how many hours of counts of bans made are kept: 30 days.
+const madeHours = 30 * 24
+
+// hourOf numbers the hour t falls in (hours since the Unix epoch, UTC).
+func hourOf(t time.Time) int64 { return t.Unix() / 3600 }
+
+// made counts the bans made in the last 24 hours and on each day.
+func (e *Engine) made(now time.Time) (last24h int, daily []DayCount) {
+	daily = []DayCount{}
+	cur := hourOf(now)
+	days := map[string]int{}
+	for h, n := range e.st.Made {
+		if h > cur-24 && h <= cur {
+			last24h += n
+		}
+		if h > cur-madeHours && h <= cur {
+			days[time.Unix(h*3600, 0).UTC().Format(time.DateOnly)] += n
+		}
+	}
+	for day, n := range days {
+		daily = append(daily, DayCount{Day: day, Count: n})
+	}
+	slices.SortFunc(daily, func(a, b DayCount) int { return cmp.Compare(a.Day, b.Day) })
+	return last24h, daily
 }
 
 // parseKey reads an address, or a key as a ban shows it.
@@ -553,7 +619,8 @@ func (e *Engine) BanManual(ctx context.Context, address string, d time.Duration)
 }
 
 // Exempt keeps address able to reach the panel's ports for d, whatever
-// it is banned in, and keeps its failed panel sign-ins from counting: the
+// it is banned in, and keeps its failed panel sign-ins and its probes
+// from counting: the
 // address of an administrator at work in the panel. It is no way past the
 // other bans: SSH failures from it count and ban as anyone's, and a ban
 // blocks its other ports. With the guard off it does nothing.
@@ -579,6 +646,7 @@ func (e *Engine) Exempt(ctx context.Context, address string, d time.Duration) er
 	}
 	e.exempt[key] = e.now().Add(d)
 	e.tr.reset(trackKey{SourcePanel, key})
+	e.tr.reset(trackKey{SourceProbe, key})
 	return nil
 }
 

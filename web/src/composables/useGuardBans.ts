@@ -5,7 +5,7 @@
 // when the page opens, and only with guard.read: without it (or with the
 // module off, or the guard unreadable) nothing is marked.
 import { onMounted, shallowRef } from 'vue'
-import { fetchGuard, type GuardBan, type GuardSourceName } from '@/api/guard'
+import { fetchGuard, type GuardBan, type GuardService } from '@/api/guard'
 import { useSessionStore } from '@/stores/session'
 import { banOf } from '@/views/firewall/guard'
 
@@ -24,7 +24,7 @@ export function useGuardBans() {
   })
 
   /** The current ban of an address that blocks a service (its own set or every port), if any. */
-  function banned(address: string | null | undefined, service: GuardSourceName): GuardBan | null {
+  function banned(address: string | null | undefined, service: GuardService): GuardBan | null {
     return address ? banOf(address, bans.value, service) : null
   }
 

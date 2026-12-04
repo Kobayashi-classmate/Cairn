@@ -246,6 +246,8 @@ func (b *syncBuffer) String() string {
 type signInWatcher interface {
 	Authenticator(api.Authenticator) api.Authenticator
 	SignedIn(r *http.Request, username, role string)
+	Refuses(r *http.Request) bool
+	QuietProbe(a netip.Addr) bool
 }
 
 // newEnv wires the panel like cmd/cairn-web; extra modules are added last.
@@ -342,10 +344,15 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		Log: log, Version: "0.1.0", Family: "debian", Format: "deb", Arch: "amd64"}
 	softwareMod := &softwaremod.Module{Catalog: software, Jobs: jobManager, Helper: h, DB: db, Log: log,
 		Release: "debian-13", Chain: []string{"debian-13", "debian"}, Arch: "amd64"}
-	coreMod := &core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry,
+	// cairn-web logs to one place: the chain's lines (entry probes, API
+	// token failures) and the core's alike.
+	coreLogger := slog.New(slog.NewTextHandler(coreLog, nil))
+	coreMod := &core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: coreLogger, Modules: registry,
 		Entry: gate, TLS: tlsHolder}
 	if watcher != nil {
 		coreMod.SignedIn = watcher.SignedIn
+		// Its bans of the panel, for clients behind a trusted proxy.
+		gate.SetRefuse(watcher.Refuses)
 	}
 	gate.SetBasicCheck(coreMod.CheckBasic)
 	gate.SetHeaders(api.SetSecurityHeaders)
@@ -380,7 +387,11 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 	registry.Mount(router)
 	router.Handle("GET /api/v1/openapi.json", router.ServeOpenAPI("Cairn API", "test"),
 		api.Require(authz.Self), api.Doc("meta", "This OpenAPI document"))
-	srv := httptest.NewUnstartedServer(core.Chain(settings.Clients(), gate, log, router))
+	var chainOpts []core.ChainOption
+	if watcher != nil {
+		chainOpts = append(chainOpts, core.QuietProbes(watcher.QuietProbe))
+	}
+	srv := httptest.NewUnstartedServer(core.Chain(settings.Clients(), gate, coreLogger, router, chainOpts...))
 	srv.Config.ConnContext = api.ConnContext
 	srv.Config.DisableGeneralOptionsHandler = true
 	srv.Listener = tlsutil.HandshakeOnly(srv.Listener)

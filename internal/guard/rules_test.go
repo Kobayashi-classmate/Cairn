@@ -188,6 +188,8 @@ func FuzzMatch(f *testing.F) {
 	f.Add("Failed password for root from 203.0.113.7 port 51234 ssh2")
 	f.Add("Invalid user x from 203.0.113.7 port 1")
 	f.Add(`level=WARN msg="sign-in failed" remote=203.0.113.7 reason=credentials user="a b"`)
+	f.Add(`level=WARN msg="entry probe" remote=203.0.113.7`)
+	f.Add(`level=WARN msg="sign-in failed" remote=203.0.113.7 reason=token user=""`)
 	f.Fuzz(func(t *testing.T, msg string) {
 		for _, e := range []Entry{sshEntry(msg), panelEntry(msg)} {
 			ev, ok := testRules.Match(e)

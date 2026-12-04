@@ -120,6 +120,9 @@ type Gate struct {
 	style   func() string
 	// log hears of a panic in the gate (SetLogger; nil: slog's default).
 	log *slog.Logger
+	// refuse says whether a request is refused before anything else
+	// (SetRefuse; nil refuses nothing).
+	refuse func(*http.Request) bool
 }
 
 // state is what the gate checks a request against.
@@ -234,17 +237,61 @@ func (g *Gate) SetLogger(log *slog.Logger) {
 	g.log = log
 }
 
+// SetRefuse sets what tells whether a request is refused before the gate
+// looks at anything else: the entry path, its cookie, an API token, Basic
+// Auth. A refused request gets the unentered answer of the current style,
+// whatever its path: intrusion prevention's bans of the panel, enforced by
+// the panel itself for clients behind a trusted proxy (whose packets come
+// from the proxy, which is never banned). The function is asked on every
+// request and must be quick; nil refuses nothing.
+func (g *Gate) SetRefuse(f func(*http.Request) bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refuse = f
+}
+
+// Outcome is what the gate did with a request, for whoever put it in the
+// request's context (WithOutcome) and looks at it once the answer is
+// done: core.Chain writes a line to the log for a request that got the
+// unentered answer, for intrusion prevention to count.
+type Outcome struct {
+	// Unentered: the request got the unentered answer because it did not
+	// come through the entry path (one is set), nor with a valid API
+	// token; its path may be a guess at the entry.
+	Unentered bool
+	// Refused: the request got the unentered answer because SetRefuse's
+	// function refused it.
+	Refused bool
+}
+
+type outcomeKey struct{}
+
+// WithOutcome returns r with an Outcome the gate fills in.
+func WithOutcome(r *http.Request) (*http.Request, *Outcome) {
+	o := &Outcome{}
+	return r.WithContext(context.WithValue(r.Context(), outcomeKey{}, o)), o
+}
+
+// outcomeOf is the request's Outcome, or one nobody reads.
+func outcomeOf(r *http.Request) *Outcome {
+	if o, ok := r.Context().Value(outcomeKey{}).(*Outcome); ok {
+		return o
+	}
+	return &Outcome{}
+}
+
 // answers is what the gate answers with besides the panel.
 type answers struct {
 	headers func(http.Header)
 	style   func() string
 	log     *slog.Logger
+	refuse  func(*http.Request) bool
 }
 
 func (g *Gate) answers() answers {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return answers{headers: g.headers, style: g.style, log: g.log}
+	return answers{headers: g.headers, style: g.style, log: g.log, refuse: g.refuse}
 }
 
 func (a answers) logger() *slog.Logger {
@@ -323,7 +370,13 @@ func (g *Gate) Handler(next http.Handler) http.Handler {
 			// Whoever sees Basic Auth's 401 knows the entry.
 			ans.panel(w)
 			Unauthorized(w)
+		case toRefused:
+			outcomeOf(r).Refused = true
+			ans.unentered(w, r)
 		default:
+			// Without an entry path nothing is unentered: the answer comes
+			// from a panic in the gate.
+			outcomeOf(r).Unentered = st.path != ""
 			ans.unentered(w, r)
 		}
 	})
@@ -337,6 +390,8 @@ const (
 	toEntry
 	toPanel
 	toBasic
+	// toRefused: refused before anything else (SetRefuse).
+	toRefused
 )
 
 // decide tells what to do with a request: the entry first, then Basic
@@ -357,6 +412,10 @@ func (g *Gate) decide(w http.ResponseWriter, r *http.Request, st state, ans answ
 		clear(w.Header())
 		v = toUnentered
 	}()
+	// Before anything that could tell the panel is there.
+	if ans.refuse != nil && ans.refuse(r) {
+		return toRefused
+	}
 	// An API token is looked up once at most: both checks take it.
 	var looked, valid bool
 	token := func() bool {
@@ -395,6 +454,7 @@ func (g *Gate) enter(w http.ResponseWriter, r *http.Request, st state, ans answe
 	// no browser makes to a page's address. Anything else at the entry is
 	// answered as on every other path.
 	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("Upgrade") != "" {
+		outcomeOf(r).Unentered = true
 		ans.unentered(w, r)
 		return
 	}

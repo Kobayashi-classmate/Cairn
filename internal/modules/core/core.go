@@ -328,14 +328,22 @@ func tokenPrincipal(r *http.Request, db *sql.DB, settings *Settings) (*api.Princ
 	if wait, err := auth.LockedFor(ctx, db, keys...); err != nil {
 		return nil, err
 	} else if wait > 0 {
+		noteTokenFailure(r, signInLocked)
 		return nil, modutil.RateLimited(wait)
 	}
 	policy := settings.TokenPolicy()
 	t, u, err := auth.LookupToken(ctx, db, api.BearerToken(r), api.ClientIP(r), policy)
 	if errors.Is(err, auth.ErrTokenIdle) {
+		// Its owner's automation, not a guess: no failed sign-in line and
+		// no probe line, or the owner's host would be banned for a policy
+		// the administrator set; the answer says why.
+		noteTokenIdle(r)
 		return nil, api.NewError(http.StatusUnauthorized, "auth.token_idle", map[string]any{"days": policy.IdleDays})
 	}
 	if errors.Is(err, auth.ErrTokenInvalid) {
+		// Logged once the answer is done (Chain): one that did not come
+		// through the entry is a probe instead.
+		noteTokenFailure(r, signInToken)
 		if err := auth.RecordFailure(ctx, db, settings.Throttle(), keys...); err != nil {
 			return nil, err
 		}
@@ -389,6 +397,9 @@ const (
 	// signInBasic: a wrong Basic Auth user name or password (the gate in
 	// front of the panel, see CheckBasic).
 	signInBasic = "basic"
+	// signInToken: an API token that does not exist (or no longer),
+	// expired, or not allowed from the address; nothing of it is logged.
+	signInToken = "token"
 )
 
 // FailedSignInMessage is the message of the log line of a failed sign-in.
@@ -399,13 +410,18 @@ const FailedSignInMessage = "sign-in failed"
 // such as fail2ban. The line keeps this form, with the address before
 // anything the client chose:
 //
-//	level=WARN msg="sign-in failed" remote=<address> reason=<credentials|code|basic|locked> user=<name>
+//	level=WARN msg="sign-in failed" remote=<address> reason=<credentials|code|basic|token|locked> user=<name>
 //
 // The name is the one tried, cut short and cleaned like in the audit log,
 // and quoted when it holds spaces, quotes or "=". Passwords and codes are
 // never logged.
 func (m *Module) logFailedSignIn(r *http.Request, username, reason string) {
-	m.Log.Warn(FailedSignInMessage, "remote", api.ClientIP(r), "reason", reason, "user", logName(username))
+	writeFailedSignIn(m.Log, r, username, reason)
+}
+
+// writeFailedSignIn writes the line of logFailedSignIn to log.
+func writeFailedSignIn(log *slog.Logger, r *http.Request, username, reason string) {
+	log.Warn(FailedSignInMessage, "remote", api.ClientIP(r), "reason", reason, "user", logName(username))
 }
 
 // failed announces a lockout when the failed check (counted by attempt)

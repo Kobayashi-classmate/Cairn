@@ -425,5 +425,10 @@
     "copy": "Copy log",
     "latest": "Jump to latest",
     "empty": "No log entries."
+  },
+  "unreachable": {
+    "title": "The panel does not answer",
+    "text": "This page has had no answer from the panel for a few minutes and asks no more. Either this browser's access through the panel's secret entry address ran out (open the entry address you saved again), or the panel or its server is not reachable. Lost the entry address? An administrator can show it on the server with “sudo cairn panel-url”.",
+    "reload": "Reload"
   }
 }

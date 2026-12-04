@@ -27,6 +27,10 @@ import {
   sourceDraft,
   sourceOrDefault,
   sourceSummary,
+  buildTuning,
+  DEFAULT_TUNING,
+  tuningDraft,
+  tuningOrDefault,
   whereBlocked,
 } from './guard.ts'
 
@@ -144,13 +148,25 @@ describe('address keys', () => {
 
 describe('what turning it on means', () => {
   test('one sentence for both sources alike', () => {
+    const probe = source({ enabled: false })
+    assert.deepEqual(meansSentences(texts, { enabled: false, ssh: source(), panel: source(), probe }), [
+      'guard.means.timed.ports(subject=guard.means.subject.both,failures=5,window=600s,ban=3600s)',
+    ])
+    // The probe source has a sentence of its own, its defaults when a
+    // status leaves it out.
     assert.deepEqual(meansSentences(texts, { enabled: false, ssh: source(), panel: source() }), [
       'guard.means.timed.ports(subject=guard.means.subject.both,failures=5,window=600s,ban=3600s)',
+      'guard.means.timed.ports(subject=guard.means.subject.probe,failures=20,window=600s,ban=3600s)',
     ])
   })
 
   test('one per source when they differ, only those on', () => {
-    const settings = { enabled: true, ssh: source({ scope: 'all', ban_seconds: PERMANENT_SECONDS }), panel: source({ max_failures: 10 }) }
+    const settings = {
+      enabled: true,
+      ssh: source({ scope: 'all', ban_seconds: PERMANENT_SECONDS }),
+      panel: source({ max_failures: 10 }),
+      probe: source({ enabled: false }),
+    }
     assert.deepEqual(meansSentences(texts, settings), [
       `guard.means.permanent.all(subject=guard.means.subject.ssh,failures=5,window=600s,ban=${PERMANENT_SECONDS}s)`,
       'guard.means.timed.ports(subject=guard.means.subject.panel,failures=10,window=600s,ban=3600s)',
@@ -158,8 +174,10 @@ describe('what turning it on means', () => {
     assert.deepEqual(meansSentences(texts, { ...settings, ssh: source({ enabled: false }) }), [
       'guard.means.timed.ports(subject=guard.means.subject.panel,failures=10,window=600s,ban=3600s)',
     ])
-    assert.deepEqual(meansSentences(texts, { enabled: true, ssh: source({ enabled: false }), panel: source({ enabled: false }) }), [
-      'guard.means.none',
+    const off = source({ enabled: false })
+    assert.deepEqual(meansSentences(texts, { enabled: true, ssh: off, panel: off, probe: off }), ['guard.means.none'])
+    assert.deepEqual(meansSentences(texts, { enabled: true, ssh: off, panel: off, probe: source({ max_failures: 30 }) }), [
+      'guard.means.timed.ports(subject=guard.means.subject.probe,failures=30,window=600s,ban=3600s)',
     ])
   })
 
@@ -236,4 +254,42 @@ test('the guard state', () => {
   assert.equal(guardHealth({ ...base, systemd: false, active: false }), 'running')
   assert.equal(guardHealth({ ...base, daemon: { table: false } as never }), 'down')
   assert.equal(guardHealth({ ...base, running: false, daemon: undefined }), 'down')
+})
+
+describe('the probe source and the tuning', () => {
+  test('defaults', () => {
+    assert.equal(sourceOrDefault(undefined, 'probe').max_failures, 20)
+    assert.equal(sourceOrDefault(undefined).max_failures, 5)
+    assert.deepEqual(tuningOrDefault(undefined), DEFAULT_TUNING)
+    assert.deepEqual(DEFAULT_TUNING, { max_escalated_seconds: 7 * DAY, forget_seconds: 7 * DAY, history_days: 30, exempt_seconds: 30 * MIN, admin_probe_days: 7 })
+    // 0 days is off, not the default.
+    assert.equal(tuningOrDefault({ ...DEFAULT_TUNING, admin_probe_days: 0 }).admin_probe_days, 0)
+  })
+
+  test('settingsWith keeps the probe source and the tuning', () => {
+    const view = { enabled: true, ssh: source(), panel: source(), probe: source({ max_failures: 30 }), tuning: { ...DEFAULT_TUNING, history_days: 7 } }
+    const out = settingsWith(view, { enabled: false })
+    assert.equal(out.probe?.max_failures, 30)
+    assert.equal(out.tuning?.history_days, 7)
+    assert.equal(settingsWith(view, { tuning: DEFAULT_TUNING }).tuning?.history_days, 30)
+    assert.equal(settingsWith({ enabled: true, ssh: source(), panel: source() }, {}).probe, undefined)
+  })
+
+  test('the advanced dialog round trip and limits', () => {
+    const draft = tuningDraft(DEFAULT_TUNING)
+    assert.deepEqual(draft, {
+      escalated: '7', escalatedUnit: 'day', escalatedPermanent: false,
+      forget: '7', forgetUnit: 'day', history: '30', exempt: '30', exemptUnit: 'minute', adminDays: '7',
+    })
+    assert.deepEqual(buildTuning(draft).tuning, DEFAULT_TUNING)
+    const permanent = buildTuning({ ...draft, escalatedPermanent: true })
+    assert.equal(permanent.tuning?.max_escalated_seconds, PERMANENT_SECONDS)
+    assert.equal(tuningDraft(permanent.tuning!).escalatedPermanent, true)
+    const bad = buildTuning({ ...draft, escalated: '30', escalatedUnit: 'minute', forget: '91', history: '0', exempt: '25', exemptUnit: 'hour', adminDays: '91' })
+    assert.equal(bad.tuning, null)
+    assert.deepEqual(Object.keys(bad.errors ?? {}).sort(), ['adminDays', 'escalated', 'exempt', 'forget', 'history'])
+    // The exemption is at least two minutes; 0 days of administrators' addresses is off.
+    assert.equal(buildTuning({ ...draft, exempt: '1', exemptUnit: 'minute' }).tuning, null)
+    assert.equal(buildTuning({ ...draft, adminDays: '0' }).tuning?.admin_probe_days, 0)
+  })
 })

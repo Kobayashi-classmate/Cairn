@@ -203,6 +203,17 @@ func run(cfgPath string, log *slog.Logger) error {
 	// administrator's address from the panel's.
 	core.SetTunnelScope(cfg.Server.Scope() == config.ListenScopeLocal || cfg.Server.ListenPending == config.ListenScopeLocal)
 	guardMod := &guardmod.Module{Helper: helper, DB: db, Events: bus, Log: log, Modules: registry, TunnelScope: core.TunnelScope}
+	// The trusted proxies are never banned: the helper hears of them at
+	// the first check and of every change at once.
+	guardMod.Proxies = func() []string { return settings.Security().List(secset.TrustedProxies) }
+	settings.Security().OnChange(func(changes []secset.Change) {
+		for _, c := range changes {
+			if c.Key == secset.TrustedProxies {
+				guardMod.ProxiesChanged()
+				return
+			}
+		}
+	})
 
 	// Messages start with the panel's title; the notifier sends nothing
 	// before it runs, and queued events wait in the outbox.
@@ -225,6 +236,9 @@ func run(cfgPath string, log *slog.Logger) error {
 	gate.SetLogger(log)
 	gate.SetUnentered(func() string { return settings.Security().String(secset.UnenteredResponse) })
 	gate.SetBasic(entry.Basic{User: cfg.Security.BasicAuthUser, Hash: cfg.Security.BasicAuthHash})
+	// Intrusion prevention's bans of the panel, for clients behind a
+	// trusted proxy: their packets come from the proxy, never banned.
+	gate.SetRefuse(guardMod.Refuses)
 	go gate.Watch(ctx, cfgPath, 2*time.Second, log)
 	router := api.NewRouter(guardMod.Authenticator(authenticate), log)
 	// Administrators can turn re-authentication for sensitive operations
@@ -284,7 +298,8 @@ func run(cfgPath string, log *slog.Logger) error {
 		// The client resolver, Recover and the gate, in the order the
 		// tests use too (core.Chain): an answer to a request that has not
 		// come through the entry has nothing of the panel's.
-		Handler:           core.Chain(settings.Clients(), gate, log, mux),
+		// No probe lines for the addresses administrators work from.
+		Handler:           core.Chain(settings.Clients(), gate, log, mux, core.QuietProbes(guardMod.QuietProbe)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ConnContext:       api.ConnContext,

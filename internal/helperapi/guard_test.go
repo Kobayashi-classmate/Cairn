@@ -79,7 +79,9 @@ func TestGuardRequestsValidate(t *testing.T) {
 
 		{GuardExemptRequest{Address: "192.0.2.1", Seconds: 1800}, ""},
 		{GuardExemptRequest{Address: "127.0.0.1", Seconds: 1800}, ""},
-		{GuardExemptRequest{Address: "192.0.2.1", Seconds: 59}, "seconds:range"},
+		{GuardExemptRequest{Address: "192.0.2.1", Seconds: 119}, "seconds:range"},
+		// Twice the renewal interval at least (review L3).
+		{GuardExemptRequest{Address: "192.0.2.1", Seconds: 120}, ""},
 		{GuardExemptRequest{Address: "192.0.2.1", Seconds: 86401}, "seconds:range"},
 		{GuardExemptRequest{Address: "host", Seconds: 1800}, "address:ip"},
 	} {
@@ -107,6 +109,31 @@ func TestGuardBanKey(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The panel's trusted proxies are checked with the setting's own rules.
+func TestGuardProxiesRequest(t *testing.T) {
+	ok := GuardProxiesRequest{Proxies: []string{"10.1.2.3/8", "::ffff:192.0.2.10", "2001:db8::/32", "10.0.0.0/8"}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ok.Canonical(); strings.Join(got, " ") != "10.0.0.0/8 192.0.2.10 2001:db8::/32" {
+		t.Fatalf("canonical %v", got)
+	}
+	if err := (GuardProxiesRequest{}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []GuardProxiesRequest{
+		{Proxies: []string{"0.0.0.0/0"}},
+		{Proxies: []string{"::/0"}},
+		{Proxies: []string{"2002::/16"}},
+		{Proxies: []string{"x"}},
+		{Proxies: make([]string, 65)},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%v accepted", bad.Proxies)
 		}
 	}
 }

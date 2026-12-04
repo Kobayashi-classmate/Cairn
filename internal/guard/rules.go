@@ -44,6 +44,13 @@ const PanelUnit = "cairn-web.service"
 // and the line's form in step).
 const SignInFailedMessage = "sign-in failed"
 
+// ProbeMessage is the message of the panel's log line of a request that
+// got the answer for those who did not come through its entry path
+// (core.ProbeMessage; kept in step like SignInFailedMessage). The line
+// holds the address and nothing else: the path may be a guess at the
+// entry, or the entry itself mistyped.
+const ProbeMessage = "entry probe"
+
 // userMax bounds a name kept with a ban.
 const userMax = 64
 
@@ -70,6 +77,8 @@ var (
 	// would be quoted with the quote escaped, so the head of the line is
 	// the panel's own.
 	panelFailed = regexp.MustCompile(`^(?:time=\S+ )?level=WARN msg="` + regexp.QuoteMeta(SignInFailedMessage) + `" remote=(\S+) reason=([a-z_]{1,32})(?: user=(.*))?$`)
+	// The probe line ends with the address: nothing follows it.
+	panelProbe = regexp.MustCompile(`^(?:time=\S+ )?level=WARN msg="` + regexp.QuoteMeta(ProbeMessage) + `" remote=(\S+)$`)
 )
 
 // sshCounted are the methods whose failures count. A failed public key
@@ -139,6 +148,9 @@ func matchSSH(msg string) (Event, bool) {
 }
 
 func matchPanel(msg string) (Event, bool) {
+	if m := panelProbe.FindStringSubmatch(msg); m != nil {
+		return withAddr(Event{Source: SourceProbe, Failure: true, Reason: "probe"}, m[1])
+	}
 	m := panelFailed.FindStringSubmatch(msg)
 	if m == nil {
 		return Event{}, false

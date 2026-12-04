@@ -38,6 +38,7 @@ type fakeHelper struct {
 	exempts   []helperapi.GuardExemptRequest
 	callers   []helperapi.Caller
 	tunnels   []helperapi.GuardExemptTunnelsRequest
+	proxies   [][]string
 }
 
 func (f *fakeHelper) Call(_ context.Context, action string, c helperapi.Caller, req, resp any) error {
@@ -72,6 +73,8 @@ func (f *fakeHelper) Call(_ context.Context, action string, c helperapi.Caller, 
 	case helperapi.ActionGuardExemptTunnels:
 		f.tunnels = append(f.tunnels, req.(helperapi.GuardExemptTunnelsRequest))
 		return f.exemptErr
+	case helperapi.ActionGuardProxies:
+		f.proxies = append(f.proxies, req.(helperapi.GuardProxiesRequest).Proxies)
 	}
 	return nil
 }
@@ -660,23 +663,6 @@ func TestExemptionMemoryIsBounded(t *testing.T) {
 	g.m.exempting.Wait()
 	if len(g.h.exempted()) != before+1 {
 		t.Fatal("the oldest address was not forgotten")
-	}
-}
-
-// Bans of today count from local midnight, current and ended.
-func TestBansToday(t *testing.T) {
-	loc := time.FixedZone("x", 8*3600)
-	now := time.Date(2026, 12, 3, 10, 0, 0, 0, loc)
-	midnight := time.Date(2026, 12, 3, 0, 0, 0, 0, loc).Unix()
-	d := &guard.Status{
-		Bans:    []guard.Ban{{Start: midnight}, {Start: midnight - 1}},
-		History: []guard.Record{{Ban: guard.Ban{Start: midnight + 5}}, {Ban: guard.Ban{Start: midnight - 3600}}},
-	}
-	if n := bansToday(d, now); n != 2 {
-		t.Fatalf("%d", n)
-	}
-	if bansToday(nil, now) != 0 {
-		t.Fatal("no daemon, no bans")
 	}
 }
 

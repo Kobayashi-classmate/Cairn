@@ -3,7 +3,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { Ban, Pencil, Plus, ShieldBan, ShieldCheck, ShieldOff, Trash2, Undo2 } from '@lucide/vue'
+import { Ban, Pencil, Plus, Settings2, ShieldBan, ShieldCheck, ShieldOff, Trash2, Undo2 } from '@lucide/vue'
 import { serverClockOffset } from '@/api/client'
 import { addAddress, deleteAddress, type ChangeResult } from '@/api/firewall'
 import {
@@ -39,6 +39,7 @@ import { formatFullDateTime, formatNumber } from '@/i18n/format'
 import { notifySuccess } from '@/lib/notify'
 import type { Tone } from '@/lib/tone'
 import { securityTexts } from '@/settings/securityTexts'
+import GuardAdvancedSheet from './GuardAdvancedSheet.vue'
 import GuardAllowSheet from './GuardAllowSheet.vue'
 import GuardBanSheet from './GuardBanSheet.vue'
 import GuardSourceSheet from './GuardSourceSheet.vue'
@@ -56,6 +57,8 @@ import {
   sourceLabel,
   sourceOrDefault,
   sourceSummary,
+  tuningOrDefault,
+  tuningSummary,
   whereBlocked,
 } from './guard'
 
@@ -137,7 +140,15 @@ const downWhy = computed(() => {
 })
 
 const settings = computed(() =>
-  props.view ? { enabled: props.view.enabled, ssh: sourceOrDefault(props.view.ssh), panel: sourceOrDefault(props.view.panel) } : null,
+  props.view
+    ? {
+        enabled: props.view.enabled,
+        ssh: sourceOrDefault(props.view.ssh),
+        panel: sourceOrDefault(props.view.panel),
+        probe: sourceOrDefault(props.view.probe, 'probe'),
+        tuning: tuningOrDefault(props.view.tuning),
+      }
+    : null,
 )
 const means = computed(() => (settings.value ? meansSentences(texts(), settings.value) : []))
 
@@ -181,6 +192,9 @@ function editSource(name: GuardSourceName) {
   editing.value = name
   showSource.value = true
 }
+
+// The advanced settings.
+const showAdvanced = ref(false)
 
 function sourcePorts(name: GuardSourceName): string {
   const ports = name === 'ssh' ? props.view?.sshPorts : props.view?.panelPorts
@@ -302,7 +316,7 @@ const historyColumns = computed<ColumnDef<GuardRecord>[]>(() => [
 ])
 
 // The never-block list: the guard's own entries and, read only, the
-// firewall's trusted addresses.
+// firewall's trusted addresses and the panel's trusted proxies.
 interface AllowRow {
   address: string
   note: string
@@ -315,10 +329,10 @@ const allowRows = computed<AllowRow[]>(() => {
   const v = props.view
   if (!v) return []
   const own: AllowRow[] = v.own.map((entry) => ({ address: entry.address, note: entry.note ?? '', origin: entry.origin, added: entry.added, own: entry }))
-  const firewall: AllowRow[] = v.allow
-    .filter((entry) => entry.from === 'firewall')
-    .map((entry) => ({ address: entry.address, note: entry.note ?? '', origin: 'firewall', added: null, own: null }))
-  return [...own, ...firewall]
+  const others: AllowRow[] = v.allow
+    .filter((entry) => entry.from === 'firewall' || entry.from === 'proxy')
+    .map((entry) => ({ address: entry.address, note: entry.note ?? '', origin: entry.from, added: null, own: null }))
+  return [...own, ...others]
 })
 
 const allowColumns = computed<ColumnDef<AllowRow>[]>(() => [
@@ -420,8 +434,11 @@ const showBan = ref(false)
           <KeyValueRow :label="t('guard.blockedNow')">
             <span class="tabular-nums" data-guard-count>{{ formatNumber(bans.length) }}</span>
           </KeyValueRow>
-          <KeyValueRow :label="t('guard.blockedToday')">
-            <span class="tabular-nums">{{ formatNumber(view.today) }}</span>
+          <KeyValueRow :label="t('guard.blockedLast24h')">
+            <span class="tabular-nums" data-guard-last24h>{{ formatNumber(view.last24h ?? 0) }}</span>
+          </KeyValueRow>
+          <KeyValueRow v-if="view.proxyEnforced" :label="t('guard.refusedLast24h')">
+            <span class="tabular-nums" data-guard-refused>{{ formatNumber(view.refusedLast24h ?? 0) }}</span>
           </KeyValueRow>
         </KeyValueList>
         <div class="flex flex-col gap-1 border-t px-4 py-3 text-detail text-muted-foreground md:px-[18px]">
@@ -434,7 +451,17 @@ const showBan = ref(false)
       <Notice v-if="view.enabled && !view.systemd" tone="warning">{{ t('guard.noSystemd') }}</Notice>
       <Notice v-if="view.tunnelScope" tone="warning" data-guard-tunnel>{{ t('guard.tunnelScope') }}</Notice>
 
-      <div class="grid gap-4 lg:grid-cols-2">
+      <!-- Behind a trusted proxy the network cannot keep a client out of the panel: the panel does. -->
+      <Notice v-if="view.proxyEnforced && view.enabled" tone="info" data-guard-proxy>
+        {{ t('guard.proxyEnforced') }}
+        <template #action>
+          <RouterLink :to="{ name: 'settings-security' }" class="underline underline-offset-2 hover:no-underline">
+            {{ t('guard.proxySettings') }}
+          </RouterLink>
+        </template>
+      </Notice>
+
+      <div class="grid gap-4 lg:grid-cols-3">
         <Card
           v-for="name in GUARD_SOURCES"
           :key="name"
@@ -451,19 +478,29 @@ const showBan = ref(false)
           </template>
           <KeyValueList>
             <KeyValueRow :label="t('guard.state.label')">
-              <StatusDot :tone="sourceOrDefault(view[name]).enabled ? 'success' : 'neutral'">
-                {{ sourceOrDefault(view[name]).enabled ? t('common.status.on') : t('guard.sourceOff') }}
+              <StatusDot :tone="sourceOrDefault(view[name], name).enabled ? 'success' : 'neutral'">
+                {{ sourceOrDefault(view[name], name).enabled ? t('common.status.on') : t('guard.sourceOff') }}
               </StatusDot>
             </KeyValueRow>
             <KeyValueRow :label="t('guard.field.failures')">
-              <span data-guard-rule>{{ sourceSummary(texts(), sourceOrDefault(view[name])) }}</span>
+              <span data-guard-rule>{{ sourceSummary(texts(), sourceOrDefault(view[name], name)) }}</span>
             </KeyValueRow>
-            <KeyValueRow v-if="sourceOrDefault(view[name]).scope === 'ports'" :label="t('guard.bans.column.where')" mono>
+            <KeyValueRow v-if="sourceOrDefault(view[name], name).scope === 'ports'" :label="t('guard.bans.column.where')" mono>
               <span dir="ltr">{{ sourcePorts(name) || '—' }}</span>
             </KeyValueRow>
           </KeyValueList>
         </Card>
       </div>
+
+      <Card :title="t('guard.tuning.title')" :description="t('guard.tuning.description')" flush data-guard-advanced>
+        <template v-if="canManage" #actions>
+          <Button variant="outline" size="sm" class="max-md:h-11" @click="showAdvanced = true">
+            <Settings2 aria-hidden="true" />
+            {{ t('guard.editSource') }}
+          </Button>
+        </template>
+        <p class="m-0 px-4 py-3 text-detail md:px-[18px]" data-guard-tuning>{{ tuningSummary(texts(), tuningOrDefault(view.tuning)) }}</p>
+      </Card>
 
       <Card :title="t('guard.bans.title')" flush data-guard-bans>
         <template v-if="canManage" #actions>
@@ -553,7 +590,16 @@ const showBan = ref(false)
           <template #cell-note="{ row }"><span class="[overflow-wrap:anywhere]">{{ row.note }}</span></template>
           <template #cell-origin="{ row }">
             <RouterLink
-              v-if="row.origin === 'firewall'"
+              v-if="row.origin === 'proxy'"
+              :to="{ name: 'settings-security' }"
+              :title="t('guard.allow.proxyHint')"
+              class="underline underline-offset-2 hover:no-underline"
+              data-guard-origin="proxy"
+            >
+              {{ t('guard.allow.origin.proxy') }}
+            </RouterLink>
+            <RouterLink
+              v-else-if="row.origin === 'firewall'"
               :to="{ name: 'firewall', query: { tab: 'addresses' } }"
               :title="t('guard.allow.firewallHint')"
               class="underline underline-offset-2 hover:no-underline"
@@ -604,6 +650,7 @@ const showBan = ref(false)
 
     <template v-if="view">
       <GuardSourceSheet v-model:open="showSource" :view="view" :source="editing" @saved="emit('reload', $event)" />
+      <GuardAdvancedSheet v-model:open="showAdvanced" :view="view" @saved="emit('reload', $event)" />
       <GuardAllowSheet v-model:open="showAllow" :address="allowAddress" :note="allowNote" @added="emit('reload')" />
       <GuardBanSheet v-model:open="showBan" :client-ip="view.clientIp" :peer="view.peer" @banned="emit('reload')" />
     </template>

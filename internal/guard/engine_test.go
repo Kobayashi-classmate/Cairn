@@ -459,8 +459,8 @@ func TestEscalationAndExpiry(t *testing.T) {
 	if len(h) != 3 || h[0].Offence != 3 || h[0].EndReason != EndExpired {
 		t.Fatalf("history = %+v", h)
 	}
-	// Quiet for longer than forgetAfter: a first offender again.
-	te.now = te.now.Add(forgetAfter + time.Hour)
+	// Quiet for longer than the forget time: a first offender again.
+	te.now = te.now.Add(DefaultForget + time.Hour)
 	te.Tick(ctx)
 	te.fail("203.0.113.7", 5)
 	if b := te.Status(ctx, 0).Bans; len(b) != 1 || b[0].Offence != 1 {
@@ -476,12 +476,12 @@ func TestBanDuration(t *testing.T) {
 	}{
 		{time.Hour, 1, time.Hour},
 		{time.Hour, 4, 8 * time.Hour},
-		{time.Hour, 50, maxEscalated},
-		{time.Hour, 1 << 30, maxEscalated},
-		{5 * 24 * time.Hour, 2, maxEscalated},
+		{time.Hour, 50, DefaultEscalated},
+		{time.Hour, 1 << 30, DefaultEscalated},
+		{5 * 24 * time.Hour, 2, DefaultEscalated},
 		{Permanent, 3, Permanent},
 	} {
-		if got := banDuration(tc.base, tc.offence); got != tc.want {
+		if got := banDuration(tc.base, tc.offence, DefaultTuning().Escalated()); got != tc.want {
 			t.Errorf("banDuration(%v, %d) = %v, want %v", tc.base, tc.offence, got, tc.want)
 		}
 	}

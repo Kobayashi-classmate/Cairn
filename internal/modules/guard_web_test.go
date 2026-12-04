@@ -75,7 +75,7 @@ func TestGuardRoutes(t *testing.T) {
 
 	got := admin.expect(admin.do("GET", "/api/v1/guard", nil), 200, "")
 	daemon := got.obj("daemon")
-	if got.body["enabled"] != true || got.body["clientIp"] != "127.0.0.1" || got.body["today"] == nil ||
+	if got.body["enabled"] != true || got.body["clientIp"] != "127.0.0.1" || got.body["last24h"] == nil || got.body["proxyEnforced"] != false ||
 		len(daemon["bans"].([]any)) != 1 || daemon["history"] != nil || len(got.body["allow"].([]any)) != 2 {
 		t.Fatalf("status %v", got.body)
 	}
@@ -87,7 +87,7 @@ func TestGuardRoutes(t *testing.T) {
 	if _, ok := got.body["peer"]; ok {
 		t.Fatalf("a peer without a proxy: %v", got.body)
 	}
-	if q := sentAs[helperapi.GuardStatusRequest](t, e, helperapi.ActionGuardStatus); q.History != 2000 {
+	if q := sentAs[helperapi.GuardStatusRequest](t, e, helperapi.ActionGuardStatus); q.History != 1 {
 		t.Fatalf("status asked for %d ended bans", q.History)
 	}
 	hist := admin.expect(admin.do("GET", "/api/v1/guard/history?limit=50", nil), 200, "")

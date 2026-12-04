@@ -9,9 +9,11 @@ import type {
   GuardAllowed,
   GuardBan,
   GuardScope,
+  GuardService,
   GuardSettings,
   GuardSource,
   GuardSourceName,
+  GuardTuning,
   GuardView,
 } from '../../api/guardTypes.ts'
 import { joinDuration, parseWhole, splitDuration, type DurationUnit, type SecurityTexts } from '../../settings/security.ts'
@@ -47,10 +49,34 @@ export const BAN_REASONS = [
   'code',
   'locked',
   'basic',
+  'token',
+  'probe',
   'manual',
 ] as const
 
-export const GUARD_SOURCES: readonly GuardSourceName[] = ['ssh', 'panel']
+export const GUARD_SOURCES: readonly GuardSourceName[] = ['ssh', 'panel', 'probe']
+
+/** The sources of failed sign-ins (the probe source is told apart). */
+const SIGN_IN_SOURCES: readonly GuardSourceName[] = ['ssh', 'panel']
+
+/** The limits of the tuning (internal/guard; seconds, days for history), checked again by the server. */
+export const TUNING_LIMITS = {
+  escalated: { min: 3600, max: PERMANENT_SECONDS },
+  forget: { min: 3600, max: 90 * DAY },
+  history: { min: 1, max: 365 },
+  // Twice the panel's renewal interval (a minute).
+  exempt: { min: 120, max: DAY },
+  adminDays: { min: 0, max: 90 },
+} as const
+
+/** The tuning of a new install: what the guard did before it could be set. */
+export const DEFAULT_TUNING: GuardTuning = {
+  max_escalated_seconds: 7 * DAY,
+  forget_seconds: 7 * DAY,
+  history_days: 30,
+  exempt_seconds: 1800,
+  admin_probe_days: 7,
+}
 
 // Bans ---------------------------------------------------------------------
 
@@ -222,7 +248,7 @@ export function banExemption(
  * The current ban of an address that blocks a service (for the badges of
  * sign-in records): one in the service's own set or on every port.
  */
-export function banOf(address: string, bans: readonly GuardBan[], service: GuardSourceName): GuardBan | null {
+export function banOf(address: string, bans: readonly GuardBan[], service: GuardService): GuardBan | null {
   const key = banKeyOf(address)
   return key ? (bans.find((ban) => ban.key === key && (ban.set === service || ban.set === 'all')) ?? null) : null
 }
@@ -274,12 +300,16 @@ function ruleSentence(texts: GuardTexts, s: GuardSource, subject: string): strin
  * on; a note when neither is.
  */
 export function meansSentences(texts: GuardTexts, settings: GuardSettings): string[] {
-  const on = GUARD_SOURCES.filter((name) => settings[name].enabled)
-  if (on.length === 0) return [texts.t('guard.means.none')]
+  const probe = sourceOrDefault(settings.probe, 'probe')
+  const on = SIGN_IN_SOURCES.filter((name) => sourceOrDefault(settings[name], name).enabled)
+  const out: string[] = []
   if (on.length === 2 && sameSettings(settings.ssh, settings.panel)) {
-    return [ruleSentence(texts, settings.ssh, texts.t('guard.means.subject.both'))]
+    out.push(ruleSentence(texts, settings.ssh, texts.t('guard.means.subject.both')))
+  } else {
+    for (const name of on) out.push(ruleSentence(texts, sourceOrDefault(settings[name], name), texts.t(`guard.means.subject.${name}`)))
   }
-  return on.map((name) => ruleSentence(texts, settings[name], texts.t(`guard.means.subject.${name}`)))
+  if (probe.enabled) out.push(ruleSentence(texts, probe, texts.t('guard.means.subject.probe')))
+  return out.length === 0 ? [texts.t('guard.means.none')] : out
 }
 
 /** A source's rule in short ("5 in 10 minutes · 1 hour · its ports"). */
@@ -350,19 +380,122 @@ export function buildSource(
   }
 }
 
-/** The settings with one source replaced (or the switch turned), for PUT /guard/settings. */
+/**
+ * The settings with one source or the tuning replaced (or the switch
+ * turned), for PUT /guard/settings: everything else as it is, the probe
+ * source and the tuning included.
+ */
 export function settingsWith(view: GuardSettings, change: Partial<GuardSettings>): GuardSettings {
-  return {
+  const out: GuardSettings = {
     enabled: change.enabled ?? view.enabled,
     ssh: { ...(change.ssh ?? view.ssh) },
     panel: { ...(change.panel ?? view.panel) },
   }
+  const probe = change.probe ?? view.probe
+  if (probe) out.probe = { ...probe }
+  const tuning = change.tuning ?? view.tuning
+  if (tuning) out.tuning = { ...tuning }
+  return out
 }
 
-/** A source that was never set (the helper sends zeros): the defaults of a new install. */
-export function sourceOrDefault(s: GuardSource | undefined): GuardSource {
-  if (!s || s.max_failures === 0 || !s.scope) return { enabled: true, max_failures: 5, window_seconds: 600, ban_seconds: 3600, scope: 'ports' }
+/**
+ * A source that was never set (the helper sends zeros, or nothing for the
+ * probe source of an older status): the defaults of a new install, twenty
+ * requests in ten minutes for the probe source.
+ */
+export function sourceOrDefault(s: GuardSource | undefined, name: GuardSourceName = 'ssh'): GuardSource {
+  if (!s || s.max_failures === 0 || !s.scope) {
+    return { enabled: true, max_failures: name === 'probe' ? 20 : 5, window_seconds: 600, ban_seconds: 3600, scope: 'ports' }
+  }
   return s
+}
+
+/** The tuning, the defaults for what the status left out. */
+export function tuningOrDefault(t: GuardTuning | undefined): GuardTuning {
+  return {
+    max_escalated_seconds: t?.max_escalated_seconds || DEFAULT_TUNING.max_escalated_seconds,
+    forget_seconds: t?.forget_seconds || DEFAULT_TUNING.forget_seconds,
+    history_days: t?.history_days || DEFAULT_TUNING.history_days,
+    exempt_seconds: t?.exempt_seconds || DEFAULT_TUNING.exempt_seconds,
+    // 0 is a value here: off.
+    admin_probe_days: typeof t?.admin_probe_days === 'number' ? t.admin_probe_days : DEFAULT_TUNING.admin_probe_days,
+  }
+}
+
+// The advanced dialog --------------------------------------------------------
+
+export type TuningField = keyof typeof TUNING_LIMITS
+
+/** What the advanced dialog's fields hold. */
+export interface TuningDraft {
+  escalated: string
+  escalatedUnit: DurationUnit
+  escalatedPermanent: boolean
+  forget: string
+  forgetUnit: DurationUnit
+  history: string
+  exempt: string
+  exemptUnit: DurationUnit
+  adminDays: string
+}
+
+export function tuningDraft(t: GuardTuning): TuningDraft {
+  const permanent = isPermanentSeconds(t.max_escalated_seconds)
+  const escalated = splitDuration(permanent ? DEFAULT_TUNING.max_escalated_seconds : t.max_escalated_seconds)
+  const forget = splitDuration(t.forget_seconds)
+  const exempt = splitDuration(t.exempt_seconds)
+  return {
+    escalated: String(escalated.amount),
+    escalatedUnit: escalated.unit,
+    escalatedPermanent: permanent,
+    forget: String(forget.amount),
+    forgetUnit: forget.unit,
+    history: String(t.history_days),
+    exempt: String(exempt.amount),
+    exemptUnit: exempt.unit,
+    adminDays: String(t.admin_probe_days),
+  }
+}
+
+/** The tuning from the dialog, or the fields that do not fit the limits. */
+export function buildTuning(
+  draft: TuningDraft,
+): { tuning: GuardTuning; errors: null } | { tuning: null; errors: Partial<Record<TuningField, SourceFieldError>> } {
+  const errors: Partial<Record<TuningField, SourceFieldError>> = {}
+  const within = (value: number | null, limit: { min: number; max: number }) =>
+    value !== null && value >= limit.min && value <= limit.max
+  const escalated = draft.escalatedPermanent ? PERMANENT_SECONDS : joinDuration(draft.escalated, draft.escalatedUnit)
+  if (!within(escalated, TUNING_LIMITS.escalated)) errors.escalated = { ...TUNING_LIMITS.escalated }
+  const forget = joinDuration(draft.forget, draft.forgetUnit)
+  if (!within(forget, TUNING_LIMITS.forget)) errors.forget = { ...TUNING_LIMITS.forget }
+  const history = parseWhole(draft.history)
+  if (!within(history, TUNING_LIMITS.history)) errors.history = { ...TUNING_LIMITS.history }
+  const exempt = joinDuration(draft.exempt, draft.exemptUnit)
+  if (!within(exempt, TUNING_LIMITS.exempt)) errors.exempt = { ...TUNING_LIMITS.exempt }
+  const adminDays = parseWhole(draft.adminDays)
+  if (!within(adminDays, TUNING_LIMITS.adminDays)) errors.adminDays = { ...TUNING_LIMITS.adminDays }
+  if (Object.keys(errors).length > 0) return { tuning: null, errors }
+  return {
+    tuning: {
+      max_escalated_seconds: escalated!,
+      forget_seconds: forget!,
+      history_days: history!,
+      exempt_seconds: exempt!,
+      admin_probe_days: adminDays!,
+    },
+    errors: null,
+  }
+}
+
+/** The tuning in short, for the tab ("up to 7 days · forgotten after 7 days · 30 days · 30 minutes"). */
+export function tuningSummary(texts: GuardTexts, t: GuardTuning): string {
+  return texts.t('guard.tuning.summary', {
+    escalated: isPermanentSeconds(t.max_escalated_seconds) ? texts.t('guard.permanent') : texts.duration(t.max_escalated_seconds),
+    forget: texts.duration(t.forget_seconds),
+    history: texts.number(t.history_days),
+    exempt: texts.duration(t.exempt_seconds),
+    adminDays: texts.number(t.admin_probe_days),
+  })
 }
 
 // The guard's state ------------------------------------------------------------

@@ -103,7 +103,8 @@ func (c *cli) renderGuardStatus(st helperapi.GuardStatus, now time.Time, loc *ti
 	lines := []string{c.t("cli.guard.on", nil)}
 	bans := slices.Clone(st.Daemon.Bans)
 	if len(bans) == 0 {
-		return append(lines, c.t("cli.guard.no_bans", nil))
+		lines = append(lines, c.t("cli.guard.no_bans", nil))
+		return append(lines, c.guardSettings(st)...)
 	}
 	slices.SortStableFunc(bans, func(a, b guard.Ban) int {
 		return cmp.Or(cmp.Compare(a.Start, b.Start), strings.Compare(a.Key, b.Key), strings.Compare(a.Set, b.Set))
@@ -118,7 +119,56 @@ func (c *cli) renderGuardStatus(st helperapi.GuardStatus, now time.Time, loc *ti
 			"Offence": b.Offence,
 		}))
 	}
-	return append(lines, c.t("cli.guard.unban_hint", nil))
+	lines = append(lines, c.t("cli.guard.unban_hint", nil))
+	return append(lines, c.guardSettings(st)...)
+}
+
+// guardSettings tells the settings: each source's rule and the tuning.
+func (c *cli) guardSettings(st helperapi.GuardStatus) []string {
+	probe, tuning := guard.DefaultProbeSource(), guard.DefaultTuning()
+	if st.Probe != nil {
+		probe = *st.Probe
+	}
+	if st.Tuning != nil {
+		tuning = st.Tuning.Filled()
+	}
+	lines := []string{c.t("cli.guard.settings", nil)}
+	for _, src := range []struct {
+		name string
+		s    guard.Source
+	}{{guard.SourceSSH, st.SSH}, {guard.SourcePanel, st.Panel}, {guard.SourceProbe, probe}} {
+		lines = append(lines, c.t("cli.guard.rule", map[string]any{
+			"Source": c.guardSource(src.name), "On": src.s.Enabled, "Failures": src.s.MaxFailures,
+			"Window": c.guardDuration(src.s.WindowSeconds), "Ban": c.guardDuration(src.s.BanSeconds), "All": src.s.Scope == guard.ScopeAll,
+		}))
+	}
+	return append(lines, c.t("cli.guard.tuning", map[string]any{
+		"Escalated": c.guardDuration(tuning.MaxEscalatedSeconds), "Forget": c.guardDuration(tuning.ForgetSeconds),
+		"History": tuning.HistoryDays, "Exempt": c.guardDuration(tuning.ExemptSeconds),
+	}))
+}
+
+// guardDuration writes a time of the settings shortly: 7d, 1h30m, 10m,
+// 45s; permanent for the ban time that stands for it.
+func (c *cli) guardDuration(seconds int) string {
+	d := time.Duration(seconds) * time.Second
+	if d >= guardPermanent {
+		return c.t("cli.guard.permanent", nil)
+	}
+	var b strings.Builder
+	for _, u := range []struct {
+		unit time.Duration
+		sign string
+	}{{24 * time.Hour, "d"}, {time.Hour, "h"}, {time.Minute, "m"}, {time.Second, "s"}} {
+		if n := d / u.unit; n > 0 {
+			b.WriteString(strconv.FormatInt(int64(n), 10) + u.sign)
+			d -= n * u.unit
+		}
+	}
+	if b.Len() == 0 {
+		return "0s"
+	}
+	return b.String()
 }
 
 // guardAddress shows a ban's key: an IPv4 address without its /32, an
@@ -151,7 +201,7 @@ func (c *cli) guardWhere(set string, st helperapi.GuardStatus) string {
 // guardSource tells what made a ban.
 func (c *cli) guardSource(source string) string {
 	switch source {
-	case guard.SourceSSH, guard.SourcePanel, guard.SourceManual:
+	case guard.SourceSSH, guard.SourcePanel, guard.SourceProbe, guard.SourceManual:
 		return c.t("cli.guard.source."+source, nil)
 	}
 	return source
@@ -207,8 +257,8 @@ func (c *cli) guardUnbanned(bans []guard.Ban) string {
 }
 
 // guardOffRequest is the settings with intrusion prevention switched off
-// and the sources' settings kept, so that switching it on again in the
-// panel brings back what was set.
+// and the sources' settings and the tuning kept (the status has them all),
+// so that switching it on again in the panel brings back what was set.
 func guardOffRequest(st helperapi.GuardStatus) helperapi.GuardSettings {
 	s := st.GuardSettings
 	s.Enabled = false

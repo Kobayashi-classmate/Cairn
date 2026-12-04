@@ -3,13 +3,16 @@
 package helperapi
 
 import (
+	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/guard"
+	"github.com/Kobayashi-classmate/Cairn/internal/secset"
 )
 
 // Intrusion prevention (internal/guard): a daemon of its own
@@ -30,6 +33,11 @@ const (
 	// panel able to reach SSH for a while; only while the panel listens on
 	// this machine only (GuardExemptTunnelsRequest).
 	ActionGuardExemptTunnels = "guard.exempt_tunnels" // synchronous
+	// ActionGuardProxies tells the helper the panel's trusted proxies
+	// (the security setting security.trusted_proxies), which are never
+	// banned: cairn-web sends them when it starts, when the setting
+	// changes and whenever the status shows the helper's copy differs.
+	ActionGuardProxies = "guard.proxies" // synchronous
 )
 
 // GuardOriginTunnel: an entry of the guard's own list the helper added
@@ -120,6 +128,7 @@ const (
 const (
 	GuardFromGuard    = "guard"    // the guard's own list
 	GuardFromFirewall = "firewall" // a trusted address of the firewall
+	GuardFromProxy    = "proxy"    // a trusted proxy of the panel (Settings › Security)
 )
 
 // GuardAllow is an entry of the guard's own list of addresses and
@@ -140,12 +149,16 @@ type GuardAllowed struct {
 	Note    string `json:"note,omitempty"`
 }
 
-// GuardSettings are the settings an administrator makes: the switch and
-// the settings of the two sources (failures, window, ban time, scope).
+// GuardSettings are the settings an administrator makes: the switch, the
+// settings of the sources (failures, window, ban time, scope) and the
+// tuning. A status always has Probe and Tuning; a change without them (a
+// client from before they existed) keeps what is stored.
 type GuardSettings struct {
-	Enabled bool         `json:"enabled"`
-	SSH     guard.Source `json:"ssh"`
-	Panel   guard.Source `json:"panel"`
+	Enabled bool          `json:"enabled"`
+	SSH     guard.Source  `json:"ssh"`
+	Panel   guard.Source  `json:"panel"`
+	Probe   *guard.Source `json:"probe,omitempty"`
+	Tuning  *guard.Tuning `json:"tuning,omitempty"`
 }
 
 // Validate implements the helper's request validation hook.
@@ -153,7 +166,24 @@ func (s GuardSettings) Validate() error {
 	if err := validGuardSource("ssh", s.SSH); err != nil {
 		return err
 	}
-	return validGuardSource("panel", s.Panel)
+	if err := validGuardSource("panel", s.Panel); err != nil {
+		return err
+	}
+	if s.Probe != nil {
+		if err := validGuardSource("probe", *s.Probe); err != nil {
+			return err
+		}
+	}
+	if s.Tuning != nil {
+		// Every field given: zero is no value here.
+		var te *guard.TuningError
+		if err := s.Tuning.Check(true); errors.As(err, &te) {
+			return guardRange("tuning."+te.Field, te.Min, te.Max)
+		} else if err != nil {
+			return invalid("tuning", "range")
+		}
+	}
+	return nil
 }
 
 func guardRange(field string, lo, hi int) error {
@@ -189,6 +219,9 @@ type GuardStatus struct {
 	// firewall's trusted addresses included.
 	Own   []GuardAllow   `json:"own"`
 	Allow []GuardAllowed `json:"allow"`
+	// Proxies is the panel's trusted proxies as the helper last heard of
+	// them (ActionGuardProxies); Allow has them too, from "proxy".
+	Proxies []string `json:"proxies"`
 	// SSHPorts and PanelPorts are the ports a ban of that service closes.
 	SSHPorts   []int `json:"sshPorts"`
 	PanelPorts []int `json:"panelPorts"`
@@ -354,6 +387,41 @@ func (r GuardExemptRequest) Validate() error {
 		return guardRange("seconds", int(guard.MinExempt/time.Second), int(guard.MaxExempt/time.Second))
 	}
 	return nil
+}
+
+// GuardProxiesRequest is the panel's trusted proxies (addresses or
+// networks), as the security setting holds them; empty when there are
+// none.
+type GuardProxiesRequest struct {
+	Proxies []string `json:"proxies"`
+}
+
+// Validate implements the helper's request validation hook: the rules of
+// the setting itself (secset.ProxyNetwork), so that nothing reaches the
+// guard's list of addresses never banned that the setting would refuse,
+// a network that holds a large part of the Internet above all.
+func (r GuardProxiesRequest) Validate() error {
+	if len(r.Proxies) > secset.MaxTrustedProxies {
+		return &Error{Code: "validation.invalid", Params: map[string]any{"field": "proxies", "rule": "max_items", "max": secset.MaxTrustedProxies}}
+	}
+	for _, p := range r.Proxies {
+		if _, err := secset.ProxyNetwork(p); err != nil {
+			return invalid("proxies", "cidr")
+		}
+	}
+	return nil
+}
+
+// Canonical returns the proxies of a valid request written the way the
+// setting writes them, without repeats, in their order.
+func (r GuardProxiesRequest) Canonical() []string {
+	out := []string{}
+	for _, p := range r.Proxies {
+		if c, err := secset.ProxyNetwork(p); err == nil && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // GuardBans is the answer to an unban (the bans lifted) or a ban (the one

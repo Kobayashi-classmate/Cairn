@@ -57,7 +57,7 @@
       "rollback_failed": "A firewall change could not be rolled back; its rules are still in force"
     },
     "guard": {
-      "on": "On · no address blocked | On · {count} address blocked | On · {count} addresses blocked",
+      "on": "On · none blocked now, {last24h} in the last 24 hours | On · {count} address blocked now, {last24h} in the last 24 hours | On · {count} addresses blocked now, {last24h} in the last 24 hours",
       "off": "Off: addresses that keep failing to sign in are not blocked",
       "down": "On, but not working: no address is blocked"
     },

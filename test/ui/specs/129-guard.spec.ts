@@ -9,7 +9,9 @@
 // entry of the never-block list added and removed; a documentation
 // address (203.0.113.77) blocked by hand and unblocked again; the
 // browser's own address refused by the page, and by the server (its
-// error code) when asked directly. Everything is put back as it was.
+// error code) when asked directly. The third source (entry probes) and the
+// advanced settings: their cards and dialogs, saved and kept after a
+// reload. Everything is put back as it was.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ApiSession, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
 
@@ -18,7 +20,7 @@ const BANNED = '203.0.113.77'
 const NETWORK = '198.51.100.0/24'
 const NOTE = 'g2 spec'
 
-let original: { enabled: boolean; ssh: unknown; panel: unknown } | null = null
+let original: { enabled: boolean; ssh: unknown; panel: unknown; probe: unknown; tuning: unknown } | null = null
 let locale: string | null = null
 
 test.beforeAll(async () => {
@@ -27,7 +29,11 @@ test.beforeAll(async () => {
   await s.call('PUT', '/me/locale', { locale: lang })
   const r = await s.call('GET', '/guard')
   expect(r.status, JSON.stringify(r.body)).toBe(200)
-  original = { enabled: r.body.enabled, ssh: r.body.ssh, panel: r.body.panel }
+  original = { enabled: r.body.enabled, ssh: r.body.ssh, panel: r.body.panel, probe: r.body.probe, tuning: r.body.tuning }
+  // The probe source and the tuning, at their defaults on a new install.
+  expect(r.body.probe).toMatchObject({ enabled: true, max_failures: 20, window_seconds: 600, ban_seconds: 3600, scope: 'ports' })
+  expect(r.body.tuning).toEqual({ max_escalated_seconds: 604800, forget_seconds: 604800, history_days: 30, exempt_seconds: 1800, admin_probe_days: 7 })
+  expect(typeof r.body.last24h).toBe('number')
   // The installer turned it on and put the browser's address on the list.
   expect(r.body.configured).toBe(true)
   await s.close()
@@ -173,5 +179,55 @@ test('intrusion prevention: switch, sources, never-block list, manual block', as
   expect(refused.body.error?.code ?? refused.body.code).toBe('guard.self_ban')
   await s.close()
 
+  expect(errors).toEqual([])
+})
+
+test('intrusion prevention: the entry probe source and the advanced settings', async ({ page }) => {
+  const errors = watchErrors(page)
+  await prefer(page, { lang })
+  await signIn(page, lang)
+  await page.goto('/firewall?tab=guard')
+  await expect(card(page, 'data-guard-state')).toBeVisible()
+  await expect(page.locator('[data-guard-last24h]')).toBeVisible()
+
+  // The third card, the same dialog as the others.
+  const probe = page.locator('[data-guard-source="probe"]')
+  await expect(probe).toContainText(t(lang, 'guard.sources.probe.title'))
+  await expect(probe.locator('[data-guard-rule]')).toContainText('20 failures in 10 minutes')
+  await probe.getByRole('button', { name: t(lang, 'guard.editSource'), exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: t(lang, 'guard.editTitle', { source: t(lang, 'guard.sources.probe.title') }) })
+  await expect(sheet).toBeVisible()
+  await sheet.getByLabel(t(lang, 'guard.field.failures'), { exact: true }).fill('30')
+  await sheet.getByRole('button', { name: t(lang, 'guard.save'), exact: true }).click()
+  await stepUpIfAsked(page, lang, { withinMs: 4000 })
+  await expect(sheet).toBeHidden()
+  await expect(probe.locator('[data-guard-rule]')).toContainText('30 failures in 10 minutes')
+
+  // The advanced settings: ended blocks kept 60 days.
+  const advanced = card(page, 'data-guard-advanced')
+  await expect(advanced.locator('[data-guard-tuning]')).toContainText('30 days')
+  await advanced.getByRole('button', { name: t(lang, 'guard.editSource'), exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: t(lang, 'guard.tuning.title') })
+  await expect(dialog).toBeVisible()
+  // Out of range: refused on the page.
+  await dialog.getByLabel(t(lang, 'guard.tuning.history'), { exact: true }).fill('400')
+  await dialog.getByRole('button', { name: t(lang, 'guard.save'), exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel(t(lang, 'guard.tuning.history'), { exact: true }).fill('60')
+  await dialog.getByRole('button', { name: t(lang, 'guard.save'), exact: true }).click()
+  await stepUpIfAsked(page, lang, { withinMs: 4000 })
+  await expect(dialog).toBeHidden()
+  await expect(advanced.locator('[data-guard-tuning]')).toContainText('60 days')
+  expect((await page.reload())?.status()).toBe(200)
+  await expect(card(page, 'data-guard-advanced').locator('[data-guard-tuning]')).toContainText('60 days')
+
+  const s = await ApiSession.open()
+  const saved = (await s.call('GET', '/guard')).body
+  expect(saved.probe).toMatchObject({ max_failures: 30 })
+  expect(saved.tuning).toMatchObject({ history_days: 60, max_escalated_seconds: 604800, exempt_seconds: 1800, admin_probe_days: 7 })
+  // The other sources were left as they were.
+  expect(saved.panel).toEqual(original!.panel)
+  await s.close()
+  await page.screenshot({ path: shot('129-guard-advanced'), fullPage: true })
   expect(errors).toEqual([])
 })

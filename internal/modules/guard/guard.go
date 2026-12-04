@@ -48,9 +48,6 @@ const (
 	// historyDefault and historyMax bound GET /guard/history.
 	historyDefault = 200
 	historyMax     = helperapi.GuardMaxHistory
-	// todayHistory is how many ended bans the status reads to count the
-	// bans of today; on a day with more, the count stops there.
-	todayHistory = 2000
 )
 
 // Module implements module.Module.
@@ -70,6 +67,10 @@ type Module struct {
 	// exemption covers the tunnels' clients on the SSH ports instead of
 	// the administrator's address on the panel's (exemptTunnels).
 	TunnelScope func() bool
+	// Proxies gives the panel's trusted proxies (the security setting
+	// security.trusted_proxies), which the guard never bans: the watcher
+	// tells the helper (proxies.go). Nil: not sent.
+	Proxies func() []string
 
 	// on caches whether the guard is switched on, from the last check:
 	// the exemption asks it on every request of an administrator.
@@ -93,6 +94,31 @@ type Module struct {
 	exempting sync.WaitGroup
 	// tunnelsExempted is when the tunnels' clients were last exempted.
 	tunnelsExempted time.Time
+	// exemptSecs is the administrator's exemption time the last status
+	// gave (the guard's tuning); 0: not known yet, ExemptFor.
+	exemptSecs atomic.Int64
+	// adminProbeDays is the guard's AdminProbeDays plus one; 0: not known.
+	adminProbeDays atomic.Int64
+
+	// adminsMu guards admins, when an administrator last worked from each
+	// address (admins.go).
+	adminsMu sync.Mutex
+	admins   map[netip.Prefix]time.Time
+
+	// refusedMu guards refused, the requests the panel refused for a ban
+	// per hour (bans.go); lifted, the bans lifted lately.
+	refusedMu sync.Mutex
+	refused   map[int64]int
+	lifted    map[netip.Prefix]int64
+
+	// banned is the bans of the panel the last status showed, which the
+	// panel enforces itself for clients behind a trusted proxy (bans.go).
+	banned atomic.Pointer[banSet]
+
+	// proxyMu guards what was last sent of the trusted proxies.
+	proxyMu   sync.Mutex
+	proxySent []string
+	proxyAt   time.Time
 }
 
 // ID implements module.Module.
@@ -124,7 +150,7 @@ func (m *Module) enabled() bool {
 
 // View is the tab's data: the helper's status (without the ended bans,
 // which GET /guard/history lists), the caller's addresses and how many
-// bans began today.
+// bans were made in the last 24 hours.
 type View struct {
 	helperapi.GuardStatus
 	// Daemon replaces the status's: the same, with what only those who
@@ -135,12 +161,23 @@ type View struct {
 	// none). A manual ban of either is refused.
 	ClientIP string `json:"clientIp"`
 	Peer     string `json:"peer,omitempty"`
-	// Today counts the bans made since midnight (the server's time).
-	Today int `json:"today"`
 	// TunnelScope: the panel is reached through SSH tunnels (it listens on
 	// this machine only, or a switch to that waits): SSH is the only way
 	// in, its clients are exempt from the SSH bans while a tunnel is open.
 	TunnelScope bool `json:"tunnelScope"`
+	// Last24h counts the bans made in the last 24 hours (in whole hours,
+	// by the daemon's own count: not cut short on a busy day).
+	Last24h int `json:"last24h"`
+	// Daily is the daemon's count of bans made per day (UTC), the last
+	// 30 days that had any.
+	Daily []guard.DayCount `json:"daily"`
+	// ProxyEnforced: trusted proxies are set, so the panel itself keeps
+	// banned clients that come through them out (the network cannot: their
+	// packets come from the proxy).
+	ProxyEnforced bool `json:"proxyEnforced"`
+	// RefusedLast24h counts the requests through a trusted proxy the panel
+	// refused for a ban in the last 24 hours (since cairn-web started).
+	RefusedLast24h int `json:"refusedLast24h"`
 }
 
 // DaemonView is the daemon's state (guard.Status) as a caller sees it.
@@ -265,6 +302,9 @@ func normalize(st *helperapi.GuardStatus) {
 	if st.PanelPorts == nil {
 		st.PanelPorts = []int{}
 	}
+	if st.Proxies == nil {
+		st.Proxies = []string{}
+	}
 }
 
 // daemonView is the daemon's state for the caller of r, in new slices.
@@ -284,40 +324,23 @@ func daemonView(d *guard.Status, full bool) *DaemonView {
 	return v
 }
 
-// bansToday counts the bans, current and ended, that began since local
-// midnight.
-func bansToday(d *guard.Status, now time.Time) int {
-	if d == nil {
-		return 0
-	}
-	y, mo, day := now.Date()
-	midnight := time.Date(y, mo, day, 0, 0, 0, 0, now.Location()).Unix()
-	n := 0
-	for _, b := range d.Bans {
-		if b.Start >= midnight {
-			n++
-		}
-	}
-	for _, rec := range d.History {
-		if rec.Start >= midnight {
-			n++
-		}
-	}
-	return n
-}
-
 // view reads the status for the page.
 func (m *Module) view(r *http.Request) (View, error) {
-	st, err := m.helperStatus(r.Context(), callerOf(r), todayHistory)
+	// The ended bans have a route of their own: one is the least a status
+	// asks for.
+	st, err := m.helperStatus(r.Context(), callerOf(r), 1)
 	if err != nil {
 		return View{}, helperError(err)
 	}
 	m.remember(st)
 	normalize(&st)
 	full := manages(r)
-	// The ended bans have a route of their own.
-	v := View{GuardStatus: st, Daemon: daemonView(st.Daemon, full), ClientIP: api.ClientIP(r), Today: bansToday(st.Daemon, m.now()),
-		TunnelScope: m.TunnelScope != nil && m.TunnelScope()}
+	v := View{GuardStatus: st, Daemon: daemonView(st.Daemon, full), ClientIP: api.ClientIP(r), Daily: []guard.DayCount{},
+		ProxyEnforced: len(m.currentProxies()) > 0, TunnelScope: m.TunnelScope != nil && m.TunnelScope(), RefusedLast24h: m.refusedLast24h()}
+	if st.Daemon != nil {
+		v.Last24h = st.Daemon.Last24h
+		v.Daily = append(v.Daily, st.Daemon.Daily...)
+	}
 	v.GuardStatus.Daemon = nil
 	if full {
 		_, v.Peer = modutil.Addresses(r)
@@ -396,6 +419,13 @@ func (m *Module) settings(w http.ResponseWriter, r *http.Request) error {
 		return validation(err)
 	}
 	params := map[string]any{"enabled": q.Enabled, "ssh": sourceParams(q.SSH), "panel": sourceParams(q.Panel)}
+	if q.Probe != nil {
+		params["probe"] = sourceParams(*q.Probe)
+	}
+	if q.Tuning != nil {
+		params["tuning"] = map[string]any{"max_escalated_seconds": q.Tuning.MaxEscalatedSeconds, "forget_seconds": q.Tuning.ForgetSeconds,
+			"history_days": q.Tuning.HistoryDays, "exempt_seconds": q.Tuning.ExemptSeconds}
+	}
 	if err := m.change(r, helperapi.ActionGuardSettings, "guard.settings", q, nil, params); err != nil {
 		return err
 	}
@@ -469,6 +499,8 @@ func (m *Module) unban(w http.ResponseWriter, r *http.Request) error {
 	if out.Bans == nil {
 		out.Bans = []guard.Ban{}
 	}
+	// Enforced by the panel no more, without waiting for the next check.
+	m.forget(out.Bans)
 	params["count"] = len(out.Bans)
 	modutil.Audit(r, m.DB, m.Log, modutil.ActorOf(r), "guard.unban", "ok", params)
 	return api.WriteJSON(w, http.StatusOK, out)
@@ -538,7 +570,7 @@ func (m *Module) Summarize(r *http.Request, can func(authz.Permission) bool) (mo
 	case down(st):
 		c.Code, c.Status = "guard.down", module.StatusBad
 	default:
-		c.Code, c.Status, c.Params = "guard.on", module.StatusOK, map[string]any{"count": len(st.Daemon.Bans)}
+		c.Code, c.Status, c.Params = "guard.on", module.StatusOK, map[string]any{"count": len(st.Daemon.Bans), "last24h": st.Daemon.Last24h}
 	}
 	return module.Summary{Checks: []module.Check{c}}, nil
 }

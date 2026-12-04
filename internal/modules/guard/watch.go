@@ -48,9 +48,9 @@ const (
 // The administrator's exemption (plan P2 3.6).
 const (
 	// ExemptFor is how long an administrator's address stays exempt after
-	// their last request. It moves into the guard's settings in the next
-	// batch (plan P2 4.5, S3); until then it is this constant.
-	ExemptFor = 30 * time.Minute
+	// their last request while the guard's own setting (its tuning, in the
+	// status) is not known yet; then it is that setting (exemptFor).
+	ExemptFor = guard.DefaultExempt
 	// exemptEvery is the least time between two exemptions of an address:
 	// one helper call a minute per address renews it well before it ends.
 	exemptEvery = time.Minute
@@ -68,6 +68,7 @@ var systemCaller = helperapi.Caller{Source: "system", Username: "cairn"}
 
 // Run checks the guard until ctx ends.
 func (m *Module) Run(ctx context.Context) {
+	m.seedAdmins(ctx)
 	t := time.NewTicker(checkEvery)
 	defer t.Stop()
 	for {
@@ -84,11 +85,15 @@ func (m *Module) Run(ctx context.Context) {
 // guard is on for the exemptions, reports new bans and a guard that is on
 // but down. While this module is off it does nothing, and exempts nobody.
 func (m *Module) Check(ctx context.Context) {
+	// The trusted proxies are the helper's to know whether this module is
+	// on or not: the daemon bans without it.
+	m.sendProxies(ctx, nil)
 	if !m.enabled() {
 		m.on.Store(false)
 		m.watchMu.Lock()
 		m.downPolls, m.downSent, m.cached = 0, false, nil
 		m.watchMu.Unlock()
+		m.banned.Store(nil)
 		return
 	}
 	st, err := m.helperStatus(ctx, systemCaller, 0)
@@ -98,6 +103,7 @@ func (m *Module) Check(ctx context.Context) {
 		return
 	}
 	m.remember(st)
+	m.sendProxies(ctx, st.Proxies)
 	on := st.Configured && st.Enabled
 	m.on.Store(on)
 	m.watchMu.Lock()
@@ -108,11 +114,28 @@ func (m *Module) Check(ctx context.Context) {
 	}
 }
 
-// remember keeps a status for the overview.
+// remember keeps a status for the overview, the panel's bans enforced for
+// clients behind a trusted proxy, and the exemption time.
 func (m *Module) remember(st helperapi.GuardStatus) {
+	m.keepBans(st)
+	if st.Tuning != nil && st.Tuning.ExemptSeconds > 0 {
+		m.exemptSecs.Store(int64(st.Tuning.ExemptSeconds))
+	}
+	if st.Tuning != nil {
+		m.adminProbeDays.Store(int64(st.Tuning.AdminDays()) + 1)
+	}
 	m.watchMu.Lock()
 	defer m.watchMu.Unlock()
 	m.cached, m.cachedAt = &st, m.now()
+}
+
+// exemptFor is how long an administrator's address stays exempt after
+// their last request: the guard's setting, ExemptFor until it is known.
+func (m *Module) exemptFor() time.Duration {
+	if s := m.exemptSecs.Load(); s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	return ExemptFor
 }
 
 // recent returns the status read last, while it is fresh.
@@ -305,7 +328,7 @@ func joinPorts(ports []int) string {
 func banParams(b guard.Ban, st helperapi.GuardStatus) map[string]any {
 	p := map[string]any{"address": BanAddress(b.Key), "source": b.Source, "reason": b.Reason, "offence": b.Offence, "set": b.Set,
 		// For the texts, which cannot compare values that may be missing.
-		"ssh": b.Source == guard.SourceSSH, "everyPort": b.Set == guard.SetAll}
+		"ssh": b.Source == guard.SourceSSH, "probe": b.Source == guard.SourceProbe, "everyPort": b.Set == guard.SetAll}
 	switch b.Set {
 	case guard.SourceSSH:
 		p["ports"] = joinPorts(st.SSHPorts)
@@ -333,6 +356,7 @@ func (m *Module) Authenticator(next api.Authenticator) api.Authenticator {
 	return func(r *http.Request) (*api.Principal, error) {
 		p, err := next(r)
 		if err == nil && p != nil && exemptable(p) {
+			m.noteAdminAddress(r)
 			m.exempt(r, p.Username)
 		}
 		return p, err
@@ -351,6 +375,7 @@ func exemptable(p *api.Principal) bool {
 // lift the guard from its own address and then guess other passwords.
 func (m *Module) SignedIn(r *http.Request, username, role string) {
 	if authz.Role(role) == authz.Admin {
+		m.noteAdminAddress(r)
 		m.exempt(r, username)
 	}
 }
@@ -364,7 +389,7 @@ func (m *Module) noteAdmin(r *http.Request) {
 }
 
 // exempt has the helper keep the request's address able to reach the
-// panel for ExemptFor, at most once a minute per address, without
+// panel for exemptFor, at most once a minute per address, without
 // delaying the request. Only while this module is on and the guard is on
 // (as the last check found it); never for loopback and other addresses
 // the guard does not ban. A failure means the administrator's protection
@@ -411,7 +436,7 @@ func (m *Module) exempt(r *http.Request, username string) {
 
 	remote, peer := modutil.Addresses(r)
 	caller := helperapi.Caller{Username: username, Remote: remote, Peer: peer, Source: "web"}
-	req := helperapi.GuardExemptRequest{Address: a.String(), Seconds: int(ExemptFor / time.Second)}
+	req := helperapi.GuardExemptRequest{Address: a.String(), Seconds: int(m.exemptFor() / time.Second)}
 	m.exempting.Add(1)
 	go func() {
 		defer m.exempting.Done()
@@ -429,7 +454,7 @@ func (m *Module) exempt(r *http.Request, username string) {
 // port. The SSH tunnel is the way to the panel in this mode, so the
 // lock-out protection sits on SSH: the helper keeps the clients of the
 // SSH connections that carry a tunnel to the panel able to reach the SSH
-// ports for ExemptFor. It reads those addresses itself: this process
+// ports for exemptFor (the guard's setting). It reads those addresses itself: this process
 // names none, so it cannot exempt anyone else. The cost, that such an
 // address is not blocked on SSH while an administrator works through a
 // tunnel from it, is accepted in this mode only. At most once a minute.
@@ -443,7 +468,7 @@ func (m *Module) exemptTunnels(username string) {
 	m.tunnelsExempted = now
 	m.exemptMu.Unlock()
 	caller := helperapi.Caller{Username: username, Source: "web"}
-	req := helperapi.GuardExemptTunnelsRequest{Seconds: int(ExemptFor / time.Second)}
+	req := helperapi.GuardExemptTunnelsRequest{Seconds: int(m.exemptFor() / time.Second)}
 	m.exempting.Add(1)
 	go func() {
 		defer m.exempting.Done()

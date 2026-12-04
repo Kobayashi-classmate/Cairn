@@ -17,10 +17,17 @@
 // reloads, and the browser asks for the user name and password, then
 // shows the page again.
 import { ref } from 'vue'
-import { setBasicAuthHandler, setEntryExpiredHandler } from '@/api/client'
+import { setBasicAuthHandler, setEntryExpiredHandler, setUnreachableHandler } from '@/api/client'
 
 /** Set once the entry gate turned a request away; the page then shows only the message. */
 export const entryExpired = ref(false)
+
+/**
+ * Set once the server has not answered for a while (the gate's "close"
+ * style looks the same as an outage): the page asks no more and shows a
+ * message with a reload button (api/requestGate.ts).
+ */
+export const panelUnreachable = ref(false)
 
 /** Set once Basic Auth turned a request away; the page is reloading. */
 let reloading = false
@@ -28,6 +35,9 @@ let reloading = false
 export function installEntryGate(): void {
   setEntryExpiredHandler(() => {
     entryExpired.value = true
+  })
+  setUnreachableHandler(() => {
+    panelUnreachable.value = true
   })
   setBasicAuthHandler(() => {
     // Once: the requests still in flight meet the same answer.

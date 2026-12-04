@@ -78,7 +78,14 @@ type guardState struct {
 	Enabled bool                    `json:"enabled"`
 	Sources map[string]guard.Source `json:"sources"`
 	Allow   []helperapi.GuardAllow  `json:"allow"`
+	// Tuning is nil until an administrator set it: the defaults.
+	Tuning *guard.Tuning `json:"tuning,omitempty"`
 }
+
+// guardProxiesFile keeps the panel's trusted proxies (guard.proxies) apart
+// from the settings: cairn-web sends them whether the guard was ever set
+// up or not, which must not make it "configured".
+const guardProxiesFile = "proxies.json"
 
 // RegisterGuard adds the intrusion prevention actions. None of them is
 // refused under root_access = "never": they give no root access (plan
@@ -94,6 +101,7 @@ func RegisterGuard(r *Registry, g *Guard) {
 	Register(r, helperapi.ActionGuardBan, g.ban)
 	Register(r, helperapi.ActionGuardExempt, g.exempt)
 	Register(r, helperapi.ActionGuardExemptTunnels, g.exemptTunnels)
+	Register(r, helperapi.ActionGuardProxies, g.setProxies)
 }
 
 func guardErr(code string, params map[string]any) error {
@@ -176,16 +184,46 @@ func (g *Guard) save(st guardState) error {
 	return writeFileMode(g.dir(guardSettingsFile), data, 0o600)
 }
 
-// source is a source's settings, the defaults when none were saved.
+// source is a source's settings, the defaults when none were saved (the
+// probe source on settings saved before it existed among them).
 func (st guardState) source(name string) guard.Source {
 	if s, ok := st.Sources[name]; ok {
 		return s
 	}
-	return guard.DefaultSource()
+	return guard.DefaultSourceOf(name)
+}
+
+// tuning is the tuning, every field set.
+func (st guardState) tuning() guard.Tuning {
+	if st.Tuning == nil {
+		return guard.DefaultTuning()
+	}
+	return st.Tuning.Filled()
 }
 
 func (st guardState) settings() helperapi.GuardSettings {
-	return helperapi.GuardSettings{Enabled: st.Enabled, SSH: st.source(guard.SourceSSH), Panel: st.source(guard.SourcePanel)}
+	probe, tuning := st.source(guard.SourceProbe), st.tuning()
+	return helperapi.GuardSettings{Enabled: st.Enabled, SSH: st.source(guard.SourceSSH), Panel: st.source(guard.SourcePanel),
+		Probe: &probe, Tuning: &tuning}
+}
+
+// loadProxies reads the panel's trusted proxies (none when never sent).
+func (g *Guard) loadProxies() ([]string, error) {
+	data, err := os.ReadFile(g.dir(guardProxiesFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("guard proxies %s: %w", g.dir(guardProxiesFile), err)
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out, nil
 }
 
 // composed is the daemon's configuration and where its allowed addresses
@@ -205,9 +243,23 @@ type composed struct {
 // read, the ones known before. The panel's are where cairn-web listens,
 // and during a move of its port the other port too.
 func (g *Guard) compose(ctx context.Context, st guardState) (composed, error) {
+	proxies, err := g.loadProxies()
+	if err != nil {
+		// Without the proxies the guard could ban them, and with them
+		// everyone behind them.
+		return composed{}, err
+	}
+	return g.composeWith(ctx, st, proxies)
+}
+
+// composeWith is compose with the panel's trusted proxies given, which
+// are never banned either.
+func (g *Guard) composeWith(ctx context.Context, st guardState, proxies []string) (composed, error) {
 	var c composed
-	c.cfg = guard.Config{Enabled: st.Enabled, Sources: map[string]guard.Source{
-		guard.SourceSSH: st.source(guard.SourceSSH), guard.SourcePanel: st.source(guard.SourcePanel)}}
+	c.cfg = guard.Config{Enabled: st.Enabled, Sources: map[string]guard.Source{}, Tuning: st.tuning()}
+	for _, name := range guard.Sources {
+		c.cfg.Sources[name] = st.source(name)
+	}
 	seen := map[netip.Prefix]bool{}
 	add := func(address, from, note string) {
 		p, err := guard.ParseAllow(address)
@@ -224,6 +276,19 @@ func (g *Guard) compose(ctx context.Context, st guardState) (composed, error) {
 	for _, a := range st.Allow {
 		add(a.Address, helperapi.GuardFromGuard, a.Note)
 	}
+	// The trusted proxies are never blocked from the panel's ports, and
+	// only from them: on SSH they are banned as anyone (guard.Config.Proxies).
+	for _, p := range proxies {
+		pp, err := guard.ParseAllow(p)
+		if err != nil {
+			g.logWarn("a trusted proxy is not valid; it is left out", "address", p)
+			continue
+		}
+		c.allow = append(c.allow, helperapi.GuardAllowed{Address: helperapi.CanonicalSource(pp), From: helperapi.GuardFromProxy})
+		if !slices.Contains(c.cfg.Proxies, pp.String()) {
+			c.cfg.Proxies = append(c.cfg.Proxies, pp.String())
+		}
+	}
 	if g.Firewall != nil {
 		fw, err := g.Firewall.load()
 		if err != nil {
@@ -239,6 +304,7 @@ func (g *Guard) compose(ctx context.Context, st guardState) (composed, error) {
 		c.cfg.PanelPorts = slices.Sorted(slices.Values(g.Firewall.panelPorts()))
 	}
 	slices.Sort(c.cfg.Allow)
+	slices.Sort(c.cfg.Proxies)
 	if c.cfg.Allow == nil {
 		c.cfg.Allow = []string{}
 	}
@@ -490,6 +556,12 @@ func (g *Guard) Status(ctx context.Context, history int) helperapi.GuardStatus {
 	if out.Own == nil {
 		out.Own = []helperapi.GuardAllow{}
 	}
+	// Left nil when unreadable: the panel then sends them again.
+	if proxies, err := g.loadProxies(); err != nil {
+		g.logWarn("reading the panel's trusted proxies failed", "err", err)
+	} else {
+		out.Proxies = proxies
+	}
 	if c, err := g.compose(ctx, st); err != nil {
 		g.logWarn("working out the intrusion prevention configuration failed", "err", err)
 	} else {
@@ -514,13 +586,66 @@ func (g *Guard) setSettings(ctx context.Context, c helperapi.Caller, q helperapi
 	}
 	err := g.change(ctx, func(st *guardState) error {
 		st.Enabled = q.Enabled
-		st.Sources = map[string]guard.Source{guard.SourceSSH: q.SSH, guard.SourcePanel: q.Panel}
+		// What the request leaves out (a client from before the probe
+		// source and the tuning) stays as it was.
+		probe := st.source(guard.SourceProbe)
+		if q.Probe != nil {
+			probe = *q.Probe
+		}
+		st.Sources = map[string]guard.Source{guard.SourceSSH: q.SSH, guard.SourcePanel: q.Panel, guard.SourceProbe: probe}
+		if q.Tuning != nil {
+			t := *q.Tuning
+			st.Tuning = &t
+		}
 		return nil
 	})
 	if err == nil {
 		g.logInfo("intrusion prevention settings changed", "enabled", q.Enabled, "user", c.Username, "source", c.Source)
 	}
 	return helperapi.Empty{}, err
+}
+
+// setProxies keeps the panel's trusted proxies, which the guard never
+// bans, and brings the daemon's configuration after them while the guard
+// is on. A list that would leave the daemon more addresses never banned
+// than it takes is refused and nothing changes.
+func (g *Guard) setProxies(ctx context.Context, _ helperapi.Caller, q helperapi.GuardProxiesRequest) (helperapi.Empty, error) {
+	if err := q.Validate(); err != nil {
+		return helperapi.Empty{}, err
+	}
+	proxies := q.Canonical()
+	changed, err := func() (bool, error) {
+		unlock, err := g.lock()
+		if err != nil {
+			return false, err
+		}
+		defer unlock()
+		old, err := g.loadProxies()
+		if err == nil && slices.Equal(old, proxies) {
+			return false, nil
+		}
+		st, _, err := g.load()
+		if err != nil {
+			return false, err
+		}
+		c, err := g.composeWith(ctx, st, proxies)
+		if err != nil {
+			return false, err
+		}
+		if err := checkGuardConfig(c.cfg); err != nil {
+			return false, err
+		}
+		data, err := json.Marshal(proxies)
+		if err != nil {
+			return false, err
+		}
+		return true, writeFileMode(g.dir(guardProxiesFile), data, 0o600)
+	}()
+	if err != nil || !changed {
+		return helperapi.Empty{}, err
+	}
+	g.logInfo("the panel's trusted proxies, never banned, changed", "count", len(proxies))
+	return helperapi.Empty{}, g.Sync(ctx)
 }
 
 func guardOrigin(c helperapi.Caller) string {

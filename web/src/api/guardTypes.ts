@@ -4,7 +4,10 @@
 // so that the tab's logic and its tests (views/firewall/guard.ts) can use
 // them under Node alone.
 
-export type GuardSourceName = 'ssh' | 'panel'
+/** The sources: failed SSH and panel sign-ins, and requests that did not come through the panel's entry address. */
+export type GuardSourceName = 'ssh' | 'panel' | 'probe'
+/** The services a ban blocks: SSH's ports or the panel's (a probe's ban blocks the panel's). */
+export type GuardService = 'ssh' | 'panel'
 export type GuardScope = 'ports' | 'all'
 
 /** A source's settings: maxFailures failures within the window ban for banSeconds. */
@@ -16,10 +19,23 @@ export interface GuardSource {
   scope: GuardScope
 }
 
+/** The guard's settings beyond the sources' (internal/guard Tuning); seconds, days for history_days. */
+export interface GuardTuning {
+  max_escalated_seconds: number
+  forget_seconds: number
+  history_days: number
+  exempt_seconds: number
+  /** Days an administrator's address is not counted for entry probes; 0: off. */
+  admin_probe_days: number
+}
+
 export interface GuardSettings {
   enabled: boolean
   ssh: GuardSource
   panel: GuardSource
+  /** Always in a status; a change without it keeps what is stored. */
+  probe?: GuardSource
+  tuning?: GuardTuning
 }
 
 /** Where a ban blocks: every port ("all") or a service's ports ("ssh", "panel"). */
@@ -30,7 +46,7 @@ export interface GuardBan {
   /** The address, or the IPv6 /64, in CIDR form ("203.0.113.9/32"). */
   key: string
   set: GuardSet
-  /** "ssh", "panel" or "manual". */
+  /** "ssh", "panel", "probe" or "manual". */
   source: string
   /** Unix seconds. */
   start: number
@@ -77,8 +93,8 @@ export interface GuardAllowEntry {
 
 export interface GuardAllowed {
   address: string
-  /** "guard": the guard's own list; "firewall": a trusted address of the firewall. */
-  from: 'guard' | 'firewall'
+  /** "guard": the guard's own list; "firewall": a trusted address of the firewall; "proxy": a trusted proxy of the panel. */
+  from: 'guard' | 'firewall' | 'proxy'
   note?: string
 }
 
@@ -89,6 +105,8 @@ export interface GuardView extends GuardSettings {
   allow: GuardAllowed[]
   sshPorts: number[]
   panelPorts: number[]
+  /** The panel's trusted proxies as the helper knows them (never banned). */
+  proxies: string[]
   systemd: boolean
   /** cairn-guard.service is active. */
   active: boolean
@@ -103,8 +121,14 @@ export interface GuardView extends GuardSettings {
    * banned by hand.
    */
   peer?: string
-  /** Bans made since midnight (the server's time). */
-  today: number
+  /** Bans made in the last 24 hours (whole hours), by the daemon's own count. */
+  last24h: number
+  /** Bans made per day (UTC, "2006-01-02"), the last 30 days that had any. */
+  daily: { day: string; count: number }[]
+  /** Trusted proxies are set: the panel itself keeps banned clients behind them out of the panel. */
+  proxyEnforced: boolean
+  /** Requests through trusted proxies the panel refused for a ban, last 24 hours (since cairn-web started). */
+  refusedLast24h?: number
   /**
    * The panel is reached through SSH tunnels (it listens on this machine
    * only): SSH is the only way in (absent from older servers).

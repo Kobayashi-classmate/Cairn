@@ -10,11 +10,9 @@ import (
 	"path/filepath"
 )
 
-// How much of the past is kept.
-const (
-	historyMax  = 10000
-	historyDays = 30
-)
+// historyMax bounds the ended bans kept, however many days of them
+// Tuning.HistoryDays asks for.
+const historyMax = 10000
 
 // Why a ban ended.
 const (
@@ -68,6 +66,9 @@ type state struct {
 	Bans     []Ban              `json:"bans"`
 	History  []Record           `json:"history"`
 	Offences map[string]offence `json:"offences"`
+	// Made counts the bans made in each hour (hourOf) of the last 30
+	// days.
+	Made map[int64]int `json:"made,omitempty"`
 }
 
 func offenceKey(source, key string) string { return source + "|" + key }

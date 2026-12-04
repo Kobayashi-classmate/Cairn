@@ -503,6 +503,54 @@ journalctl -u cairn-web -u cairn-helper --no-pager >/root/gate-journal.txt 2>&1 
 rm -f /root/gate-jar /root/jar-old /root/gate-journal.txt /root/hours.h /root/entry-hours.txt
 step "secret entry: a fresh install's (12 characters, 12 hours); without its cookie /, /login and the API a 404 (an API token passes, a wrong, made-up or revoked one does not); the path: 303 to / (the query kept) with a __Host- cookie, HttpOnly, Secure, SameSite=Lax, Max-Age 12 h, given anew by a sign-in but not by other requests, none for a WebSocket handshake; changed only with a step-up (bad and reserved values refused), the old path and cookie turned away at once, audited without the path; the hours changed only with a step-up (out of range refused), the answer's and the path's cookie for 2 h, audited; cairn panel-url (with the hours), entry-hours (followed in ${t0}s), reset-entry (${t1}s), --off (${t2}s, the overview warns) and on again (${t3}s); no path in the journal"
 
+# Entry probes and the guard behind a trusted proxy (plan P2 4.5, S3).
+# The harness's address (10.0.2.2) is on the never-block list and every
+# request here comes from this machine, so nothing can ban the harness:
+# the clients are documentation addresses named by this machine as a
+# trusted proxy (127.0.0.1, X-Forwarded-For). A burst of 25 requests to
+# wrong paths writes "entry probe" lines with the client's address and
+# nothing else, at most one a second; the panel tells the helper its
+# trusted proxy, which the guard then never bans; a client banned by hand
+# gets the unentered answer through the proxy on every path, the entry
+# included, another client does not; the unban lets it in again.
+r=$(api -o /root/s3.out -w '%{http_code}' -X PUT "$base/api/v1/settings/security" -d '{"values":{"security.trusted_proxies":["127.0.0.1"]}}')
+[ "$r" = 200 ] || fail "trusting 127.0.0.1: $r $(head -c 300 /root/s3.out)"
+since=$(date '+%Y-%m-%d %H:%M:%S')
+t0=$(date +%s)
+for i in $(seq 1 25); do
+	curl -sk -o /dev/null -H 'X-Forwarded-For: 198.51.100.77' "$base/vm-probe-$i" || true
+done
+sleep 2
+spent=$(($(date +%s) - t0))
+journalctl -u cairn-web --since "$since" --no-pager -o cat >/root/s3-journal.txt 2>&1 || true
+n=$(grep -c 'msg="entry probe" remote=198.51.100.77$' /root/s3-journal.txt || true)
+[ "$n" -ge 1 ] && [ "$n" -le $((spent + 1)) ] || fail "entry probe lines for 25 requests in ${spent}s: $n: $(grep 'entry probe' /root/s3-journal.txt | tail -5)"
+! grep -E 'entry probe.*(vm-probe|path=|user)' /root/s3-journal.txt >/dev/null || fail "an entry probe line holds more than the address: $(grep 'entry probe' /root/s3-journal.txt | head -3)"
+! grep 'entry probe' /root/s3-journal.txt | grep -v 'remote=198.51.100.77$' >/dev/null || fail "entry probe lines of other addresses: $(grep 'entry probe' /root/s3-journal.txt | grep -v 198.51.100.77 | head -3)"
+proxied() { api "$base/api/v1/guard" | json '[a["address"] for a in d["allow"] if a["from"] == "proxy"]' | grep_q "'127.0.0.1'"; }
+within proxied || fail "the trusted proxy is not among the addresses never banned: $(api "$base/api/v1/guard" | json 'd["allow"]')"
+r=$(api -X POST "$base/api/v1/guard/ban" -d '{"address":"198.51.100.78","seconds":600}')
+printf '%s\n' "$r" | json 'd["bans"][0]["key"]' | grep_q '^198.51.100.78/32$' || fail "a manual ban of 198.51.100.78: $r"
+# The status the page reads brings the ban to the panel's own enforcement.
+api "$base/api/v1/guard" >/dev/null
+for p in "$entry" api/v1/meta login; do
+	hidden -H 'X-Forwarded-For: 198.51.100.78' "$base/$p" || fail "a banned client behind the proxy at /$p: $seen"
+done
+r=$(api -X POST "$base/api/v1/me/tokens" -d '{"name":"vm s3","permissions":["system.read"],"expiresInDays":1}')
+s3tok=$(printf '%s' "$r" | json 'd["token"]') && s3tid=$(printf '%s' "$r" | json 'd["info"]["id"]') || fail "API token: $r"
+[ "$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $s3tok" -H 'X-Forwarded-For: 198.51.100.79' "$base/api/v1/system/overview")" = 200 ] ||
+	fail "the token from a client that is not banned"
+hidden -H 'X-Forwarded-For: 198.51.100.78' -H "Authorization: Bearer $s3tok" "$base/api/v1/system/overview" ||
+	fail "a banned client behind the proxy with a valid token: $seen"
+api -X DELETE "$base/api/v1/me/tokens/$s3tid" >/dev/null
+[ "$(curl -sk -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.79' "$base/$entry")" = 303 ] || fail "another client behind the proxy was refused"
+api -X POST "$base/api/v1/guard/unban" -d '{"address":"198.51.100.78"}' >/dev/null
+[ "$(curl -sk -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.78' "$base/$entry")" = 303 ] || fail "the unbanned client is still refused"
+r=$(api -o /root/s3.out -w '%{http_code}' -X PUT "$base/api/v1/settings/security" -d '{"values":{"security.trusted_proxies":null}}')
+[ "$r" = 200 ] || fail "trusting no proxy again: $r $(head -c 300 /root/s3.out)"
+rm -f /root/s3.out /root/s3-journal.txt
+step "entry probes: 25 wrong paths in ${spent}s wrote $n line(s) of the client's address only; behind a trusted proxy (never banned) a client banned by hand gets the 404 on every path (the entry, a valid token), another does not, the unban lets it in"
+
 # The answer without the entry is a security setting
 # (security.unentered_response, settings > Security), followed from the
 # next request on without a restart: nginx's 404 by default, byte for byte

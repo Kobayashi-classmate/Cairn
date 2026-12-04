@@ -1,6 +1,6 @@
 {
   "tab": "Intrusion prevention",
-  "intro": "Blocks addresses that fail to sign in to SSH or the panel too often. It works on its own, whether the firewall is on or off.",
+  "intro": "Blocks addresses that fail to sign in to SSH or the panel too often, and those that keep guessing at the panel's entry address. It works on its own, whether the firewall is on or off.",
   "title": "Intrusion prevention",
   "switch": "Intrusion prevention",
   "state": {
@@ -17,7 +17,6 @@
   "tableLoaded": "Loaded",
   "tableMissing": "Not loaded",
   "blockedNow": "Blocked now",
-  "blockedToday": "Blocked today",
   "noSystemd": "This system does not run systemd: the service's state cannot be read.",
   "down": "Intrusion prevention is on, but it is not working: {why} No address is blocked until it works again. Check it on the server with: systemctl status cairn-guard",
   "downWhy": {
@@ -34,7 +33,8 @@
     "subject": {
       "both": "failed sign-ins to SSH or the panel",
       "ssh": "failed SSH sign-ins",
-      "panel": "failed panel sign-ins"
+      "panel": "failed panel sign-ins",
+      "probe": "requests that did not come through the entry address"
     },
     "timed": {
       "ports": "{failures} {subject} within {window} block the address from that service's ports for {ban}, longer each time it comes back.",
@@ -63,7 +63,8 @@
   "source": {
     "ssh": "SSH",
     "panel": "Panel",
-    "manual": "By hand"
+    "manual": "By hand",
+    "probe": "Entry probes"
   },
   "sources": {
     "ssh": {
@@ -72,7 +73,11 @@
     },
     "panel": {
       "title": "Panel sign-ins",
-      "description": "Failed panel sign-ins: password, two-step code, Basic Auth, and attempts while locked."
+      "description": "Failed panel sign-ins: password, two-step code, Basic Auth, attempts while locked, and API tokens that do not exist, expired or are not allowed from the calling address. A script with a dead token can get its host blocked."
+    },
+    "probe": {
+      "title": "Entry address probes",
+      "description": "Requests to the panel's port from someone asking for a page on their own (a typed address, a scanner) that did not come through the secret entry address, such as guesses at it. Not counted: what other web pages make a browser send (images, scripts), the panel's own pages left open, the favicon, prefetches, requests forwarded by a proxy that is not trusted, and addresses an administrator signed in from in the last days (Advanced). Only counted while an entry address is set. A load balancer's or monitor's health checks without the entry address count: list them as trusted proxies (Settings › Security) or on the never-block list."
     }
   },
   "sourceOff": "Off",
@@ -88,7 +93,7 @@
     "failuresHint": "How many failures within the window block the address.",
     "window": "Within",
     "ban": "Block for",
-    "banHint": "Doubled each time the address is blocked again, up to 7 days.",
+    "banHint": "Doubled each time the address is blocked again, up to the limit under Advanced (7 days unless changed).",
     "permanent": "Until lifted (permanent)",
     "scope": "Block",
     "scopePortsHint": "Only the attacked service: the SSH ports or the panel's port. Others behind the same address (an office) still reach the rest.",
@@ -175,7 +180,8 @@
       "panel": "Panel",
       "cli": "Command line",
       "firewall": "Firewall (trusted)",
-      "tunnel": "SSH tunnel"
+      "tunnel": "SSH tunnel",
+      "proxy": "Never blocked from the panel (trusted proxy)"
     },
     "firewallHint": "A trusted address of the firewall: change it there.",
     "firewallLink": "Firewall address rules",
@@ -192,7 +198,8 @@
     "suggest": "Your address {address} is not on the list.",
     "suggestAdd": "Add it",
     "suggestNote": "My address",
-    "more": "Actions for {address}"
+    "more": "Actions for {address}",
+    "proxyHint": "A trusted proxy of the panel: never blocked from the panel's port, blocked on SSH like any address. Change it in Settings › Security."
   },
   "reason": {
     "password": "Wrong password",
@@ -203,7 +210,9 @@
     "code": "Wrong two-step code",
     "locked": "Tried while locked",
     "basic": "Wrong Basic Auth",
-    "manual": "Blocked by hand"
+    "manual": "Blocked by hand",
+    "token": "Invalid API token",
+    "probe": "Outside the entry address"
   },
   "where": {
     "ssh": "SSH ports {ports}",
@@ -218,5 +227,25 @@
     "panel": "Blocked: panel",
     "all": "Blocked: every port"
   },
-  "tunnelScope": "The panel listens on this machine only and is reached through SSH tunnels, so SSH is the only way in. While a tunnel to the panel is open, the addresses it comes from are not blocked on SSH, and the address a switch was confirmed through is never blocked (origin: SSH tunnel). If you are locked out, on the server's console: sudo cairn guard unban --all or sudo cairn panel-listen all."
+  "tunnelScope": "The panel listens on this machine only and is reached through SSH tunnels, so SSH is the only way in. While a tunnel to the panel is open, the addresses it comes from are not blocked on SSH, and the address a switch was confirmed through is never blocked (origin: SSH tunnel). If you are locked out, on the server's console: sudo cairn guard unban --all or sudo cairn panel-listen all.",
+  "blockedLast24h": "Blocked in the last 24 hours",
+  "proxyEnforced": "The panel is reached through trusted proxies. Their clients' packets come from the proxy, so the panel itself keeps a client blocked from the panel out when it comes through a proxy: it gets the answer for those who did not come through the entry address. SSH blocks work as always.",
+  "proxySettings": "Trusted proxies",
+  "tuning": {
+    "title": "Advanced",
+    "description": "How long repeated blocks grow, when an address is forgotten, how long ended blocks are kept, and how long an administrator's address keeps reaching the panel.",
+    "summary": "Repeated blocks double up to {escalated} · forgotten {forget} after the last block · ended blocks kept {history} days · administrator reaches the panel {exempt} after their last request · administrators' addresses not counted as probes for {adminDays} days",
+    "escalated": "Longest repeated block",
+    "escalatedHint": "Each further block of an address doubles its time, up to this.",
+    "escalatedPermanent": "No limit (up to permanent)",
+    "forget": "Forget an address after",
+    "forgetHint": "An address quiet this long after its last block ended counts as new again.",
+    "history": "Keep ended blocks (days)",
+    "historyHint": "At most 10000 are kept.",
+    "exempt": "Administrator reaches the panel for",
+    "exemptHint": "After an administrator's last request, their address keeps reaching the panel's port this long, whatever it is blocked in.",
+    "adminDays": "Administrators' addresses not counted as probes (days)",
+    "adminDaysHint": "For this many days after an administrator signed in or worked in the panel from an address, requests from it that did not come through the entry address are not counted as probes. 0 turns it off."
+  },
+  "refusedLast24h": "Refused through proxies, last 24 hours"
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { sessionKey } from './credentials'
 import { isBasicGateAnswer, isEntryGateAnswer } from './gateAnswers'
+import { createRequestGate } from './requestGate'
 
 export { isBasicGateAnswer, isEntryGateAnswer }
 
@@ -123,6 +124,7 @@ type StepUpHandler = (error: ApiError) => Promise<void>
 let unauthorizedHandler: UnauthorizedHandler | null = null
 let stepUpHandler: StepUpHandler | null = null
 let entryExpiredHandler: (() => void) | null = null
+let unreachableHandler: (() => void) | null = null
 let basicAuthHandler: (() => void) | null = null
 let secondFactorHandler: ((error: ApiError) => void) | null = null
 
@@ -147,6 +149,14 @@ export const SECOND_FACTOR_REQUIRED = 'auth.second_factor_required'
 /** Registers the callback invoked when a request is refused until two-step verification is set up. */
 export function setSecondFactorHandler(handler: ((error: ApiError) => void) | null): void {
   secondFactorHandler = handler
+}
+
+/**
+ * Registers the callback invoked when the page stops asking because the
+ * server has not answered for a while (requestGate.ts: STOP_AFTER).
+ */
+export function setUnreachableHandler(handler: (() => void) | null): void {
+  unreachableHandler = handler
 }
 
 /** Registers the callback invoked when the panel's Basic Auth turns an API request away. */
@@ -186,6 +196,55 @@ export function serverNow(): number {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
+/**
+ * What leaves the page (requestGate.ts): nothing once the entry gate
+ * answered, and requests spaced out while the server does not answer at
+ * all, so that a page whose entry access ran out cannot get its own
+ * address blocked by intrusion prevention through polling.
+ */
+const requestGate = createRequestGate()
+
+/**
+ * Resolves after ms ("timer"), or earlier when the gate says waiting reads
+ * should look again ("release"); rejects as fetch does when the signal
+ * aborts.
+ */
+function waitFor(ms: number, signal?: AbortSignal): Promise<'timer' | 'release'> {
+  return new Promise((resolve, reject) => {
+    const done = () => {
+      clearTimeout(timer)
+      off()
+      signal?.removeEventListener('abort', abort)
+    }
+    const abort = () => {
+      done()
+      reject(new DOMException('The request was aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      done()
+      resolve('timer')
+    }, ms)
+    const off = requestGate.onRelease(() => {
+      done()
+      resolve('release')
+    })
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
+  })
+}
+
+/** Waits for the gate to let a request out, or throws the error it ends with. */
+async function admit(method: Method, signal?: AbortSignal): Promise<void> {
+  for (;;) {
+    const pass = requestGate.before(method)
+    if (pass.action === 'refuse') {
+      throw pass.stop === 'entry' ? new ApiError(404, ClientErrorCode.entryExpired) : new ApiError(0, ClientErrorCode.network)
+    }
+    if (pass.action === 'fail') throw new ApiError(0, ClientErrorCode.network)
+    if (pass.waitMs <= 0 || (await waitFor(pass.waitMs, signal)) === 'timer') return
+  }
+}
+
 async function request<T>(
   method: Method,
   path: string,
@@ -203,6 +262,8 @@ async function request<T>(
     payload = JSON.stringify(body)
   }
 
+  await admit(method, options.signal)
+
   let response: Response
   const sent = Date.now()
   try {
@@ -216,8 +277,11 @@ async function request<T>(
     })
   } catch (err) {
     if (isAbortError(err)) throw err
+    requestGate.failed()
+    if (requestGate.stopped() === 'unreachable') unreachableHandler?.()
     throw new ApiError(0, ClientErrorCode.network)
   }
+  requestGate.answered()
   noteServerDate(response, sent)
 
   if (response.ok) {
@@ -269,6 +333,9 @@ async function readError(response: Response): Promise<ApiError> {
  */
 export function apiErrorFromBody(status: number, body: string, contentType: string | null = null): ApiError {
   if (isEntryGateAnswer(status, contentType, body)) {
+    // No request leaves the page from now on: each would be another
+    // probe of the entry address for intrusion prevention.
+    requestGate.entryGate()
     entryExpiredHandler?.()
     return new ApiError(status, ClientErrorCode.entryExpired)
   }

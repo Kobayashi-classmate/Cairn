@@ -295,7 +295,7 @@ func TestGuardStatusRendering(t *testing.T) {
 		}
 
 		one := render(c, guardStatusFixture(now, ssh))
-		if lines := strings.Split(strings.TrimSpace(one), "\n"); len(lines) != 4 ||
+		if lines := strings.Split(strings.TrimSpace(one), "\n"); len(lines) != 4+guardSettingsLines ||
 			!strings.Contains(lines[2], "203.0.113.7") || strings.Contains(lines[2], "/32") ||
 			!strings.Contains(lines[2], "22, 2222") || !strings.Contains(lines[2], "2026-12-03 19:00") ||
 			!strings.Contains(lines[2], "2") || !strings.Contains(lines[3], "cairn guard unban") {
@@ -304,7 +304,7 @@ func TestGuardStatusRendering(t *testing.T) {
 
 		several := render(c, guardStatusFixture(now, ssh, panel, manual))
 		lines := strings.Split(strings.TrimSpace(several), "\n")
-		if len(lines) != 6 || !strings.Contains(lines[1], "3") {
+		if len(lines) != 6+guardSettingsLines || !strings.Contains(lines[1], "3") {
 			t.Fatalf("%s, several bans: %q", locale, several)
 		}
 		// Oldest first: the manual ban, the IPv6 /64, the SSH one.
@@ -325,14 +325,57 @@ func TestGuardStatusRendering(t *testing.T) {
 	}
 }
 
+// guardSettingsLines is how many lines the settings take in the status.
+const guardSettingsLines = 5
+
+// The status ends with the settings: the three sources' rules and the
+// tuning, the defaults those the guard had before they could be set.
+func TestGuardStatusSettings(t *testing.T) {
+	catalog := testCatalog(t)
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	c := &cli{catalog: catalog, locale: "en"}
+	st := guardStatusFixture(now)
+	lines := c.renderGuardStatus(st, now, time.UTC)
+	got := strings.Join(lines[len(lines)-guardSettingsLines:], "\n")
+	for _, want := range []string{
+		"Settings:",
+		"failed SSH sign-ins: 5 in 10m, banned for 1h",
+		"failed panel sign-ins: 5 in 10m, banned for 1h",
+		"requests that did not come through the panel's entry address: 20 in 10m, banned for 1h",
+		"double up to 7d", "new again 7d", "kept 30 days", "panel 30m after",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	probe := guard.Source{Enabled: false, MaxFailures: 20, WindowSeconds: 600, BanSeconds: 3600, Scope: guard.ScopePorts}
+	tuning := guard.Tuning{MaxEscalatedSeconds: int(guard.Permanent / time.Second), ForgetSeconds: 90000, HistoryDays: 7, ExemptSeconds: 120}
+	st.Probe, st.Tuning = &probe, &tuning
+	st.SSH.Scope, st.SSH.BanSeconds = guard.ScopeAll, int(guard.Permanent/time.Second)
+	lines = c.renderGuardStatus(st, now, time.UTC)
+	got = strings.Join(lines[len(lines)-guardSettingsLines:], "\n")
+	for _, want := range []string{"banned for permanent, on every port", "entry address: off", "double up to permanent", "new again 1d1h", "kept 7 days", "panel 2m after"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	zh := &cli{catalog: catalog, locale: "zh-CN"}
+	if out := strings.Join(zh.renderGuardStatus(st, now, time.UTC), "\n"); strings.Contains(out, "cli.") || strings.Contains(out, "<no value>") {
+		t.Errorf("zh-CN: %q", out)
+	}
+}
+
 // Switching it off keeps the sources' settings for when it is switched on
 // again in the panel.
 func TestGuardOffRequest(t *testing.T) {
 	st := guardStatusFixture(time.Now())
 	st.SSH = guard.Source{Enabled: true, MaxFailures: 7, WindowSeconds: 600, BanSeconds: 3600, Scope: guard.ScopeAll}
 	st.Panel = guard.Source{Enabled: false, MaxFailures: 3, WindowSeconds: 120, BanSeconds: 86400, Scope: guard.ScopePorts}
+	probe := guard.Source{Enabled: false, MaxFailures: 40, WindowSeconds: 600, BanSeconds: 3600, Scope: guard.ScopeAll}
+	tuning := guard.Tuning{MaxEscalatedSeconds: 3600, ForgetSeconds: 3600, HistoryDays: 3, ExemptSeconds: 600, AdminProbeDays: new(int)}
+	st.Probe, st.Tuning = &probe, &tuning
 	got := guardOffRequest(st)
-	if got.Enabled || got.SSH != st.SSH || got.Panel != st.Panel {
+	if got.Enabled || got.SSH != st.SSH || got.Panel != st.Panel || got.Probe == nil || *got.Probe != probe || got.Tuning == nil || !got.Tuning.Equal(tuning) {
 		t.Fatalf("off request: %+v", got)
 	}
 	if err := got.Validate(); err != nil {

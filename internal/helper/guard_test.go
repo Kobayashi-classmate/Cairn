@@ -157,7 +157,7 @@ func TestGuardComposesFromTheFirewall(t *testing.T) {
 	if !slices.Equal(from, want) {
 		t.Errorf("allow with origins %v, want %v", from, want)
 	}
-	if s := c.cfg.Sources[guard.SourceSSH]; s != guard.DefaultSource() || len(c.cfg.Sources) != 2 {
+	if s := c.cfg.Sources[guard.SourceSSH]; s != guard.DefaultSource() || len(c.cfg.Sources) != 3 || c.cfg.Sources[guard.SourceProbe] != guard.DefaultProbeSource() || !c.cfg.Tuning.Equal(guard.DefaultTuning()) {
 		t.Errorf("sources %v", c.cfg.Sources)
 	}
 	if err := c.cfg.Validate(); err != nil {

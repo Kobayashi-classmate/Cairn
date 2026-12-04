@@ -122,6 +122,7 @@ const columns = computed<ColumnDef<ApiToken>[]>(() => [
       <p class="m-0">{{ t('tokens.help.stepUp') }} {{ t('tokens.help.audit') }}</p>
       <p v-if="policy.maxDays > 0" class="m-0">{{ t('tokens.policy.maxDays', { count: policy.maxDays }, policy.maxDays) }}</p>
       <p v-if="policy.idleDays > 0" class="m-0">{{ t('tokens.policy.idleDays', { count: policy.idleDays }, policy.idleDays) }}</p>
+      <p class="m-0" data-token-guard>{{ t('tokens.guardHint') }}</p>
       <p class="m-0">
         <RouterLink :to="{ name: 'settings-api' }" class="text-link underline-offset-2 hover:underline tap-y">
           {{ t('tokens.help.reference') }}

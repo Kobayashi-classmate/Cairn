@@ -44,7 +44,7 @@ const error = ref<unknown>(null)
 
 watch(open, (value) => {
   if (!value) return
-  draft.value = sourceDraft(sourceOrDefault(props.view[props.source]))
+  draft.value = sourceDraft(sourceOrDefault(props.view[props.source], props.source))
   errors.value = {}
   error.value = null
 })

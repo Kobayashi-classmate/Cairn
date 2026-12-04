@@ -24,8 +24,9 @@ import (
 // too. Rules, in order: loopback, IPv6 neighbour discovery (a ban of a
 // /64 the host itself is in must not cut it off its router) and the
 // addresses never banned pass on to the firewall; an address in the
-// exempt set (an administrator at work in the panel) passes on to the
-// firewall for the panel's ports only, whatever it is banned in, and
+// exempt set (an administrator at work in the panel), and one in the
+// proxy set (a trusted proxy of the panel, through which everyone behind
+// it comes), passes on to the firewall for the panel's ports only, whatever it is banned in, and
 // stays banned everywhere else (a NAT address or a /64 it shares with
 // others is no way past the SSH bans); an address in the exemptssh set
 // passes on for the SSH ports only: while the panel listens on this
@@ -41,6 +42,9 @@ const (
 
 	setExempt = "exempt"
 	setAllow  = "allow"
+	// setProxy holds the panel's trusted proxies: they reach the panel's
+	// ports whatever they are banned in, and nothing else.
+	setProxy = "proxy"
 	// setExemptSSH holds the clients of SSH tunnels to a panel that
 	// listens on this machine only (Engine.ExemptSSH): they reach the SSH
 	// ports whatever they are banned in.
@@ -69,6 +73,8 @@ type Element struct {
 type TableSpec struct {
 	SSHPorts, PanelPorts []int
 	Allow                []netip.Prefix
+	// Proxies reach the panel's ports whatever they are banned in.
+	Proxies []netip.Prefix
 	// Elements maps a timed set (exempt, all, ssh, panel) to its content.
 	Elements map[string][]Element
 }
@@ -107,18 +113,23 @@ func Render(spec TableSpec) string {
 	// the table in one transaction, or make it.
 	b.WriteString("table inet " + Table + "\ndelete table inet " + Table + "\ntable inet " + Table + " {\n")
 
-	var allow4, allow6 []string
-	for _, p := range spec.Allow {
-		if p.Addr().Is4() {
-			allow4 = append(allow4, p.String())
-		} else {
-			allow6 = append(allow6, p.String())
+	split := func(nets []netip.Prefix) (v4, v6 []string) {
+		for _, p := range nets {
+			if p.Addr().Is4() {
+				v4 = append(v4, p.String())
+			} else {
+				v6 = append(v6, p.String())
+			}
 		}
+		return v4, v6
 	}
+	allow4, allow6 := split(spec.Allow)
+	proxy4, proxy6 := split(spec.Proxies)
 	for _, half := range []struct {
 		name, typ string
 		elems     []string
-	}{{setAllow + "4", "ipv4_addr", allow4}, {setAllow + "6", "ipv6_addr", allow6}} {
+	}{{setAllow + "4", "ipv4_addr", allow4}, {setAllow + "6", "ipv6_addr", allow6},
+		{setProxy + "4", "ipv4_addr", proxy4}, {setProxy + "6", "ipv6_addr", proxy6}} {
 		b.WriteString("\tset " + half.name + " {\n\t\ttype " + half.typ + "\n\t\tflags interval\n\t\tauto-merge\n")
 		if len(half.elems) > 0 {
 			slices.Sort(half.elems)
@@ -153,10 +164,13 @@ func Render(spec TableSpec) string {
 	b.WriteString("\t\tiifname \"lo\" return\n")
 	b.WriteString("\t\ticmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } return\n")
 	b.WriteString("\t\tip saddr @" + setAllow + "4 return\n\t\tip6 saddr @" + setAllow + "6 return\n")
-	// The exempt addresses reach the panel; without its ports known there
-	// is nothing they are let through to.
+	// The exempt addresses and the trusted proxies reach the panel; without
+	// its ports known there is nothing they are let through to. The
+	// proxies are whole networks (an interval set, not masked to /64).
 	if len(spec.PanelPorts) > 0 {
 		ports := portSet(spec.PanelPorts)
+		b.WriteString("\t\ttcp dport " + ports + " ip saddr @" + setProxy + "4 return\n")
+		b.WriteString("\t\ttcp dport " + ports + " ip6 saddr @" + setProxy + "6 return\n")
 		b.WriteString("\t\ttcp dport " + ports + " ip saddr @" + setExempt + "4 return\n")
 		b.WriteString("\t\ttcp dport " + ports + " ip6 saddr & " + mask64 + " @" + setExempt + "6 return\n")
 	}
