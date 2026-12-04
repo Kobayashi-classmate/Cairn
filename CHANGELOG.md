@@ -32,7 +32,24 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   off, end by themselves, and survive a restart. The firewall's trusted
   addresses are never blocked. It runs as a service of its own,
   `cairn-guard`, with access to nothing but the journal and its table.
-  This release has no page for it yet: it is managed from the console.
+- Intrusion prevention has a tab on the Firewall page: the switch and
+  whether it is working, the settings of the SSH and panel sources
+  (failures, window, block time, the service's ports or every port),
+  the addresses blocked now with what was tried, the blocks that
+  ended, the list of addresses never blocked, blocking an address by
+  hand and lifting blocks. Changes take a re-authentication and are
+  audited; operators and auditors can look. The dashboard says whether
+  it is on, SSH sign-in records and the audit log mark blocked
+  addresses, and the system journal has a Security group.
+- While an administrator works in the panel, their address can always
+  reach the panel (for 30 minutes from their last request), whatever
+  blocks it elsewhere; it is not let off for SSH. API tokens do not
+  count.
+- Notifications for intrusion prevention: an address was blocked
+  (information; at most 20 a check, the rest counted in one), addresses
+  blocked for the third time or more (one warning a check), and
+  intrusion prevention not working, working again, or its records
+  reset.
 - New installs have intrusion prevention on, with the address the
   installer was run from over SSH on its list of addresses never
   blocked. Upgraded installs keep it off.
