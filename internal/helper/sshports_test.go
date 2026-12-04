@@ -388,6 +388,31 @@ func TestSSHSessionPorts(t *testing.T) {
 	if got := sshSessionPorts(root, 4242); len(got) != 0 {
 		t.Fatalf("unknown process: %v", got)
 	}
+
+	// The client of that session, found the same way: the far end of the
+	// connection the sshd ancestors hold, not that of a socket the
+	// installer itself has open.
+	clients := sshSessionClients(root, 100)
+	if len(clients) != 1 || clients[0].String() != "203.0.113.9" {
+		t.Fatalf("the session's client: %v", clients)
+	}
+	if got := sshSessionClients(root, 200); len(got) != 0 {
+		t.Fatalf("a client outside an SSH session: %v", got)
+	}
+}
+
+// A session over the loopback (ssh localhost, a tunnel's far end) names no
+// client; an IPv4-mapped peer is the IPv4 address.
+func TestSSHSessionClientsLoopbackAndMapped(t *testing.T) {
+	root := t.TempDir()
+	writeProcNet(t, root, "tcp",
+		fakeSocket{local: "127.0.0.1:22", remote: "127.0.0.1:40000", state: tcpEstablished, inode: 5})
+	writeProcesses(t, root,
+		fakeProcess{pid: 70, parent: 1, name: "sshd-session", sockets: []uint64{5}},
+		fakeProcess{pid: 100, parent: 70, name: "cairn-helper"})
+	if got := sshSessionClients(root, 100); len(got) != 0 {
+		t.Fatalf("a loopback session's client: %v", got)
+	}
 }
 
 func TestExposedListeners(t *testing.T) {

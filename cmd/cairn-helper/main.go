@@ -545,6 +545,13 @@ func runGuard(args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// Run through sudo the installer has no SSH_CONNECTION to read the
+	// client from: the process tree still tells (as it does for the SSH
+	// port the firewall keeps open). Without it the address most installs
+	// are made from would not be on the list.
+	if *allow == "" {
+		*allow = helper.SSHSessionClient()
+	}
 	done, added, err := e.guard.Setup(ctx, *allow)
 	if err != nil {
 		return err

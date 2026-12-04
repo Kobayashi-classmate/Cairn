@@ -360,6 +360,50 @@ func sshSessionPorts(root string, pid int) []int {
 	return ports
 }
 
+// sshSessionClients finds the clients of the SSH connections the process
+// pid was started from: the far ends of the connections its ancestors
+// hold, in the order found walking up, each once. Like sshSessionPorts it
+// reads the process tree, which tells where the environment does not
+// (sudo drops SSH_CONNECTION). Loopback peers are left out: a connection
+// from this host itself names no client.
+func sshSessionClients(root string, pid int) []netip.Addr {
+	connected := map[uint64]netip.Addr{}
+	for _, s := range procSockets(root, false) {
+		if s.state != tcpListen && s.inode != 0 {
+			connected[s.inode] = s.remote.Addr().Unmap()
+		}
+	}
+	var clients []netip.Addr
+	at := strconv.Itoa(pid)
+	for range 64 {
+		if at == "" || at == "0" {
+			break
+		}
+		comm, parent := procStat(root, at)
+		if slices.Contains(sshSessionNames, comm) {
+			for _, inode := range procSocketInodes(root, at) {
+				a, ok := connected[inode]
+				if ok && a.IsValid() && !a.IsUnspecified() && !a.IsLoopback() && !slices.Contains(clients, a) {
+					clients = append(clients, a)
+				}
+			}
+		}
+		at = parent
+	}
+	return clients
+}
+
+// SSHSessionClient is the address of the SSH client the calling process
+// was started from, "" outside an SSH session or when there is not
+// exactly one: the installer uses it for the address intrusion prevention
+// never blocks, and guesses nothing.
+func SSHSessionClient() string {
+	if c := sshSessionClients("", os.Getpid()); len(c) == 1 {
+		return c[0].String()
+	}
+	return ""
+}
+
 // localAddrs are the addresses of this host's interfaces. Replaceable in tests.
 var localAddrs = func() []netip.Addr {
 	addrs, err := net.InterfaceAddrs()

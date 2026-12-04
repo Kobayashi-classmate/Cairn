@@ -467,9 +467,11 @@ EOF
 # ---- Intrusion prevention --------------------------------------------------
 # A new install gets it switched on (an upgrade or a reinstall over kept
 # settings gets nothing: it stays off until an administrator turns it on).
-# Installed over SSH, the client's address (the first field of
-# SSH_CONNECTION, which sudo drops) goes on its list of addresses never
-# blocked. Failing to set it up never fails the installation.
+# Installed over SSH, the client's address goes on its list of addresses
+# never blocked: the first field of SSH_CONNECTION, or, where sudo dropped
+# the variable, what the helper finds itself in the process tree (the SSH
+# connection this script was started from). Failing to set it up never
+# fails the installation.
 setup_guard() {
 	helper=/usr/lib/cairn/cairn-helper
 	if [ "$FRESH" -eq 0 ] || [ ! -d /run/systemd/system ] || [ ! -x "$helper" ]; then
