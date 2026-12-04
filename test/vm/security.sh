@@ -268,6 +268,30 @@ restart_helper() {
 fwstate=/var/lib/cairn-helper/firewall/state.json
 urlq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 
+# Intrusion prevention in the panel (P2 G2): a fresh install has it on
+# (install.sh), its service running and its table loaded; the panel's
+# guard module reads it (GET /api/v1/guard), the overview has its row and
+# the journal a group for its unit. A manual ban of a documentation
+# address shows in the status and is audited; the unban lifts it. (The
+# daemon itself, real attacks and the exemption are test/vm/guard.sh's.)
+g=$(api "$base/api/v1/guard")
+printf '%s\n' "$g" | json 'd["configured"] and d["enabled"] and d["running"] and d["daemon"]["table"]' | grep_q True ||
+	fail "intrusion prevention after the install: $g"
+nft list table inet cairn_guard >/dev/null 2>&1 || fail "the guard's table is not loaded"
+api "$base/api/v1/overview" | grep_q '"code":"guard.on"' || fail "the overview has no intrusion prevention row: $(api "$base/api/v1/overview")"
+api "$base/api/v1/logs/units" | json '[g["units"] for g in d["groups"] if g["id"] == "security"][0]' | grep_q cairn-guard.service ||
+	fail "no security group in the journal: $(api "$base/api/v1/logs/units")"
+elevate
+r=$(api -X POST "$base/api/v1/guard/ban" -d '{"address":"203.0.113.250","seconds":600}')
+printf '%s\n' "$r" | json 'd["bans"][0]["key"]' | grep_q '^203.0.113.250/32$' || fail "a manual ban: $r"
+nft list set inet cairn_guard all4 | grep_q 203.0.113.250 || fail "the manual ban is not in the table: $(nft list table inet cairn_guard)"
+api "$base/api/v1/guard" | json '[b["key"] for b in d["daemon"]["bans"]]' | grep_q 203.0.113.250 || fail "the ban is not in the status"
+api "$base/api/v1/audit?action=guard.ban&limit=5" | grep_q '"address":"203.0.113.250"' || fail "the manual ban is not audited"
+r=$(api -X POST "$base/api/v1/guard/unban" -d '{"address":"203.0.113.250"}')
+printf '%s\n' "$r" | json 'len(d["bans"])' | grep_q '^1$' || fail "the unban: $r"
+! nft list set inet cairn_guard all4 | grep_q 203.0.113.250 || fail "the unban left the address in the table"
+step "intrusion prevention: on after the install (service running, table loaded), read by the panel, a row on the overview, a journal group; a manual ban of 203.0.113.250 in the table, the status and the audit log, lifted by an unban"
+
 # The secret entry path. A fresh install sets a random one: without its
 # cookie the pages and the API answer a 404 that does not give the
 # panel away; the path sets the cookie and sends the browser on to "/". An

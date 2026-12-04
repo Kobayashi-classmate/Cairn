@@ -40,6 +40,7 @@
     "cron": "Scheduled tasks",
     "backup": "Backups",
     "firewall": "Firewall",
+    "guard": "Intrusion prevention",
     "ssh": "SSH",
     "host": "System"
   },
@@ -306,6 +307,15 @@
       "docker_close": "Closed port {port}/{protocol} of container {container} in the firewall",
       "docker_cleanup": "Removed the firewall rules of containers that are gone: {owners}"
     },
+    "guard": {
+      "settings": "Changed intrusion prevention settings",
+      "allow": {
+        "add": "Added {address} to the addresses intrusion prevention never blocks",
+        "delete": "Removed {address} from the addresses intrusion prevention never blocks"
+      },
+      "unban": "Lifted the intrusion prevention block of {address}",
+      "ban": "Blocked {address} by hand (intrusion prevention)"
+    },
     "ssh": {
       "key_add": "Authorized an SSH key for {user}",
       "key_generate": "Generated an SSH key pair for {user}",
@@ -425,6 +435,15 @@
         "open": "Let every host reach the panel",
         "sources": "Limited the panel to {sources}",
         "closed": "Closed the panel to other hosts"
+      }
+    },
+    "guard": {
+      "settings": {
+        "enable": "Turned on intrusion prevention",
+        "disable": "Turned off intrusion prevention"
+      },
+      "unban": {
+        "all": "Lifted every intrusion prevention block"
       }
     },
     "ssh": {

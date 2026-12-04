@@ -25,7 +25,7 @@ const (
 	ActionGuardAllowDelete = "guard.allow.delete" // synchronous
 	ActionGuardUnban       = "guard.unban"        // synchronous: one ban, or every ban
 	ActionGuardBan         = "guard.ban"          // synchronous: ban an address by hand
-	ActionGuardExempt      = "guard.exempt"       // synchronous: keep an address out of the bans for a while
+	ActionGuardExempt      = "guard.exempt"       // synchronous: keep an address able to reach the panel for a while
 )
 
 // Guard error codes.
@@ -296,8 +296,10 @@ func (r GuardBanRequest) Validate() error {
 	return nil
 }
 
-// GuardExemptRequest keeps Address out of the bans' reach for Seconds:
-// an administrator at work in the panel.
+// GuardExemptRequest keeps Address able to reach the panel's ports for
+// Seconds, whatever it is banned in, and its failed panel sign-ins from
+// counting: an administrator at work in the panel. It is no way past the
+// SSH bans or a ban's other ports.
 type GuardExemptRequest struct {
 	Address string `json:"address"`
 	Seconds int    `json:"seconds"`

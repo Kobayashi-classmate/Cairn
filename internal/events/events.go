@@ -66,9 +66,23 @@ const (
 	// in the panel (session timeouts, re-authentication); the event names
 	// each setting with its old and new value.
 	SecuritySettingsChanged = "security.settings_changed"
-	UsersChange             = "users.change"
-	SystemTest              = "system.test"
-	CloudAnnouncement       = "cloud.announcement"
+	// SecurityBan: intrusion prevention banned an address that failed to
+	// sign in too often (info level); one event of a check may sum up the
+	// bans beyond the first ones ("more"). SecurityBanRepeat: at most one
+	// a check, a warning that addresses were banned for the third time or
+	// more. SecurityGuardDown: intrusion prevention is on, but its service
+	// is not running or its nftables table is not loaded; SecurityGuardUp:
+	// it works again after that was reported. SecurityGuardReset: its
+	// records of bans started anew (they were lost).
+	SecurityBan        = "security.ban"
+	SecurityBanRepeat  = "security.ban_repeat"
+	SecurityGuardDown  = "security.guard_down"
+	SecurityGuardUp    = "security.guard_up"
+	SecurityGuardReset = "security.guard_reset"
+
+	UsersChange       = "users.change"
+	SystemTest        = "system.test"
+	CloudAnnouncement = "cloud.announcement"
 	// CertRenewFailed: an automatic renewal failed; CertExpiring: a
 	// certificate in use expires within a week.
 	CertRenewFailed = "cert.renew_failed"
@@ -107,7 +121,7 @@ const (
 )
 
 // Types lists every event type; each has a notification text.
-var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityLoginNewNetwork, SecurityTOTPDisabled, SecurityEntryChanged, SecurityBasicAuthChanged, SecuritySettingsChanged, UsersChange, SystemTest, CloudAnnouncement,
+var Types = []string{SecurityLockout, SecurityLogin, SecurityLoginNewDevice, SecurityLoginNewNetwork, SecurityTOTPDisabled, SecurityEntryChanged, SecurityBasicAuthChanged, SecuritySettingsChanged, SecurityBan, SecurityBanRepeat, SecurityGuardDown, SecurityGuardUp, SecurityGuardReset, UsersChange, SystemTest, CloudAnnouncement,
 	CertRenewFailed, CertExpiring, AppUnhealthy, CronFailed, BackupFailed, JobFailed, SSHLogin, FirewallRolledBack,
 	FirewallRollbackFailed, FirewallSSHClosed, FirewallSSHLimited, FirewallSSHOpened, FirewallPanelClosed, FirewallPanelLimited,
 	FirewallPanelOpened, SystemPanelPort, SystemPanelPortRolledBack}

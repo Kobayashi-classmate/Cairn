@@ -15,8 +15,10 @@ import StatusPill from '@/components/common/StatusPill.vue'
 import type { ColumnDef } from '@/components/common/dataTable'
 import type { SelectOption } from '@/components/common/types'
 import { Button } from '@/components/ui/button'
+import { useGuardBans } from '@/composables/useGuardBans'
 import { notifyError } from '@/lib/notify'
 import type { Tone } from '@/lib/tone'
+import GuardBadge from '@/views/firewall/GuardBadge.vue'
 import { filtersFrom, filtersQuery, loginQuery, searchText, type LoginFilters, type MethodFilter, type ResultFilter } from './loginFilters'
 
 // SSH sign-ins, accepted and refused, newest first; older ones page in with
@@ -31,6 +33,8 @@ const FILTER_DELAY_MS = 400
 type Row = SshLogin & { key: string }
 
 const { t, te } = useI18n()
+/** Addresses intrusion prevention blocks now are marked (with guard.read). */
+const { banned } = useGuardBans()
 const route = useRoute()
 const router = useRouter()
 
@@ -232,7 +236,10 @@ const columns = computed<ColumnDef<Row>[]>(() => [
         <span class="font-mono text-[12.5px]" dir="ltr">{{ row.user || '—' }}</span>
       </template>
       <template #cell-ip="{ row }">
-        <span class="font-mono text-[12.5px]" dir="ltr">{{ row.ip }}</span>
+        <span class="inline-flex flex-wrap items-center gap-2">
+          <span class="font-mono text-[12.5px]" dir="ltr">{{ row.ip }}</span>
+          <GuardBadge v-if="banned(row.ip, 'ssh')" :ban="banned(row.ip, 'ssh')!" />
+        </span>
       </template>
       <template #cell-method="{ row }">
         <span :class="row.method ? '' : 'text-muted-foreground'">{{ label('ssh.method', row.method) || '—' }}</span>

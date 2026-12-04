@@ -19,10 +19,12 @@ import type { ColumnDef } from '@/components/common/dataTable'
 import type { SelectOption } from '@/components/common/types'
 import { Button } from '@/components/ui/button'
 import { certsAvailable } from '@/certs/useCertChoices'
+import { useGuardBans } from '@/composables/useGuardBans'
 import { useDrawerRoute } from '@/composables/useDrawerRoute'
 import { OPEN_QUERY, SECTION_QUERY } from '@/composables/usePageTab'
 import { formatNumber } from '@/i18n/format'
 import AuditEntrySheet from './audit/AuditEntrySheet.vue'
+import GuardBadge from './firewall/GuardBadge.vue'
 import { AUDIT_CATEGORIES, actionDetails, describeAction, resultText, sourceText } from './audit/describe'
 import { filtersFrom, filtersQuery, rangeStart, type AuditFilters, type RangeFilter, type ResultFilter } from './audit/filters'
 
@@ -34,6 +36,12 @@ const PAGE_SIZE = 50
 const FILTER_DELAY_MS = 400
 
 const { t } = useI18n()
+/** Addresses intrusion prevention blocks now are marked (with guard.read). */
+const { banned } = useGuardBans()
+/** Panel sign-ins, the entries whose address may be blocked from the panel. */
+function isSignIn(action: string): boolean {
+  return action.startsWith('auth.login')
+}
 const route = useRoute()
 const router = useRouter()
 const drawer = useDrawerRoute('entry')
@@ -339,7 +347,12 @@ function openRow(entry: AuditEntry) {
           </StatusDot>
         </template>
         <template #cell-source="{ row }">{{ sourceText(row.source) }}</template>
-        <template #cell-remote="{ row }"><span class="font-mono text-[12.5px]" dir="ltr">{{ row.remote }}</span></template>
+        <template #cell-remote="{ row }">
+          <span class="inline-flex flex-wrap items-center gap-2">
+            <span class="font-mono text-[12.5px]" dir="ltr">{{ row.remote }}</span>
+            <GuardBadge v-if="isSignIn(row.action) && banned(row.remote, 'panel')" :ban="banned(row.remote, 'panel')!" />
+          </span>
+        </template>
         <template v-if="anyFilter" #empty>
           <Button variant="outline" size="sm" @click="clearFilters">{{ t('audit.filter.clear') }}</Button>
         </template>

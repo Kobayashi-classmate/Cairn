@@ -27,6 +27,7 @@
     "databases": "数据库与缓存",
     "docker": "Docker",
     "ssh": "SSH",
+    "security": "入侵防御",
     "system": "系统"
   },
   "minimumLevel": "最低级别",

@@ -23,6 +23,7 @@
     "backups": "Backups",
     "logs": "Logs",
     "firewall": "Firewall",
+    "guard": "Intrusion prevention",
     "ssh": "SSH",
     "host": "System management"
   },
@@ -45,6 +46,7 @@
     "backups": "Backup plans, storage and restores.",
     "logs": "System, site and SSH sign-in logs.",
     "firewall": "Port and address rules.",
+    "guard": "Blocks addresses that fail to sign in to SSH or the panel too often.",
     "ssh": "The SSH server's settings and authorized keys.",
     "host": "Host name, time, swap, system updates and package sources."
   }

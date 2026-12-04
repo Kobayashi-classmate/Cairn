@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { Plus, Power, PowerOff, Undo2 } from '@lucide/vue'
-import { serverClockOffset, serverNow } from '@/api/client'
+import { isApiError, serverClockOffset, serverNow } from '@/api/client'
 import {
   CONFIRM_SECONDS,
   FORWARDS_MAX,
@@ -17,6 +17,7 @@ import {
   type FirewallRule,
   type FirewallView,
 } from '@/api/firewall'
+import { fetchGuard, type GuardView } from '@/api/guard'
 import type { Job } from '@/api/jobs'
 import ErrorState from '@/components/common/ErrorState.vue'
 import Notice from '@/components/common/Notice.vue'
@@ -42,6 +43,7 @@ import BasicPanel from './firewall/BasicPanel.vue'
 import DockerPortTable from './firewall/DockerPortTable.vue'
 import ForwardSheet from './firewall/ForwardSheet.vue'
 import ForwardTable from './firewall/ForwardTable.vue'
+import GuardPanel from './firewall/GuardPanel.vue'
 import { enableText, pendingKindLabel } from './firewall/labels'
 import RuleSheet from './firewall/RuleSheet.vue'
 import RuleTable from './firewall/RuleTable.vue'
@@ -51,9 +53,11 @@ import RuleTable from './firewall/RuleTable.vue'
 // server) and basic settings in tabs (?tab=). Every change made
 // while the firewall is on must be confirmed from a new connection within
 // a minute or it is rolled back (useFirewallConfirm); the banner at the top
-// follows it through "applied, confirm, saved".
-type Tab = 'rules' | 'addresses' | 'forwards' | 'docker' | 'basic'
-const TABS: readonly Tab[] = ['rules', 'addresses', 'forwards', 'docker', 'basic']
+// follows it through "applied, confirm, saved". Intrusion prevention has a
+// tab of its own (guard.read, while its module is on); it does not depend
+// on the firewall.
+type Tab = 'rules' | 'addresses' | 'forwards' | 'docker' | 'basic' | 'guard'
+const TABS: readonly Tab[] = ['rules', 'addresses', 'forwards', 'docker', 'basic', 'guard']
 
 /** A rollback is worth mentioning for a day. */
 const ROLLBACK_NOTICE_SECONDS = 24 * 3600
@@ -93,6 +97,52 @@ async function load() {
 }
 
 onMounted(load)
+
+// Intrusion prevention: read with the page (its counts show on the tab),
+// and again every half minute while its tab is open.
+const GUARD_REFRESH_MS = 30_000
+const canReadGuard = computed(() => session.can('guard.read'))
+const guardView = ref<GuardView | null>(null)
+const guardError = ref<unknown>(null)
+/** The module is switched off: no tab. */
+const guardOff = ref(false)
+let guardSeq = 0
+async function loadGuard(next?: GuardView) {
+  if (!canReadGuard.value) return
+  const mine = ++guardSeq
+  if (next) {
+    guardView.value = next
+    guardError.value = null
+    return
+  }
+  try {
+    const got = await fetchGuard()
+    if (mine !== guardSeq) return
+    guardView.value = got
+    guardError.value = null
+    guardOff.value = false
+  } catch (err) {
+    if (mine !== guardSeq) return
+    guardError.value = err
+    guardOff.value = isApiError(err) && err.code === 'module.disabled'
+  }
+}
+onMounted(() => void loadGuard())
+let guardTimer: ReturnType<typeof setInterval> | undefined
+watch(
+  tab,
+  (current) => {
+    clearInterval(guardTimer)
+    if (current === 'guard') {
+      guardTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') void loadGuard()
+      }, GUARD_REFRESH_MS)
+    }
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => clearInterval(guardTimer))
+const showGuardTab = computed(() => canReadGuard.value && !guardOff.value)
 
 const changes = useFirewallConfirm(() => void load())
 const { pending, info, abandoned, unconfirmed, kept, busy, remaining } = changes
@@ -279,6 +329,9 @@ const tabs = computed<PageTab<Tab>[]>(() => [
   // Only where Docker is (or the page was opened on the tab).
   ...(view.value?.dockerGuard?.docker || tab.value === 'docker' ? [{ value: 'docker' as const, label: t('firewall.tabs.docker') }] : []),
   { value: 'basic', label: t('firewall.tabs.basic') },
+  ...(showGuardTab.value || (tab.value === 'guard' && canReadGuard.value)
+    ? [{ value: 'guard' as const, label: t('guard.tab'), count: guardView.value?.daemon?.bans.length }]
+    : []),
 ])
 
 const state = computed<{ tone: Tone; text: string } | null>(() => {
@@ -290,7 +343,7 @@ const state = computed<{ tone: Tone; text: string } | null>(() => {
 
 /** The primary button of the header: add something in the current tab. */
 const addAction = computed(() => {
-  if (!canManage.value || !view.value?.enabled) return null
+  if (!canManage.value || !view.value?.enabled || tab.value === 'guard') return null
   if (tab.value === 'rules') return { label: t('firewall.rule.add'), run: () => openRule(null), disabled: !ruleWritable.value }
   if (tab.value === 'addresses') return { label: t('firewall.address.add'), run: () => (showAddress.value = true), disabled: !ruleWritable.value }
   if (tab.value === 'forwards') {
@@ -318,7 +371,7 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
           <span>{{ t('firewall.status.clientIp') }} <span class="font-mono text-[12.5px]" dir="ltr">{{ view.clientIp }}</span></span>
         </span>
       </template>
-      <template v-if="canManage && view" #actions>
+      <template v-if="canManage && view && tab !== 'guard'" #actions>
         <template v-if="view.enabled">
           <Button variant="outline" class="max-md:h-11" :disabled="!writable" @click="disable">
             <PowerOff aria-hidden="true" />
@@ -337,7 +390,7 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
     </PageHeader>
 
     <div class="flex flex-col gap-4">
-      <ErrorState v-if="loadError && !view" :error="loadError" class="rounded-lg border bg-card" @retry="load" />
+      <ErrorState v-if="loadError && !view && tab !== 'guard'" :error="loadError" class="rounded-lg border bg-card" @retry="load" />
 
       <template v-else>
         <template v-if="view">
@@ -477,10 +530,20 @@ const foreignLeft = computed(() => (foreignPending.value ? Math.max(0, Math.ceil
             {{ t('firewall.rolledBack', { time: formatWhen(recentRollback.at, serverSeconds) }) }}
           </Notice>
 
-          <p v-if="canManage && !view.enabled && tab !== 'basic'" class="m-0 text-detail text-muted-foreground">{{ t('firewall.enableFirst') }}</p>
+          <p v-if="canManage && !view.enabled && tab !== 'basic' && tab !== 'guard'" class="m-0 text-detail text-muted-foreground">{{ t('firewall.enableFirst') }}</p>
         </template>
 
-        <template v-if="tab === 'rules'">
+        <GuardPanel
+          v-if="tab === 'guard' && canReadGuard"
+          :view="guardView"
+          :error="canReadGuard ? guardError : null"
+          :can-manage="session.can('guard.manage')"
+          :firewall-on="!!view?.enabled"
+          :firewall-writable="ruleWritable"
+          @reload="loadGuard"
+          @firewall="track"
+        />
+        <template v-else-if="tab === 'rules'">
           <p class="m-0 text-detail text-muted-foreground">{{ t('firewall.rule.intro') }}</p>
           <RuleTable
             :rules="view?.rules ?? []"

@@ -66,6 +66,12 @@ export function labelVariant(kind: string, params: Record<string, unknown>): str
       return params.sizeMb === 0 ? 'remove' : null
     case 'host.updates_install':
       return params.securityOnly === true ? 'security' : null
+    case 'guard.settings':
+      // The command line's "cairn guard off" records the switch alone; the
+      // panel records the sources too, with the switch as a tag.
+      return typeof params.enabled === 'boolean' && !('ssh' in params) ? (params.enabled ? 'enable' : 'disable') : null
+    case 'guard.unban':
+      return params.all === true ? 'all' : null
     case 'firewall.ping':
       return typeof params.block === 'boolean' ? (params.block ? 'block' : 'allow') : null
     case 'firewall.address_add':

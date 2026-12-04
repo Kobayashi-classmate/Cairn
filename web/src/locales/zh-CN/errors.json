@@ -436,6 +436,13 @@
       "panel_self_block": "你的地址 {address} 将无法再访问面板。请先把它加进允许的地址或受信任的地址，或者在服务器本机上（经 SSH 隧道）做这项修改。",
       "docker_not_published": "{container} 没有把端口 {port}/{protocol} 发布到其他主机能访问的地址上。"
     },
+    "guard": {
+      "self_ban": "这是你自己的地址（{address}），封禁它会把你自己挡在外面。",
+      "allow_exists": "{address} 已经在名单中。",
+      "allow_not_found": "{address} 不在名单中（或已被移除）。",
+      "allow_full": "永不封禁名单已满（{max} 条）。",
+      "failed": "入侵防御无法应用这项修改：{detail}"
+    },
     "panel": {
       "port_invalid": "端口 {port} 不能用作面板端口。",
       "port_in_use": "端口 {port} 已被占用。",

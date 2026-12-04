@@ -71,7 +71,12 @@
       "totp_disabled": "两步验证被关闭",
       "entry_changed": "入口地址已更改",
       "basic_auth_changed": "Basic Auth 验证已更改",
-      "settings_changed": "安全设置已更改"
+      "settings_changed": "安全设置已更改",
+      "ban": "地址被封禁",
+      "guard_down": "入侵防御没有在工作",
+      "guard_up": "入侵防御已恢复",
+      "ban_repeat": "地址再次被封禁",
+      "guard_reset": "入侵防御记录被重置"
     },
     "users": {
       "change": "账号变更"

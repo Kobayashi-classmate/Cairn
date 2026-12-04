@@ -27,6 +27,7 @@
     "databases": "Databases and caches",
     "docker": "Docker",
     "ssh": "SSH",
+    "security": "Intrusion prevention",
     "system": "System"
   },
   "minimumLevel": "Minimum level",

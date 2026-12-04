@@ -40,6 +40,7 @@
   },
   "area": {
     "firewall": "Firewall",
+    "guard": "Intrusion prevention",
     "ssh": "SSH",
     "certs": "Panel certificate",
     "panel": "Panel port",
@@ -53,6 +54,11 @@
       "unavailable": "The firewall could not be checked",
       "not_loaded": "{backend} is on, but its rules are not in effect",
       "rollback_failed": "A firewall change could not be rolled back; its rules are still in force"
+    },
+    "guard": {
+      "on": "On · no address blocked | On · {count} address blocked | On · {count} addresses blocked",
+      "off": "Off: addresses that keep failing to sign in are not blocked",
+      "down": "On, but not working: no address is blocked"
     },
     "ssh": {
       "keys_only": "Port {ports} · key sign-in only",

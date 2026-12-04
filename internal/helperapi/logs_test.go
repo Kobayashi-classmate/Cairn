@@ -39,7 +39,7 @@ func TestJournalGroupsSortUnits(t *testing.T) {
 			"NetworkManager.service", "firewalld.service", "unattended-upgrades.service", "dnf-makecache.service"},
 	}
 	ids := journalGroupIDs()
-	if !slices.Equal(ids, []string{"panel", "sites", "databases", "docker", "ssh", "system"}) {
+	if !slices.Equal(ids, []string{"panel", "sites", "databases", "docker", "ssh", "security", "system"}) {
 		t.Fatalf("groups %v, want them in menu order with a case for each", ids)
 	}
 	for group, units := range want {
@@ -49,6 +49,13 @@ func TestJournalGroupsSortUnits(t *testing.T) {
 					t.Errorf("%s in %s: %v, want it in %s only", unit, other, got, group)
 				}
 			}
+		}
+	}
+	// Intrusion prevention's unit is in the security group and, as every
+	// packaged unit, in the panel group; in no other.
+	for _, group := range ids {
+		if got := InJournalGroup(group, "cairn-guard.service"); got != (group == "security" || group == "panel") {
+			t.Errorf("cairn-guard.service in %s: %v", group, got)
 		}
 	}
 	// Units of no group, and names a pattern must not reach.

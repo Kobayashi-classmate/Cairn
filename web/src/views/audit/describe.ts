@@ -32,6 +32,7 @@ export const AUDIT_CATEGORIES = [
   'cron',
   'backup',
   'firewall',
+  'guard',
   'ssh',
   'host',
   'cert',
@@ -122,6 +123,9 @@ export function actionDetails(entry: AuditEntry): string[] {
   if (entry.action === 'ssh.key_generate' && typeof type === 'string') {
     const key = `ssh.generate.types.${type}`
     return te(key) ? [t(key)] : [type]
+  }
+  if (entry.action === 'guard.settings' && 'ssh' in entry.params && typeof entry.params.enabled === 'boolean') {
+    return [t(entry.params.enabled ? 'audit.detail.enabled' : 'audit.detail.disabled')]
   }
   if (entry.action === 'settings.cloud') {
     const list: string[] = []

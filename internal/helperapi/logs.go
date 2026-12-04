@@ -76,6 +76,9 @@ var journalGroups = []JournalGroup{
 	{ID: "docker", LabelKey: "logs.group.docker", Units: []string{"docker.service", "docker.socket", "containerd.service"}},
 	{ID: "ssh", LabelKey: "logs.group.ssh", Units: []string{"ssh.service", "sshd.service", "ssh.socket", "sshd.socket",
 		"ssh@*.service", "sshd@*.service", "sshd-keygen@*.service"}},
+	// Intrusion prevention (its bans and unbans); also in the panel group,
+	// which holds every unit the package installs.
+	{ID: "security", LabelKey: "logs.group.security", Units: []string{"cairn-guard.service"}},
 	// systemd, cron and the panel's scheduled tasks, time, network, firewall
 	// and package update services. Kernel messages are not in it:
 	// journalctl cannot ask for units or kernel messages in one query.

@@ -45,6 +45,7 @@ import (
 	dockermod "github.com/Kobayashi-classmate/Cairn/internal/modules/docker"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/files"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/firewall"
+	guardmod "github.com/Kobayashi-classmate/Cairn/internal/modules/guard"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/host"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/jobcenter"
 	"github.com/Kobayashi-classmate/Cairn/internal/modules/logs"
@@ -183,6 +184,10 @@ func run(cfgPath string, log *slog.Logger) error {
 	go firewallMod.Run(ctx)
 	sshMod := &sshmod.Module{Jobs: jobManager, Helper: helper, DB: db, Events: bus, Log: log}
 	go sshMod.Run(ctx)
+	// Intrusion prevention: watches the guard, and keeps the address of an
+	// administrator at work out of its bans (through the authenticator and
+	// after a sign-in, below).
+	guardMod := &guardmod.Module{Helper: helper, DB: db, Events: bus, Log: log, Modules: registry}
 
 	// Messages start with the panel's title; the notifier sends nothing
 	// before it runs, and queued events wait in the outbox.
@@ -206,11 +211,12 @@ func run(cfgPath string, log *slog.Logger) error {
 	gate.SetUnentered(func() string { return settings.Security().String(secset.UnenteredResponse) })
 	gate.SetBasic(entry.Basic{User: cfg.Security.BasicAuthUser, Hash: cfg.Security.BasicAuthHash})
 	go gate.Watch(ctx, cfgPath, 2*time.Second, log)
-	router := api.NewRouter(authenticate, log)
+	router := api.NewRouter(guardMod.Authenticator(authenticate), log)
 	// Administrators can turn re-authentication for sensitive operations
 	// off; the router asks the cached switch on every step-up route.
 	router.SetStepUpRequired(settings.StepUpRequired)
-	coreMod := &core.Module{DB: db, Settings: settings, Helper: helper, Box: box, Events: bus, Log: log, Modules: registry, Entry: gate}
+	coreMod := &core.Module{DB: db, Settings: settings, Helper: helper, Box: box, Events: bus, Log: log, Modules: registry, Entry: gate,
+		SignedIn: guardMod.SignedIn}
 	// Basic Auth's credentials are checked like a sign-in: throttled,
 	// logged for fail2ban, counted toward lockout notices.
 	gate.SetBasicCheck(coreMod.CheckBasic)
@@ -232,6 +238,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		backupsMod,
 		&logs.Module{Helper: helper, Log: log},
 		firewallMod,
+		guardMod,
 		sshMod,
 		&host.Module{Jobs: jobManager, Helper: helper, DB: db, Log: log},
 		&jobcenter.Module{Jobs: jobManager, DB: db, Log: log},
@@ -243,6 +250,8 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err := registry.Load(ctx); err != nil {
 		return err
 	}
+	// It asks the registry whether it is on.
+	go guardMod.Run(ctx)
 	registry.Mount(router)
 	router.Handle("GET /api/v1/openapi.json", router.ServeOpenAPI("Cairn API", buildinfo.Version),
 		api.Require(authz.Self), api.Doc("meta", "This OpenAPI document"))

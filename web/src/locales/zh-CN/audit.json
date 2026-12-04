@@ -40,6 +40,7 @@
     "cron": "计划任务",
     "backup": "备份",
     "firewall": "防火墙",
+    "guard": "入侵防御",
     "ssh": "SSH",
     "host": "系统"
   },
@@ -306,6 +307,15 @@
       "docker_close": "在防火墙关闭了容器 {container} 的端口 {port}/{protocol}",
       "docker_cleanup": "删除了已不存在的容器的防火墙规则：{owners}"
     },
+    "guard": {
+      "settings": "修改了入侵防御设置",
+      "allow": {
+        "add": "把 {address} 加入了入侵防御的永不封禁名单",
+        "delete": "把 {address} 移出了入侵防御的永不封禁名单"
+      },
+      "unban": "解封了入侵防御封禁的 {address}",
+      "ban": "手动封禁了 {address}（入侵防御）"
+    },
     "ssh": {
       "key_add": "为 {user} 授权了 SSH 密钥",
       "key_generate": "为 {user} 生成了 SSH 密钥对",
@@ -425,6 +435,15 @@
         "open": "面板对所有主机开放",
         "sources": "面板只允许 {sources} 访问",
         "closed": "面板对其他主机关闭"
+      }
+    },
+    "guard": {
+      "settings": {
+        "enable": "开启了入侵防御",
+        "disable": "关闭了入侵防御"
+      },
+      "unban": {
+        "all": "解除了入侵防御的所有封禁"
       }
     },
     "ssh": {

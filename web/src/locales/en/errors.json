@@ -436,6 +436,13 @@
       "panel_self_block": "Your address {address} could no longer reach the panel. Add it to the allowed addresses or to the trusted addresses first, or make this change from the server itself (through an SSH tunnel).",
       "docker_not_published": "{container} does not publish port {port}/{protocol} on an address other hosts reach."
     },
+    "guard": {
+      "self_ban": "This is your own address ({address}): blocking it would lock you out.",
+      "allow_exists": "{address} is on the list already.",
+      "allow_not_found": "{address} is not on the list (any more).",
+      "allow_full": "The list of addresses never blocked is full ({max} entries).",
+      "failed": "Intrusion prevention could not apply the change: {detail}"
+    },
     "panel": {
       "port_invalid": "Port {port} cannot be the panel's port.",
       "port_in_use": "Port {port} is already in use.",

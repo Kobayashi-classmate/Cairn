@@ -659,8 +659,10 @@ func (g *Guard) ban(ctx context.Context, c helperapi.Caller, q helperapi.GuardBa
 	return helperapi.GuardBans{Bans: orEmpty(resp.Bans)}, nil
 }
 
-// exempt keeps an address out of the bans for a while. With the guard off
-// there is nothing to keep it out of.
+// exempt keeps an address able to reach the panel for a while (the
+// daemon lets it through to the panel's ports only, and does not count
+// its failed panel sign-ins). With the guard off there is nothing to keep
+// it out of.
 func (g *Guard) exempt(ctx context.Context, _ helperapi.Caller, q helperapi.GuardExemptRequest) (helperapi.Empty, error) {
 	if err := q.Validate(); err != nil {
 		return helperapi.Empty{}, err

@@ -103,6 +103,9 @@ type Module struct {
 	// Entry is cairn-web's entry gate (the panel's secret entry path); nil
 	// leaves the entry settings out.
 	Entry *entry.Gate
+	// SignedIn, when set, is told of every successful sign-in (intrusion
+	// prevention exempts an administrator's address).
+	SignedIn func(r *http.Request, username, role string)
 
 	// router knows which routes take tickets (set by Routes).
 	router *api.Router
@@ -897,6 +900,9 @@ func (m *Module) signIn(w http.ResponseWriter, r *http.Request, u *auth.User, el
 			MaxAge: int(auth.DeviceLifetime / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
 		resp.DeviceKey = deviceKey
+	}
+	if m.SignedIn != nil {
+		m.SignedIn(r, u.Username, u.Role)
 	}
 	return api.WriteJSON(w, http.StatusOK, resp)
 }

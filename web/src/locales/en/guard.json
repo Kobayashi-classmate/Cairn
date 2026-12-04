@@ -1,0 +1,220 @@
+{
+  "tab": "Intrusion prevention",
+  "intro": "Blocks addresses that fail to sign in to SSH or the panel too often. It works on its own, whether the firewall is on or off.",
+  "title": "Intrusion prevention",
+  "switch": "Intrusion prevention",
+  "state": {
+    "label": "State",
+    "running": "On",
+    "off": "Off",
+    "unconfigured": "Never turned on",
+    "down": "On, but not working"
+  },
+  "service": "Service",
+  "serviceRunning": "Running",
+  "serviceStopped": "Not running",
+  "table": "Blocking rules",
+  "tableLoaded": "Loaded",
+  "tableMissing": "Not loaded",
+  "blockedNow": "Blocked now",
+  "blockedToday": "Blocked today",
+  "noSystemd": "This system does not run systemd: the service's state cannot be read.",
+  "down": "Intrusion prevention is on, but it is not working: {why} No address is blocked until it works again. Check it on the server with: systemctl status cairn-guard",
+  "downWhy": {
+    "service": "its service cairn-guard is not running.",
+    "daemon": "its service does not answer.",
+    "table": "its nftables table is not loaded."
+  },
+  "unconfigured": {
+    "title": "Intrusion prevention is not set up",
+    "text": "This panel was upgraded from a version without intrusion prevention, so it stayed off. Turning it on blocks addresses that keep failing to sign in to SSH or the panel. The firewall's trusted addresses are never blocked, and the address you use now can always reach the panel.",
+    "readOnly": "An administrator can turn it on here."
+  },
+  "means": {
+    "subject": {
+      "both": "failed sign-ins to SSH or the panel",
+      "ssh": "failed SSH sign-ins",
+      "panel": "failed panel sign-ins"
+    },
+    "timed": {
+      "ports": "{failures} {subject} within {window} block the address from that service's ports for {ban}, longer each time it comes back.",
+      "all": "{failures} {subject} within {window} block every connection from the address for {ban}, longer each time it comes back."
+    },
+    "permanent": {
+      "ports": "{failures} {subject} within {window} block the address from that service's ports until the block is lifted.",
+      "all": "{failures} {subject} within {window} block every connection from the address until the block is lifted."
+    },
+    "none": "Both sources are off: no address is blocked.",
+    "never": "Addresses on the never-block list and the firewall's trusted addresses are never blocked. An administrator at work in the panel can always reach the panel from their address, but not SSH."
+  },
+  "enable": {
+    "submit": "Turn on",
+    "title": "Turn on intrusion prevention?",
+    "text": "{means} You can lift a block here, or as root on the server with: cairn guard unban ADDRESS"
+  },
+  "disable": {
+    "submit": "Turn off",
+    "title": "Turn off intrusion prevention?",
+    "text": "Every block is lifted and no address is blocked any more until it is turned on again. The sources' settings and the never-block list are kept."
+  },
+  "saved": "Intrusion prevention settings saved",
+  "on": "Intrusion prevention is on",
+  "off": "Intrusion prevention is off",
+  "source": {
+    "ssh": "SSH",
+    "panel": "Panel",
+    "manual": "By hand"
+  },
+  "sources": {
+    "ssh": {
+      "title": "SSH sign-ins",
+      "description": "Failed SSH password, keyboard-interactive and unknown-user sign-ins. Failed public keys are not counted."
+    },
+    "panel": {
+      "title": "Panel sign-ins",
+      "description": "Failed panel sign-ins: password, two-step code, Basic Auth, and attempts while locked."
+    }
+  },
+  "sourceOff": "Off",
+  "sourceSummary": "{failures} failures in {window} · {ban} · {scope}",
+  "permanent": "Permanent",
+  "scope": {
+    "ports": "the service's ports",
+    "all": "every port"
+  },
+  "field": {
+    "enabled": "Count these failures",
+    "failures": "Failures",
+    "failuresHint": "How many failures within the window block the address.",
+    "window": "Within",
+    "ban": "Block for",
+    "banHint": "Doubled each time the address is blocked again, up to 7 days.",
+    "permanent": "Until lifted (permanent)",
+    "scope": "Block",
+    "scopePortsHint": "Only the attacked service: the SSH ports or the panel's port. Others behind the same address (an office) still reach the rest.",
+    "scopeAllHint": "Every connection from the address, websites included.",
+    "unit": "Unit of {name}",
+    "harsh": "With these values a few mistyped passwords block the address they come from for a long time or on every port, SSH included. Yours too: your time in the panel keeps only the panel reachable, and only from the address you use now. The way back is the server's console: sudo cairn guard unban --all, or sudo cairn guard off."
+  },
+  "range": "From {min} to {max}.",
+  "editSource": "Edit",
+  "editTitle": "{source}: when to block",
+  "editDescription": "Applies at once to new failures; current blocks keep their time.",
+  "save": "Save",
+  "bans": {
+    "title": "Blocked now",
+    "empty": "No address is blocked",
+    "emptyText": "Addresses that fail to sign in too often show up here.",
+    "search": "Search addresses or user names",
+    "column": {
+      "address": "Address",
+      "where": "Blocked from",
+      "source": "Source",
+      "reason": "Reason",
+      "user": "User name tried",
+      "start": "Since",
+      "end": "Until",
+      "offence": "Time"
+    },
+    "offence": "#{n}",
+    "exempt": "Reaches the panel",
+    "exemptHint": "An administrator is at work in the panel from this address: it can still reach the panel's port, and stays blocked everywhere else.",
+    "allowed": "Never blocked",
+    "allowedHint": "Not blocked: the address is on the never-block list or a trusted address of the firewall.",
+    "unban": "Unban",
+    "unbanAll": "Unban all",
+    "neverBlock": "Never block",
+    "blockForGood": "Block in the firewall",
+    "more": "Actions for {address}",
+    "unbanTitle": "Unban {address}?",
+    "unbanText": "The address can reach {where} again at once. It is blocked again if it keeps failing to sign in.",
+    "unbanAllTitle": "Unban every address?",
+    "unbanAllText": "{count} address is unblocked at once. | {count} addresses are unblocked at once.",
+    "unbanned": "{count} block lifted | {count} blocks lifted",
+    "blockForGoodTitle": "Block {address} in the firewall?",
+    "blockForGoodText": "Adds the address to the firewall's blocked addresses, on every port and until you remove it there. Like every firewall change it is confirmed from a new connection within a minute.",
+    "blockForGoodOff": "The firewall is off: turn it on to block addresses in it."
+  },
+  "ban": {
+    "add": "Block an address",
+    "title": "Block an address",
+    "description": "Blocks every connection from the address for the time you choose. Your own address cannot be blocked.",
+    "address": "Address",
+    "addressHint": "An IPv4 or IPv6 address; IPv6 is blocked by its /64.",
+    "duration": "For",
+    "submit": "Block",
+    "self": "{address} is the address you use now, or the proxy the panel is reached through: blocking it would lock you out.",
+    "done": "{address} blocked"
+  },
+  "history": {
+    "title": "Ended blocks",
+    "description": "The last {count} blocks that ended, newest first.",
+    "empty": "No block has ended yet",
+    "column": {
+      "ended": "Ended",
+      "why": "Why"
+    },
+    "why": {
+      "expired": "Expired",
+      "unbanned": "Unbanned",
+      "allowed": "Never-block list or source off"
+    }
+  },
+  "allow": {
+    "title": "Never blocked",
+    "description": "Addresses and networks intrusion prevention never blocks, whatever they do. Private networks are not on it by default.",
+    "empty": "The list is empty",
+    "column": {
+      "address": "Address or network",
+      "note": "Note",
+      "origin": "Added by",
+      "added": "Added"
+    },
+    "origin": {
+      "install": "Installer",
+      "panel": "Panel",
+      "cli": "Command line",
+      "firewall": "Firewall (trusted)"
+    },
+    "firewallHint": "A trusted address of the firewall: change it there.",
+    "firewallLink": "Firewall address rules",
+    "add": "Add address",
+    "addTitle": "Never block an address",
+    "addDescription": "An address or a network (CIDR) that intrusion prevention never blocks. Its current blocks end at once.",
+    "note": "Note",
+    "submit": "Add",
+    "added": "{address} added to the never-block list",
+    "delete": "Remove",
+    "deleteTitle": "Remove {address} from the never-block list?",
+    "deleteText": "The address can be blocked again if it fails to sign in to SSH or the panel too often. While you work in the panel, your current address can still reach the panel, but not SSH. If you are locked out, run on the server's console: sudo cairn guard unban --all",
+    "deleted": "{address} removed from the never-block list",
+    "suggest": "Your address {address} is not on the list.",
+    "suggestAdd": "Add it",
+    "suggestNote": "My address",
+    "more": "Actions for {address}"
+  },
+  "reason": {
+    "password": "Wrong password",
+    "invalid_user": "Unknown user",
+    "not_allowed": "User not allowed",
+    "max_attempts": "Too many attempts",
+    "credentials": "Wrong user name or password",
+    "code": "Wrong two-step code",
+    "locked": "Tried while locked",
+    "basic": "Wrong Basic Auth",
+    "manual": "Blocked by hand"
+  },
+  "where": {
+    "ssh": "SSH ports {ports}",
+    "panel": "Panel port {ports}",
+    "all": "Every port"
+  },
+  "blockedTitle": "Intrusion prevention blocks this address until {until}",
+  "blockedForGood": "Intrusion prevention blocks this address until the block is lifted",
+  "consoleHelp": "Locked out of the panel or SSH? As root on the server's console:",
+  "blockedWhere": {
+    "ssh": "Blocked: SSH",
+    "panel": "Blocked: panel",
+    "all": "Blocked: every port"
+  }
+}

@@ -77,6 +77,15 @@ type fakeHelper struct {
 	fds map[string]func() (*os.File, error)
 	// callers are the callers of the last call of each action.
 	callers map[string]helperapi.Caller
+	// all holds every request of each action, in order.
+	all map[string][]json.RawMessage
+}
+
+// sentAll returns every request of action so far.
+func (f *fakeHelper) sentAll(action string) []json.RawMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]json.RawMessage(nil), f.all[action]...)
 }
 
 // callerOf is the caller of the last call of action.
@@ -134,6 +143,10 @@ func (f *fakeHelper) Call(_ context.Context, action string, caller helperapi.Cal
 		f.requests = map[string]json.RawMessage{}
 	}
 	f.requests[action], _ = json.Marshal(req)
+	if f.all == nil {
+		f.all = map[string][]json.RawMessage{}
+	}
+	f.all[action] = append(f.all[action], f.requests[action])
 	if f.err != nil {
 		return f.err
 	}
@@ -226,6 +239,13 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// signInWatcher is a module told of requests and sign-ins (intrusion
+// prevention's exemption of administrators).
+type signInWatcher interface {
+	Authenticator(api.Authenticator) api.Authenticator
+	SignedIn(r *http.Request, username, role string)
+}
+
 // newEnv wires the panel like cmd/cairn-web; extra modules are added last.
 func newEnv(t *testing.T, extra ...module.Module) *env {
 	t.Helper()
@@ -286,7 +306,18 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		p, err := authenticate(r)
 		return err == nil && p.IsToken()
 	})
-	router := api.NewRouter(authenticate, log)
+	// An extra module that watches sign-ins (intrusion prevention) is
+	// wired as cmd/cairn-web wires it: around the router's authenticator
+	// and to the core's sign-in.
+	routerAuth := authenticate
+	var watcher signInWatcher
+	for _, m := range extra {
+		if w, ok := m.(signInWatcher); ok {
+			watcher = w
+			routerAuth = w.Authenticator(authenticate)
+		}
+	}
+	router := api.NewRouter(routerAuth, log)
 	router.SetStepUpRequired(settings.StepUpRequired)
 	registry := module.NewRegistry(db)
 	coreLog := &syncBuffer{}
@@ -311,6 +342,9 @@ func newEnv(t *testing.T, extra ...module.Module) *env {
 		Release: "debian-13", Chain: []string{"debian-13", "debian"}, Arch: "amd64"}
 	coreMod := &core.Module{DB: db, Settings: settings, Helper: h, Box: box, Events: bus, Log: slog.New(slog.NewTextHandler(coreLog, nil)), Modules: registry,
 		Entry: gate}
+	if watcher != nil {
+		coreMod.SignedIn = watcher.SignedIn
+	}
 	gate.SetBasicCheck(coreMod.CheckBasic)
 	gate.SetHeaders(api.SetSecurityHeaders)
 	gate.SetUnentered(func() string { return settings.Security().String(secset.UnenteredResponse) })

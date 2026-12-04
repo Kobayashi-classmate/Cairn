@@ -322,6 +322,10 @@
       "read": "View the firewall",
       "manage": "Change the firewall"
     },
+    "guard": {
+      "read": "View intrusion prevention",
+      "manage": "Change intrusion prevention"
+    },
     "ssh": {
       "read": "View SSH settings and logins",
       "manage": "Change SSH settings and keys"

@@ -71,7 +71,12 @@
       "totp_disabled": "Two-step sign-in turned off",
       "entry_changed": "Entry address changed",
       "basic_auth_changed": "Basic Auth changed",
-      "settings_changed": "Security settings changed"
+      "settings_changed": "Security settings changed",
+      "ban": "Address banned",
+      "guard_down": "Intrusion prevention not working",
+      "guard_up": "Intrusion prevention working again",
+      "ban_repeat": "Addresses banned again",
+      "guard_reset": "Intrusion prevention records reset"
     },
     "users": {
       "change": "Account changed"
