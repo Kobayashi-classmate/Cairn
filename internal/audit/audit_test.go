@@ -34,13 +34,16 @@ func TestRecordMasksSecrets(t *testing.T) {
 	params := map[string]any{
 		"password": "hunter2-password", "newPassword": "hunter2-new", "api_token": "hunter2-token", "client-secret": "hunter2-secret",
 		"privateKey": "hunter2-key", "passphrase": "hunter2-phrase",
-		"nested":  map[string]any{"mfaToken": "hunter2-mfa", "user": "deploy"},
-		"list":    []any{map[string]any{"token": "hunter2-list"}},
-		"spec":    spec{Name: "backup", SecretKey: "hunter2-struct"},
-		"secrets": []string{"hunter2-a", "hunter2-b"},
-		// Kept: a flag saying a password was set, a count, an empty value,
-		// and names that only contain a secret word.
-		"passwordSet": true, "password2": "kept-2", "secretChanged": true, "tokens": 3, "token_name": "kept-name", "key": "kept-key",
+		"nested":    map[string]any{"mfaToken": "hunter2-mfa", "user": "deploy"},
+		"list":      []any{map[string]any{"token": "hunter2-list"}},
+		"spec":      spec{Name: "backup", SecretKey: "hunter2-struct"},
+		"secrets":   []string{"hunter2-a", "hunter2-b"},
+		"password2": "hunter2-2", "password_new": "hunter2-new2", "Authorization": "Bearer hunter2", "Set-Cookie": "sid=hunter2",
+		"typed": map[string]string{"apiKey": "hunter2-typed", "user": "deploy"},
+		"rows":  []map[string]any{{"privateKey": "hunter2-row", "keyId": "kept-id"}},
+		// Kept: a flag saying a password was set, a count, names that say
+		// something about a secret, and a setting's key.
+		"passwordSet": true, "secretChanged": true, "tokenCount": 3, "token_name": "kept-name", "key": "kept-key",
 		"fingerprint": "SHA256:kept", "id": int64(9007199254740993),
 	}
 	if err := audit.Record(ctx, db, audit.Entry{Action: "test.secrets", Params: params, Result: "ok"}); err != nil {
@@ -59,20 +62,27 @@ func TestRecordMasksSecrets(t *testing.T) {
 	if err := dec.Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	for k, want := range map[string]any{"password": "[redacted]", "passwordSet": true, "password2": "kept-2", "secretChanged": true,
-		"token_name": "kept-name", "key": "kept-key", "fingerprint": "SHA256:kept", "secrets": "[redacted]"} {
+	for k, want := range map[string]any{"password": "[redacted]", "passwordSet": true, "password2": "[redacted]", "secretChanged": true,
+		"token_name": "kept-name", "key": "kept-key", "fingerprint": "SHA256:kept", "secrets": "[redacted]",
+		"password_new": "[redacted]", "Authorization": "[redacted]", "Set-Cookie": "[redacted]"} {
 		if got[k] != want {
 			t.Errorf("%s = %v, want %v", k, got[k], want)
 		}
 	}
-	if got["id"] != json.Number("9007199254740993") || got["tokens"] != json.Number("3") {
-		t.Errorf("numbers changed: %v %v", got["id"], got["tokens"])
+	if got["id"] != json.Number("9007199254740993") || got["tokenCount"] != json.Number("3") {
+		t.Errorf("numbers changed: %v %v", got["id"], got["tokenCount"])
 	}
 	if n, _ := got["nested"].(map[string]any); n["user"] != "deploy" || n["mfaToken"] != "[redacted]" {
 		t.Errorf("nested %v", got["nested"])
 	}
 	if s, _ := got["spec"].(map[string]any); s["name"] != "backup" || s["secretKey"] != "[redacted]" {
 		t.Errorf("struct %v", got["spec"])
+	}
+	if m, _ := got["typed"].(map[string]any); m["user"] != "deploy" || m["apiKey"] != "[redacted]" {
+		t.Errorf("typed map %v", got["typed"])
+	}
+	if l, _ := got["rows"].([]any); len(l) != 1 || l[0].(map[string]any)["privateKey"] != "[redacted]" || l[0].(map[string]any)["keyId"] != "kept-id" {
+		t.Errorf("list of maps %v", got["rows"])
 	}
 
 	// Entries without secrets are stored as they were encoded.

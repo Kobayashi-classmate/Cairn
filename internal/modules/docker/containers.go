@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Kobayashi-classmate/Cairn/internal/api"
+	"github.com/Kobayashi-classmate/Cairn/internal/audit"
 	"github.com/Kobayashi-classmate/Cairn/internal/authz"
 	"github.com/Kobayashi-classmate/Cairn/internal/helperapi"
 	"github.com/Kobayashi-classmate/Cairn/internal/module"
@@ -252,6 +254,117 @@ func (m *Module) containerRemove(w http.ResponseWriter, r *http.Request) error {
 	return api.WriteJSON(w, http.StatusOK, struct{}{})
 }
 
+// Masked stands for a value maskCommand leaves out.
+const masked = audit.Redacted
+
+// mysqlClients are the MySQL and MariaDB clients, whose "-p" takes the
+// password attached ("-psecret"; "-p" alone asks for it), as does their
+// "--password" ("--password=secret").
+var mysqlClients = []string{"mysql", "mariadb", "mysqldump", "mariadb-dump", "mysqladmin", "mariadb-admin",
+	"mysqlimport", "mariadb-import", "mysqlcheck", "mariadb-check", "mysqlshow", "mariadb-show"}
+
+// negations are the first words of a flag that says something is not done
+// ("--no-password", "--skip-password"): such a flag takes no value.
+var negations = []string{"no", "without", "skip", "disable"}
+
+// maskCommand is a container's command as the audit log and the job keep
+// it, with the secrets in it left out the way the environment's values
+// are. Names are read by the audit log's rule (audit.SecretName,
+// audit.EndsInSecret, audit.MaskURL):
+//
+//   - A flag that ends in a secret ("--password", "--db-password",
+//     "--api-key", "-token", "--requirepass" and "--masterauth" of Redis)
+//     has its value masked: after "=" ("--api-key=[redacted]") or the next
+//     argument, unless that is a flag itself (starts with "-") or there is
+//     none. A flag that ends in something else ("--password-file",
+//     "--password-stdin", "--key-file", "--bypass") or says no
+//     ("--no-password") keeps the argument after it.
+//   - A KEY=value argument whose KEY (letters, digits, "_", "-", ".") is a
+//     secret name has its value masked ("MYSQL_PWD=[redacted]",
+//     "API_KEY=[redacted]").
+//   - The password of a URL in any argument is masked
+//     ("DATABASE_URL=postgres://u:[redacted]@h/db").
+//   - From an argument naming a MySQL or MariaDB client (mysqlClients) on,
+//     "-p<password>" is masked as "-p[redacted]", and "--password" without
+//     "=" takes no value (it asks for one); from "redis-cli" on, "-a" takes
+//     the password as the next argument. "-p" means other things to other
+//     programs (mysqld, the server, has no such option), so it is masked
+//     for these clients only.
+//
+// Anything else stays as given: a secret passed as a plain positional
+// argument, or inside one ("sh -c 'mysql -psecret'"), cannot be
+// recognised, beyond the password of a URL.
+func maskCommand(args []string) []string {
+	out := make([]string, 0, len(args))
+	client := ""
+	maskNext := false
+	for _, a := range args {
+		if maskNext {
+			maskNext = false
+			if !strings.HasPrefix(a, "-") {
+				out = append(out, masked)
+				continue
+			}
+		}
+		if len(a) > 1 && strings.HasPrefix(a, "-") {
+			a, maskNext = maskFlag(a, client)
+		} else {
+			switch base := path.Base(a); {
+			case slices.Contains(mysqlClients, base):
+				client = "mysql"
+			case base == "redis-cli":
+				client = "redis-cli"
+			}
+			if key, _, ok := strings.Cut(a, "="); ok && envKey(key) && audit.SecretName(key) {
+				a = key + "=" + masked
+			}
+		}
+		a, _ = audit.MaskURL(a)
+		out = append(out, a)
+	}
+	return out
+}
+
+// maskFlag masks the value of the flag a when it is attached, and reports
+// whether the next argument is its value and is to be masked; client is
+// the known client the command runs ("mysql", "redis-cli" or "").
+func maskFlag(a, client string) (string, bool) {
+	name, _, hasValue := strings.Cut(a, "=")
+	bare := strings.TrimLeft(name, "-")
+	first, _, _ := strings.Cut(strings.ToLower(bare), "-")
+	switch {
+	case client == "mysql" && !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-p") && len(a) > len("-p"):
+		return "-p" + masked, false
+	case client == "redis-cli" && a == "-a":
+		return a, true
+	case slices.Contains(negations, first) || !audit.EndsInSecret(bare):
+		return a, false
+	case hasValue:
+		return name + "=" + masked, false
+	case client == "mysql" && strings.HasPrefix(a, "--") && optionalPassword(bare):
+		return a, false
+	}
+	return a, true
+}
+
+// optionalPassword reports whether the MySQL client option name is its
+// "--password" (or "--password1" to "--password3"), which takes a value
+// only after "=", written out or shortened as the clients allow ("--pass").
+func optionalPassword(name string) bool {
+	n := strings.TrimRightFunc(strings.ToLower(name), func(r rune) bool { return '1' <= r && r <= '3' })
+	return len(n) >= len("pass") && strings.HasPrefix("password", n)
+}
+
+// envKey reports whether k can be the name of a KEY=value argument: not
+// empty, of letters, digits, "_", "-" and ".", which a URL or a path is
+// not.
+func envKey(k string) bool {
+	allowed := func(r rune) bool {
+		return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '_' || r == '-' || r == '.'
+	}
+	return k != "" && strings.IndexFunc(k, func(r rune) bool { return !allowed(r) }) < 0
+}
+
 // createParams describes a new container for its job and the audit log:
 // everything but the values of its environment variables.
 func createParams(q helperapi.DockerContainerCreate) map[string]any {
@@ -260,7 +373,7 @@ func createParams(q helperapi.DockerContainerCreate) map[string]any {
 		params["name"] = q.Name
 	}
 	if len(q.Command) > 0 {
-		params["command"] = q.Command
+		params["command"] = maskCommand(q.Command)
 	}
 	if len(q.Env) > 0 {
 		params["env"] = hideEnv(q.Env)
