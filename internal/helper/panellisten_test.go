@@ -4,6 +4,7 @@ package helper
 
 import (
 	"context"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -98,8 +99,21 @@ func TestPanelListenSwitchAndConfirm(t *testing.T) {
 	if _, err := p.confirmListen(ctx, tunnelPeer, helperapi.PanelListenConfirmRequest{ID: "l000000000000000"}); !hasCode(err, helperapi.CodePanelListenNoPending) {
 		t.Fatalf("another switch: %v", err)
 	}
-	if _, err := p.confirmListen(ctx, helperapi.Caller{Source: "web", Peer: "::1"}, confirm); err != nil {
+	// The restart is the last thing a confirmation does: cairn-web is told
+	// to stop then, and waits only so long for the request that brought
+	// the confirmation. The firewall has followed by that time.
+	restart, followed := panelRestart, false
+	panelRestart = func(ctx context.Context, w io.Writer) error {
+		followed = !p.panelLetIn()
+		return restart(ctx, w)
+	}
+	_, err = p.confirmListen(ctx, helperapi.Caller{Source: "web", Peer: "::1"}, confirm)
+	panelRestart = restart
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !followed {
+		t.Fatal("cairn-web was restarted before the firewall followed the confirmed scope")
 	}
 	if s := p.server(t); s.Listen != "203.0.113.5:28443" || !s.LocalOnly() || p.restarts != 2 {
 		t.Fatalf("confirmed: %+v, %d restarts", s, p.restarts)

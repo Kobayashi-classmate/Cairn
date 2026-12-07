@@ -346,10 +346,19 @@ func (p *PanelPort) confirmListen(ctx context.Context, c helperapi.Caller, q hel
 	}
 	p.unschedule(ctx, pending.ID)
 	p.followGuard(ctx, pending.To, tunnelClient)
+	// The firewall and the port guard first, the restart last and right
+	// before the answer: cairn-web is told to stop the moment the restart
+	// is asked for, and waits only so long for the request that brought
+	// this confirmation. What comes after the restart here keeps that
+	// request waiting; bringing the firewall after took long enough on a
+	// slow machine for cairn-web to give up and cut the confirmation off,
+	// which the page then took for a failure. They follow the scope in
+	// the configuration, written above, so their order does not matter
+	// to them.
+	p.follow(ctx, log)
 	// cairn-web listens per the new scope alone from its restart on (it
 	// still answers this request first).
 	rerr := panelRestart(ctx, log)
-	p.follow(ctx, log)
 	if rerr != nil {
 		p.logf(log, "Warning: %s was not restarted: %v", panelUnit, rerr)
 		if p.Log != nil {
