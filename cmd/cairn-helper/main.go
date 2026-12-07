@@ -510,6 +510,8 @@ func printPlan(plan helper.FirewallPlan) {
 //	cairn-helper guard reload           (have the daemon read its
 //	                                    configuration and load its table
 //	                                    again: the unit's ExecReload)
+//	cairn-helper guard cleanup          (delete the daemon's nftables
+//	                                    table: the unit's ExecStopPost)
 //	cairn-helper guard setup [--allow A] (switch it on with its defaults on
 //	                                    a new install, A on the list of
 //	                                    addresses never banned; for
@@ -522,7 +524,7 @@ func printPlan(plan helper.FirewallPlan) {
 // The daemon gets nothing but its logger: it builds none of the helper's
 // engines, and its unit gives it nothing else.
 func runGuard(args []string, log *slog.Logger) error {
-	const usage = "usage (as root): cairn-helper guard | guard reload | guard setup [--allow ADDRESS]"
+	const usage = "usage (as root): cairn-helper guard | guard reload | guard cleanup | guard setup [--allow ADDRESS]"
 	if os.Geteuid() != 0 {
 		return errors.New(usage)
 	}
@@ -534,6 +536,15 @@ func runGuard(args []string, log *slog.Logger) error {
 	if args[0] == "reload" && len(args) == 1 {
 		_, err := guard.Call(ctx, guard.SocketPath, guard.Request{Op: guard.OpReload})
 		return err
+	}
+	if args[0] == "cleanup" && len(args) == 1 {
+		// The unit's ExecStopPost: the daemon is gone, its table goes
+		// too. Done here and not by a bare nft in the unit: under
+		// SELinux, systemd may not start nft itself for a unit with
+		// NoNewPrivileges (the change of domain is refused, status
+		// 203/EXEC), while nft started by this program runs as it does
+		// for the daemon.
+		return guard.NFT{}.Delete(ctx)
 	}
 	if args[0] != "setup" {
 		return errors.New(usage)

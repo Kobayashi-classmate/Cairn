@@ -34,7 +34,10 @@ ConditionPathExists=/etc/cairn-guard/config.json
 Type=simple
 ExecStart=/usr/lib/cairn/cairn-helper guard
 ExecReload=/usr/lib/cairn/cairn-helper guard reload
-ExecStopPost=-/usr/sbin/nft delete table inet cairn_guard
+# Through the helper binary, not nft itself: with NoNewPrivileges, SELinux
+# refuses systemd the change of domain that starting nft directly takes
+# (status 203/EXEC on Enterprise Linux), and the table would stay.
+ExecStopPost=-/usr/lib/cairn/cairn-helper guard cleanup
 Restart=on-failure
 RestartSec=5
 
