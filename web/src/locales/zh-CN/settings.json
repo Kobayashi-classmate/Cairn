@@ -522,6 +522,8 @@
     "rolledBackAll": "上一次恢复监听所有地址时，没有及时从外部确认，已经改回。",
     "portPending": "面板端口的修改正在等待确认，完成后再切换监听方式。",
     "copy": "复制",
+    "showAddress": "显示隧道地址",
+    "hideAddress": "隐藏隧道地址",
     "sshOnly": "这种模式下，SSH 是进入面板的唯一途径。保持它畅通的办法：你确认切换时所用 SSH 会话的来源地址会加入入侵防御的“永不封禁”列表（以后可以自己删除）；有到面板的隧道连着时，隧道的来源地址在 SSH 上不会被封禁。会让隧道来源地址连不上 SSH 的防火墙修改会被拒绝。在服务器控制台上，sudo cairn panel-listen all、sudo cairn-helper firewall ssh-open 和 sudo cairn guard unban --all 始终可用。",
     "neverBlocked": "为隧道永不封禁的地址：{addresses}",
     "tunnelsNow": "当前到面板的 SSH 隧道来自：{addresses}",

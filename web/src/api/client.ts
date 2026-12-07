@@ -204,6 +204,16 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
  */
 const requestGate = createRequestGate()
 
+// What the user does leaves at once (requestGate.ts: userAction). Capture
+// phase, so that the window is open before the click's own handler sends
+// its request.
+if (typeof document !== 'undefined') {
+  const user = () => requestGate.userAction()
+  document.addEventListener('pointerdown', user, { capture: true, passive: true })
+  document.addEventListener('click', user, { capture: true, passive: true })
+  document.addEventListener('keydown', user, { capture: true, passive: true })
+}
+
 /**
  * Resolves after ms ("timer"), or earlier when the gate says waiting reads
  * should look again ("release"); rejects as fetch does when the signal
@@ -266,6 +276,7 @@ async function request<T>(
 
   let response: Response
   const sent = Date.now()
+  const ticket = requestGate.leaving()
   try {
     response = await fetch(API_BASE + path, {
       method,
@@ -277,7 +288,7 @@ async function request<T>(
     })
   } catch (err) {
     if (isAbortError(err)) throw err
-    requestGate.failed()
+    requestGate.failed(ticket)
     if (requestGate.stopped() === 'unreachable') unreachableHandler?.()
     throw new ApiError(0, ClientErrorCode.network)
   }

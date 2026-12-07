@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Copy, Globe, LoaderCircle, MonitorSmartphone } from '@lucide/vue'
+import { Check, Copy, Eye, EyeOff, Globe, LoaderCircle, MonitorSmartphone } from '@lucide/vue'
 import { isStepUpRequired, serverNow } from '@/api/client'
 import { PANEL_MOVE_SECONDS, confirmPanelListen, fetchEntry, fetchPanelListen, switchPanelListen } from '@/api/settings'
 import Card from '@/components/common/Card.vue'
@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { confirmAction } from '@/composables/useConfirmDialog'
 import { formatTime } from '@/i18n/format'
 import { copyText, notifyError, notifySuccess } from '@/lib/notify'
+import { maskedEntryUrl } from '@/settings/entry'
 import {
   commandServer,
   listenPhase,
@@ -38,6 +39,8 @@ import { awaitRestart } from './panelMove'
 // machine only, from another host for all), and goes back by itself after
 // two minutes otherwise. The confirm button shows on the page that can
 // confirm; the console's sudo cairn panel-listen all is the way back.
+// The address to open through the tunnel carries the secret entry path:
+// masked like the entry card's until asked for (copying takes it whole).
 const { t } = useI18n()
 const session = useSessionStore()
 const canManage = computed(() => session.can('settings.manage'))
@@ -46,6 +49,8 @@ const status = ref<ListenStatus | null>(null)
 const loadError = ref<unknown>(null)
 /** The entry path, for the address to open through the tunnel ("" without one or unknown). */
 const entry = ref('')
+/** The administrator asked to see the entry path in the tunnel address. */
+const addressShown = ref(false)
 /** The administrator ticked "the tunnel is open". */
 const tunnelReady = ref(false)
 /** A switch or a confirmation is under way (the panel restarts after either). */
@@ -110,6 +115,11 @@ const effectiveAddresses = computed(() => (status.value?.effective?.addresses ??
 const tunnels = computed(() => (status.value?.tunnels ?? []).join(', '))
 const neverBlocked = computed(() => (status.value?.neverBlocked ?? []).join(', '))
 const address = computed(() => (status.value ? tunnelAddress(status.value.port, entry.value) : ''))
+/** The address as shown: the entry path masked unless asked for. */
+const masked = computed(() => !!entry.value && !addressShown.value)
+const shownAddress = computed(() =>
+  masked.value && status.value ? maskedEntryUrl(tunnelAddress(status.value.port).replace(/\/$/, '')) : address.value,
+)
 /** A switch that went back in the last half hour. */
 const rolledBack = computed(() => {
   const last = status.value?.lastRollback
@@ -204,7 +214,7 @@ async function confirm() {
         <template #description>
           <template v-if="phase === 'confirm'">{{ t('settings.panelListen.confirmHere') }}</template>
           <template v-else-if="pending.to === 'local'">
-            {{ t('settings.panelListen.waitTunnel', { address }) }} {{ t('settings.panelListen.waitPoll') }}
+            {{ t('settings.panelListen.waitTunnel', { address: shownAddress }) }} {{ t('settings.panelListen.waitPoll') }}
           </template>
           <template v-else>{{ t('settings.panelListen.waitOutside', { port: status.port }) }} {{ t('settings.panelListen.waitPoll') }}</template>
         </template>
@@ -270,8 +280,24 @@ async function confirm() {
               class="min-w-0 flex-1 rounded-md bg-muted px-2.5 py-2 font-mono text-detail [overflow-wrap:anywhere]"
               dir="ltr"
               data-listen-address
-              >{{ address }}</code
+              ><template v-if="masked"
+                ><!-- The bullets mean nothing read aloud. --><span aria-hidden="true">{{ shownAddress }}</span
+                ><span class="sr-only">{{ t('settings.entry.masked') }}</span></template
+              ><template v-else>{{ address }}</template></code
             >
+            <Button
+              v-if="entry"
+              variant="outline"
+              size="icon"
+              class="shrink-0 max-md:size-11"
+              :aria-label="addressShown ? t('settings.panelListen.hideAddress') : t('settings.panelListen.showAddress')"
+              :aria-pressed="addressShown"
+              data-listen-address-toggle
+              @click="addressShown = !addressShown"
+            >
+              <EyeOff v-if="addressShown" aria-hidden="true" />
+              <Eye v-else aria-hidden="true" />
+            </Button>
             <Button variant="outline" size="icon" class="shrink-0 max-md:size-11" :aria-label="t('settings.panelListen.copy')" @click="copy(address)">
               <Copy aria-hidden="true" />
             </Button>

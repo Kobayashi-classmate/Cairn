@@ -522,6 +522,8 @@
     "rolledBackAll": "The last switch back to all addresses was not confirmed from outside in time and went back.",
     "portPending": "A move of the panel's port waits for its confirmation: switch where the panel listens once it is done.",
     "copy": "Copy",
+    "showAddress": "Show the tunnel address",
+    "hideAddress": "Hide the tunnel address",
     "sshOnly": "In this mode SSH is the only way to the panel. What keeps it open: the address of the SSH session you confirm the switch through goes on intrusion prevention's never-block list (you may remove it later), and while a tunnel to the panel is open, the addresses it comes from are not blocked on SSH. Firewall changes that would keep a tunnel's address from SSH are refused. From the server's console, sudo cairn panel-listen all, sudo cairn-helper firewall ssh-open and sudo cairn guard unban --all always work.",
     "neverBlocked": "Never blocked for the tunnel: {addresses}",
     "tunnelsNow": "SSH tunnels to the panel now come from: {addresses}",
