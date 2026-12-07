@@ -8,6 +8,8 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
 
 ## [Unreleased]
 
+## [0.3.0-beta.1] - 2026-12-07
+
 ### Added
 
 - HTTP Basic Auth in front of the panel, set by administrators under
@@ -225,6 +227,18 @@ Removed, Fixed, Security and Upgrade notes, in that order. Versions follow
   request the update makes, and never for one that carries a proxy
   header: a reverse proxy on the same host made the panel's version and
   setup state readable from anywhere without the Basic Auth password.
+
+### Upgrade notes
+
+- Intrusion prevention stays off on a server upgraded from an earlier
+  version: switch it on under Firewall › Intrusion prevention.
+- Requests without the entry address now get nginx's 404 page instead of
+  the plain-text "404 page not found": a monitoring check that looked for
+  that text needs the new answer, or the old one chosen under Settings ›
+  Security.
+- A site whose web root or app working directory is not a folder in its
+  `app/` folder can no longer be saved until that is corrected; it keeps
+  running as it is.
 
 ## [0.2.0-beta.1] - 2026-12-03
 
