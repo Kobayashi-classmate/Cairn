@@ -63,14 +63,21 @@ fail() {
 # forget_failures: the sign-in throttle forgets this machine's address. The
 # script makes every request from 127.0.0.1, and its refused API tokens and
 # wrong passwords add up there: after five the panel makes the address wait
-# (a minute, then longer), and the next section's right credentials would
-# be refused as "locked". Called where a section starts that signs in.
+# (a minute, then longer), and a later section's right credentials would be
+# refused as "locked". A sign-in that works clears the count, so this signs
+# in once in a session of its own and out again; it has to run while the
+# address is not yet made to wait, so it is called before each stretch of
+# the script that adds failures. (Not through the database: EL 9's python
+# sqlite3 cannot read its STRICT tables.)
 forget_failures() {
-	runuser -u cairn -- python3 -I -c '
-import sqlite3
-db = sqlite3.connect("/var/lib/cairn/cairn.db", timeout=30)
-db.execute("DELETE FROM login_failures WHERE key IN (?, ?)", ("ip:127.0.0.1", "ip:::/64"))
-db.commit()' || fail "forgetting the failures counted for 127.0.0.1"
+	local jar0=$jar
+	jar=/root/jar-forget
+	rm -f "$jar" "$jar.key"
+	req -X POST "$base/api/v1/auth/login" -d "{\"username\":\"admin\",\"password\":\"$pw\"}" | keep_key | grep_q '"username":"admin"' ||
+		{ jar=$jar0; fail "the sign-in that clears the failures counted for 127.0.0.1"; }
+	req -o /dev/null -X POST "$base/api/v1/auth/logout" || true
+	jar=$jar0
+	rm -f /root/jar-forget /root/jar-forget.key
 }
 # Intrusion prevention's table: guard_table waits up to that many seconds
 # for it to be loaded (something may have flushed the ruleset just
@@ -657,6 +664,8 @@ set_unentered() {
 	[ "$(api -o /root/un.out -w '%{http_code}' -X PUT "$base/api/v1/settings/security" -d "{\"values\":{\"security.unentered_response\":$1}}")" = 200 ] ||
 		fail "setting the answer without the entry to $1: $(cat /root/un.out)"
 }
+# The loop below sends a refused API token once per style.
+forget_failures
 asks="GET / HTTP/1.1\r\nHost: x\r\n\r\n|HEAD /login HTTP/1.1\r\nHost: x\r\n\r\n|POST /api/v1/auth/login HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}|GET /api/v1/system/overview HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer vm-not-a-token\r\n\r\n|GET /assets/index.js HTTP/1.1\r\nHost: x\r\n\r\n"
 IFS='|' read -r -a asks <<<"$asks"
 for style in nginx plain close; do
