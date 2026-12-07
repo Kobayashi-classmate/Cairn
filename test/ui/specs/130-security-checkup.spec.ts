@@ -17,14 +17,19 @@
 // need the administrator of this run to have two-step verification as
 // well, or every other spec would be locked out; the Go tests
 // (internal/modules TestSecondFactorRequirement) and the page's unit tests
-// (auth/secondFactor.test.ts) cover it. Everything is put back.
+// (auth/secondFactor.test.ts) cover it. Everything is put back. The
+// pages are looked at in English: admin's account language is set for
+// this file and put back after it (accountLocale), the test user's is set
+// when it is made.
 import { expect, test } from '@playwright/test'
-import { ApiSession, freshTotp, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
+import { ApiSession, accountLocale, freshTotp, prefer, shot, signIn, stepUpIfAsked, t, watchErrors, type Lang } from '../lib/panel'
 
 const lang: Lang = 'en'
 const USER = { username: 'uiacc-2fa', password: 'ui-acc-password-2fa' }
 const REQUIRE = 'security.require_2fa'
 const GRACE = 'security.require_2fa_grace_days'
+
+accountLocale(lang)
 
 async function removeUser(s: ApiSession) {
   const users = (await s.call('GET', '/users')).body.users as { id: number; username: string }[]
@@ -108,6 +113,10 @@ test('two-step verification required: a standing banner with the days left, the 
   await s.elevate()
   const created = await s.call('POST', '/users', { ...USER, role: 'operator' })
   expect(created.status, JSON.stringify(created.body)).toBe(201)
+  // The new account starts in the panel's default language.
+  const u0 = await ApiSession.open(USER)
+  expect((await u0.call('PUT', '/me/locale', { locale: lang })).status).toBeLessThan(300)
+  await u0.close()
   await policy(s, { [REQUIRE]: 'all', [GRACE]: 7 })
   await s.close()
 

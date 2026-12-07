@@ -234,8 +234,12 @@ test('step-up switch (settings › Security, sessions group): off needs a recent
   const again = await ApiSession.open()
   expect((await again.call('DELETE', '/users/999999')).body?.error?.code).toBe('auth.step_up_required')
   await again.close()
-  // The General page no longer has the switch.
-  await open(page, '/settings/panel')
+  // The General page no longer has the switch (this page is still signed in:
+  // the sign-in page would lead straight to the overview).
+  await page.goto('/settings/panel')
+  await expect(page.getByRole('heading', { level: 1, name: t(lang, 'settings.title') })).toBeVisible()
+  // Its cards have loaded (one of the last ones).
+  await expect(page.locator('[data-panel-listen] [data-listen-scope]')).toBeVisible()
   await expect(page.getByRole('switch', { name: t(lang, 'settings.stepUp.title') })).toHaveCount(0)
   expect(errors).toEqual([])
 })

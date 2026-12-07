@@ -10,11 +10,16 @@
 // that did not come through the tunnel, the button on one that did; the
 // card in local scope; the firewall page's note in local scope; the TLS
 // version of this connection on the security page, and the warning that
-// choosing TLS 1.3 cuts off a browser on TLS 1.2. Nothing is saved.
+// choosing TLS 1.3 cuts off a browser on TLS 1.2. Nothing is saved. The
+// tunnel address carries the secret entry path: masked until asked for.
+// The pages are looked at in English (admin's account language is set
+// for this file and put back after it).
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { ENTRY, prefer, shot, signIn, t, watchErrors, type Lang } from '../lib/panel'
+import { ENTRY, accountLocale, api, prefer, shot, signIn, t, watchErrors, type Lang } from '../lib/panel'
 
 const lang: Lang = 'en'
+
+accountLocale(lang)
 
 // rewrite answers GET path with the server's answer changed by edit.
 async function rewrite(page: Page, path: string, edit: (body: any) => void) {
@@ -40,11 +45,24 @@ test('listen on this machine only: the instructions, and the switch only once th
   await expect(card.getByRole('heading', { name: t(lang, 'settings.panelListen.title'), exact: true })).toBeVisible()
   await expect(card.locator('[data-listen-scope]')).toHaveText(t(lang, 'settings.panelListen.scopeAll'))
   const url = new URL(page.url())
-  const port = Number(url.port || 443)
+  // The panel's own port, which the command and the address name: in this
+  // harness the browser reaches it through a forwarded port of its own.
+  const listen = await api<{ port: number }>(page, 'GET', '/settings/panel-listen')
+  expect(listen.status).toBe(200)
+  const port = listen.body.port
   const host = url.hostname.replace(/^\[(.*)\]$/, '$1')
   const server = /^(localhost|127(\.\d+){3}|::1)$/.test(host) ? 'SERVER' : host.replace(/\./g, '\\.')
   await expect(card.locator('[data-listen-command]')).toHaveText(new RegExp(`^ssh -N -L ${port}:127\\.0\\.0\\.1:${port}( -p \\d+)? USER@${server}$`))
-  await expect(card.locator('[data-listen-address]')).toHaveText(`https://localhost:${port}/${ENTRY}`)
+  const address = card.locator('[data-listen-address]')
+  if (ENTRY) {
+    // Masked like the entry card's address, until asked for.
+    await expect(address).toContainText(`https://localhost:${port}/••••`)
+    await expect(address).not.toContainText(ENTRY)
+    const toggle = card.getByRole('button', { name: t(lang, 'settings.panelListen.showAddress'), exact: true })
+    await toggle.click()
+    await expect(card.getByRole('button', { name: t(lang, 'settings.panelListen.hideAddress'), exact: true })).toHaveAttribute('aria-pressed', 'true')
+  }
+  await expect(address).toHaveText(`https://localhost:${port}/${ENTRY}`)
   const button = card.locator('[data-listen-switch]')
   await expect(button).toBeDisabled()
   await card.locator('[data-listen-ready]').click()

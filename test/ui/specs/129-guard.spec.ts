@@ -62,11 +62,25 @@ async function rowAction(page: Page, row: Locator, more: string, action: string)
   await page.getByRole('menuitem', { name: action, exact: true }).click()
 }
 
-async function confirmDialog(page: Page, title: string, button: string) {
+// After a submit: re-authenticates when the panel asks for it. With the
+// toast the action ends with (done), it waits for whichever comes first
+// rather than for a question that may not come: the toast is gone after
+// three seconds.
+async function stepUpOr(page: Page, done?: Locator) {
+  if (!done) {
+    await stepUpIfAsked(page, lang, { withinMs: 4000 })
+    return
+  }
+  const dialog = page.getByRole('alertdialog', { name: t(lang, 'auth.stepUp.title') })
+  await expect(dialog.or(done).first()).toBeVisible()
+  if (await dialog.isVisible()) await stepUpIfAsked(page, lang, { withinMs: 1000 })
+}
+
+async function confirmDialog(page: Page, title: string, button: string, done?: Locator) {
   const dialog = page.getByRole('alertdialog', { name: title })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: button, exact: true }).click()
-  await stepUpIfAsked(page, lang, { withinMs: 4000 })
+  await stepUpOr(page, done)
   await expect(dialog).toBeHidden()
 }
 
@@ -96,14 +110,16 @@ test('intrusion prevention: switch, sources, never-block list, manual block', as
   const toggle = state.getByRole('switch', { name: t(lang, 'guard.switch') })
   await expect(toggle).toBeChecked()
   await toggle.click()
-  await confirmDialog(page, t(lang, 'guard.disable.title'), t(lang, 'guard.disable.submit'))
-  await expect(page.getByText(t(lang, 'guard.off'), { exact: true })).toBeVisible()
+  const turnedOff = page.getByText(t(lang, 'guard.off'), { exact: true })
+  await confirmDialog(page, t(lang, 'guard.disable.title'), t(lang, 'guard.disable.submit'), turnedOff)
+  await expect(turnedOff).toBeVisible()
   await expect(state.getByText(t(lang, 'guard.state.off'), { exact: true })).toBeVisible()
   await expect(toggle).not.toBeChecked()
   expect((await s.call('GET', '/guard')).body.enabled).toBe(false)
   await toggle.click()
-  await confirmDialog(page, t(lang, 'guard.enable.title'), t(lang, 'guard.enable.submit'))
-  await expect(page.getByText(t(lang, 'guard.on'), { exact: true })).toBeVisible()
+  const turnedOn = page.getByText(t(lang, 'guard.on'), { exact: true })
+  await confirmDialog(page, t(lang, 'guard.enable.title'), t(lang, 'guard.enable.submit'), turnedOn)
+  await expect(turnedOn).toBeVisible()
   await expect(state.getByText(t(lang, 'guard.state.running'), { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(toggle).toBeChecked()
 
@@ -153,9 +169,10 @@ test('intrusion prevention: switch, sources, never-block list, manual block', as
   let ban = page.getByRole('dialog', { name: t(lang, 'guard.ban.title') })
   await ban.getByLabel(t(lang, 'guard.ban.address'), { exact: true }).fill(BANNED)
   await ban.getByRole('button', { name: t(lang, 'guard.ban.submit'), exact: true }).click()
-  await stepUpIfAsked(page, lang, { withinMs: 4000 })
+  const blocked = page.getByText(t(lang, 'guard.ban.done', { address: BANNED }), { exact: true })
+  await stepUpOr(page, blocked)
   await expect(ban).toBeHidden()
-  await expect(page.getByText(t(lang, 'guard.ban.done', { address: BANNED }), { exact: true })).toBeVisible()
+  await expect(blocked).toBeVisible()
   const banned = rowOf(bans, BANNED)
   await expect(banned).toContainText(t(lang, 'guard.where.all'))
   await expect(banned).toContainText(t(lang, 'guard.source.manual'))
