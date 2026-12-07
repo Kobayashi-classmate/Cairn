@@ -1907,7 +1907,7 @@ out_req "$out/api/v1/settings/panel-listen" | json "d['scope'] == 'all' and d['p
 r=$(out_req -X PUT "$out/api/v1/settings/panel-listen" -d '{"scope":"local"}')
 sw=$(printf '%s' "$r" | json 'd["id"]') || fail "switching to local: $r"
 answers "$port"
-grep_q '^listen_pending = "local"' /etc/cairn/config.toml || fail "the configuration while the switch waits: $(grep listen /etc/cairn/config.toml)"
+grep_q "^listen_pending = [\"']local[\"']" /etc/cairn/config.toml || fail "the configuration while the switch waits: $(grep listen /etc/cairn/config.toml)"
 [ "$(grep -E '^[[:space:]]*listen[[:space:]]*=' /etc/cairn/config.toml)" = "$listen_line" ] || fail "the listen address changed: $(grep listen /etc/cairn/config.toml)"
 for _ in $(seq 30); do [ "$(panel_from 10.99.0.2)" != 000 ] && break; sleep 1; done
 [ "$(panel_from 10.99.0.2)" != 000 ] || fail "the panel from outside while the switch waits"
@@ -1963,12 +1963,12 @@ tun_req /api/v1/settings/panel-listen/confirm -X POST -H 'X-Forwarded-For: 203.0
 r=$(tun_req /api/v1/settings/panel-listen/confirm -X POST -d "{\"id\":\"$sw2\"}")
 [ "$r" = '{}' ] || fail "confirming through the tunnel: $r"
 for _ in $(seq 60); do
-	grep_q '^listen_scope = "local"' /etc/cairn/config.toml && ! grep_q '^listen_pending' /etc/cairn/config.toml &&
+	grep_q "^listen_scope = [\"']local[\"']" /etc/cairn/config.toml && ! grep_q '^listen_pending' /etc/cairn/config.toml &&
 		! ss -Htln | awk '{print $4}' | grep -v -E '^(127\.0\.0\.1|\[::1\]):' | grep_q ":$port\$" && break
 	sleep 1
 done
 answers "$port"
-grep_q '^listen_scope = "local"' /etc/cairn/config.toml || fail "the configuration after the confirmation: $(grep listen /etc/cairn/config.toml)"
+grep_q "^listen_scope = [\"']local[\"']" /etc/cairn/config.toml || fail "the configuration after the confirmation: $(grep listen /etc/cairn/config.toml)"
 [ "$(grep -E '^[[:space:]]*listen[[:space:]]*=' /etc/cairn/config.toml)" = "$listen_line" ] || fail "the listen address changed: $(grep listen /etc/cairn/config.toml)"
 lsn=$(ss -Htln | awk '{print $4}' | grep ":$port\$" | sort | tr '\n' ' ')
 case "$lsn" in "127.0.0.1:$port [::1]:$port " | "127.0.0.1:$port ") ;; *) fail "listening on $lsn" ;; esac
