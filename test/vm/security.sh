@@ -669,7 +669,12 @@ rm -f /root/un.out
 curl -s -m 10 -o /root/un.out "http://127.0.0.1:$port/" || rc=$?
 [ "$rc" = 52 ] && [ ! -s /root/un.out ] || fail "plain HTTP to the panel's port: rc $rc, $(head -c 200 /root/un.out)"
 san=$(timeout 30 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName 2>/dev/null | tr -d ' ' | tail -n +2)
-[ "$san" = "DNS:$(hostname | tr '[:upper:]' '[:lower:]')" ] || fail "the self-signed certificate's names: '$san' (host $(hostname))"
+# Only the name the certificate was made for, here the host name. A host
+# called localhost (some cloud images) is the one name that also covers the
+# loopback addresses: it is the address of a panel reached through a tunnel.
+want="DNS:$(hostname | tr '[:upper:]' '[:lower:]')"
+[ "$want" != DNS:localhost ] || want="DNS:localhost,IPAddress:127.0.0.1,IPAddress:0:0:0:0:0:0:0:1"
+[ "$san" = "$want" ] || fail "the self-signed certificate's names: '$san', want '$want' (host $(hostname))"
 rm -f /root/un.out /root/un.h
 step "the answer without the entry: nginx's 404 byte for byte by default (GET, HEAD, POST, an invalid token, an asset), Go's 404 text byte for byte with plain (HEAD the head alone), nothing with close (HTTP/2 reset), each at once without a restart, back to the default; the panel past the entry keeps its headers; plain HTTP to the port closed without a byte; the self-signed certificate covers the host name alone ($san)"
 
