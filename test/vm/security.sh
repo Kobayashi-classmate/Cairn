@@ -53,8 +53,27 @@ fail() {
 		printf -- '--- recent AVC denials:\n%s\n' "${d:-(none)}" >&2
 	fi
 	tail -30 /root/install.log >&2 2>/dev/null || true
-	journalctl -u cairn-web -u cairn-helper -u 'cairn-fw-*' -u 'cairn-ssh-*' -u cairn-pkg --no-pager -n 80 >&2 || true
+	journalctl -u cairn-web -u cairn-helper -u 'cairn-fw-*' -u 'cairn-ssh-*' -u cairn-pkg -u cairn-guard -u cairn-guard-follow --no-pager -n 80 >&2 || true
 	exit 1
+}
+# Intrusion prevention's table: guard_table waits up to that many seconds
+# for it to be loaded (something may have flushed the ruleset just
+# before); guard_reloaded waits a few seconds for the daemon to say it
+# loaded its configuration, and with it the table, again since a time
+# (asked to: its own check of the table says something else).
+guard_table() { # seconds
+	for _ in $(seq "$1"); do
+		nft -t list table inet cairn_guard >/dev/null 2>&1 && return 0
+		sleep 1
+	done
+	nft -t list table inet cairn_guard >/dev/null 2>&1
+}
+guard_reloaded() { # since (seconds since the epoch)
+	for _ in $(seq 5); do
+		journalctl -u cairn-guard.service --since "@$1" --no-pager 2>/dev/null | grep_q 'configuration loaded' && return 0
+		sleep 1
+	done
+	return 1
 }
 # What a section must put back should the script stop half-way through it
 # (tester's key, which host.sh logs in with; sshd's ports; files made
@@ -112,10 +131,18 @@ case "$backend" in
 		nft list table inet cairn | grep_q "tcp dport { 80, 443 } accept" || fail "nftables: web ports"
 		nft list table inet cairn | grep_q "tcp dport $port accept" || fail "nftables: panel port"
 		[ "$(systemctl is-enabled cairn-firewall.service)" = enabled ] || fail "cairn-firewall.service not enabled"
-		# nftables.service flushes every table; ours follows it.
+		# nftables.service flushes every table; ours follows it, and
+		# intrusion prevention (on since the install) loads its own again
+		# at once through cairn-guard-follow.service, not only at its
+		# next check of the table (every 10 s).
+		guard_table 40 || fail "the guard's table is not loaded after the install"
+		t0=$(date +%s)
 		systemctl restart nftables.service
 		sleep 1
 		nft list table inet cairn >/dev/null 2>&1 || fail "the table did not come back after nftables restarted"
+		guard_table 3 || fail "the guard's table did not come back within 3 s after nftables restarted: $(systemctl status cairn-guard-follow.service --no-pager 2>&1 | tail -5)"
+		guard_reloaded "$t0" || fail "the guard was not asked to reload after nftables restarted"
+		[ "$(systemctl is-active cairn-guard-follow.service)" = active ] || fail "cairn-guard-follow.service: $(systemctl is-active cairn-guard-follow.service)"
 		;;
 	ufw)
 		ufw status | grep_q "Status: active" || fail "ufw not active"
@@ -276,7 +303,14 @@ urlq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv
 # the journal a group for its unit. A manual ban of a documentation
 # address shows in the status and is audited; the unban lifts it. (The
 # daemon itself, real attacks and the exemption are test/vm/guard.sh's.)
-g=$(api "$base/api/v1/guard")
+# Polled: whatever flushed the ruleset last (the install's firewall, the
+# restart of nftables.service above, a distribution's own firewall
+# service), the daemon has its table back within its 10 s check.
+for _ in $(seq 40); do
+	g=$(api "$base/api/v1/guard")
+	printf '%s\n' "$g" | json 'd["configured"] and d["enabled"] and d["running"] and d["daemon"]["table"]' | grep_q True && break
+	sleep 1
+done
 printf '%s\n' "$g" | json 'd["configured"] and d["enabled"] and d["running"] and d["daemon"]["table"]' | grep_q True ||
 	fail "intrusion prevention after the install: $g"
 nft list table inet cairn_guard >/dev/null 2>&1 || fail "the guard's table is not loaded"
@@ -556,8 +590,9 @@ step "entry probes: 25 wrong paths in ${spent}s wrote $n line(s) of the client's
 # next request on without a restart: nginx's 404 by default, byte for byte
 # but the date (HTTP/1.1, the connection closed after it), the same over
 # HTTP/2 (curl's default) with the names in lower case; "plain" Go's own
-# 404 text; "close" nothing (HTTP/1.1 closed, HTTP/2 reset). Past the
-# entry the panel keeps its headers. Plain HTTP to the panel's port is
+# 404 text, byte for byte too (HEAD: the head alone); "close" nothing
+# (HTTP/1.1 closed, HTTP/2 reset). Past the entry the panel keeps its
+# headers. Plain HTTP to the panel's port is
 # closed without a byte, and the self-signed certificate of this fresh
 # install covers the host name alone (no localhost, no loopback address).
 # unentered STYLE REQUEST: the panel's answer to REQUEST (\r\n written
@@ -590,12 +625,15 @@ page = (b"<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n"
         b"<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n")
 head = (b"HTTP/1.1 404 Not Found\r\nServer: nginx\r\nDate: *\r\nContent-Type: text/html\r\n"
         b"Content-Length: 146\r\nConnection: close\r\n\r\n")
-want = {"nginx": head + (b"" if req.startswith("HEAD ") else page), "close": b""}.get(style)
-if style == "plain":
-    good = out.startswith(b"HTTP/1.1 404 Not Found\r\n") and out.endswith(b"\r\n\r\n404 page not found\n") and b"Server:" not in out
-else:
-    good = out == want
-print("ok" if good else repr(out))
+# Go writes the plain answer: its headers in its own order, Content-Length
+# also for HEAD (the head of the GET answer, as with nginx), "Connection:
+# close" because the request asked (internal/entry/unentered_test.go,
+# TestUnenteredOverHTTP1, pins the same bytes).
+plain = (b"HTTP/1.1 404 Not Found\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\n"
+         b"Date: *\r\nContent-Length: 19\r\nConnection: close\r\n\r\n")
+head_only = req.startswith("HEAD ")
+want = {"nginx": head + (b"" if head_only else page), "plain": plain + (b"" if head_only else b"404 page not found\n"), "close": b""}[style]
+print("ok" if out == want else repr(out))
 ' "$1" "$2" "$port"
 }
 set_unentered() {
@@ -633,7 +671,7 @@ curl -s -m 10 -o /root/un.out "http://127.0.0.1:$port/" || rc=$?
 san=$(timeout 30 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName 2>/dev/null | tr -d ' ' | tail -n +2)
 [ "$san" = "DNS:$(hostname | tr '[:upper:]' '[:lower:]')" ] || fail "the self-signed certificate's names: '$san' (host $(hostname))"
 rm -f /root/un.out /root/un.h
-step "the answer without the entry: nginx's 404 byte for byte by default (GET, HEAD, POST, an invalid token, an asset), Go's 404 text with plain, nothing with close (HTTP/2 reset), each at once without a restart, back to the default; the panel past the entry keeps its headers; plain HTTP to the port closed without a byte; the self-signed certificate covers the host name alone ($san)"
+step "the answer without the entry: nginx's 404 byte for byte by default (GET, HEAD, POST, an invalid token, an asset), Go's 404 text byte for byte with plain (HEAD the head alone), nothing with close (HTTP/2 reset), each at once without a restart, back to the default; the panel past the entry keeps its headers; plain HTTP to the port closed without a byte; the self-signed certificate covers the host name alone ($san)"
 
 # Basic Auth behind the entry: turned on through the API with a step-up
 # (the helper writes the user name and an argon2id hash, never the
@@ -744,9 +782,18 @@ rm -f /root/basic.h /root/basic.out /root/basic-jar /root/basic-entry-jar /root/
 step "Basic Auth: on with a step-up (a hash in the configuration, never the password; the answer's __Host- cookie, HttpOnly, Secure, SameSite=Lax, 12 h); past the entry /, /login and the API asked (401 with a realm that names nothing), without the entry's cookie still the 404 and no WWW-Authenticate; a wrong password asked again and logged for fail2ban, the right one passes with a cookie; an API token passes with and without the entry's cookie; the health check's entry and metadata over the loopback pass, nothing else there; cairn basic-auth and panel-url tell it, cairn basic-auth off turns it off (followed in ${t0}s), audited without the credentials; neither password nor hash in the journal"
 
 # Firewall: a change is kept when confirmed over a new connection, and
-# rolled back by its timer when not.
+# rolled back by its timer when not. Every time the panel applies the
+# firewall's rules, intrusion prevention is asked to load its table again
+# (what the backend starts may flush the ruleset): taken away by hand just
+# before, the table is back within seconds, and not by the daemon's own
+# check of it (which does not reload the configuration).
+guard_table 40 || fail "the guard's table is not loaded before the firewall's changes"
+nft delete table inet cairn_guard
+t0=$(date +%s)
 r=$(api -X POST "$base/api/v1/firewall/rules" -d '{"action":"allow","protocol":"tcp","ports":["8081"],"note":"vm"}')
 pending=$(printf '%s' "$r" | json 'd["pending"]["id"]') || fail "rule: $r"
+guard_table 3 || fail "the guard's table is not back within 3 s after a change of the firewall"
+guard_reloaded "$t0" || fail "the guard was not asked to load its table again after a change of the firewall: $(journalctl -u cairn-guard.service --since "@$t0" --no-pager)"
 systemctl list-timers --all | grep_q "cairn-fw-rollback-$pending" || fail "no rollback timer"
 confirm "$pending"
 rules | grep_q 8081 || fail "rule 8081 missing"
@@ -758,7 +805,7 @@ sleep 70
 api "$base/api/v1/firewall" | json 'd["pending"] is None and d["lastRollback"]["kind"] == "rule.add"' | grep_q True || fail "not rolled back: $(api "$base/api/v1/firewall")"
 ! rules | grep_q 8083 || fail "rule 8083 still there after the rollback"
 api -X POST "$base/api/v1/firewall/addresses" -d '{"address":"127.0.0.1","action":"deny"}' | grep_q firewall.self_block || fail "own address blocked"
-step "firewall: rule 8081 confirmed over a new connection; rule 8083 rolled back by its timer after 60 s; own address refused"
+step "firewall: rule 8081 confirmed over a new connection; rule 8083 rolled back by its timer after 60 s; own address refused; the guard's table, deleted by hand, back within 3 s of the change (the helper asked)"
 
 # A pending change that lost its timer (what a reboot leaves behind: the
 # timer is a transient unit, the rules are on disk) is taken over by the

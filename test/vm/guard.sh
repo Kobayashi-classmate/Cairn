@@ -51,8 +51,12 @@
 #             API with source, reason and user, notified (security.ban),
 #             not audited. The same over IPv6: the /64 is banned (another
 #             address in it too), another /64 is not
-#   keys      namespace C offers five wrong keys before the right one, and
-#             five wrong ones alone: Failed publickey does not count
+#   keys      (A banned: the guard at work) namespace C offers five wrong
+#             keys before the right one (signed in, twice), and five or
+#             seven wrong ones alone in six connections (more than a ban
+#             takes; seven exceeds MaxAuthTries): C in no set, no ban.
+#             No sshd line for rejected keys is assumed (at sshd's default
+#             level there is none), only that sshd saw the connections
 #   panel     namespace D fails the panel's sign-in (through the entry
 #             path): banned from the panel's port, SSH still open to it;
 #             Basic Auth turned on, namespace Q fails it: banned the same
@@ -61,18 +65,21 @@
 #             again once the ban expired (in the history as expired); a
 #             second ban lasts twice as long. Meanwhile, with A's ban: a
 #             restart of cairn-guard, a flush by nftables.service (nftables
-#             backend: its restart, put right by the daemon's 30 s check,
-#             and its reload, passed on to the guard at once) and the table
-#             deleted by hand: the ban is back each time, its remaining
-#             time not longer than before
+#             backend: its restart, passed on by cairn-guard-follow.service,
+#             and its reload, by ReloadPropagatedFrom; back at once) and the
+#             table deleted by hand (put right by the daemon's 10 s check):
+#             the ban is back each time, its remaining time not longer than
+#             before
 #   allow     namespace F on the list never banned fails seven times
 #             unbanned; administrator G signed in from its namespace is
 #             exempt: its failed panel sign-ins do not count, its SSH
 #             failures ban it from SSH, and a ban on every port leaves it
 #             the panel's port (but not port 80)
 #   firewall  the panel's firewall switched off and on again (confirmed):
-#             A stays banned, B not; the table's ports are the SSH and
-#             panel ports the guard reports
+#             A stays banned, B not; the table, deleted by hand before
+#             each, back within 3 s (the helper has the guard reload after
+#             every apply); the table's ports are the SSH and panel ports
+#             the guard reports
 #   probes    (when the guard has a probe source) namespace I asks for
 #             wrong paths without Sec-Fetch-Site: banned from the panel's
 #             port; namespace J the same with Sec-Fetch-Site: cross-site:
@@ -505,16 +512,15 @@ sshd_lines() {
 }
 # counted ADDRESS SINCE: sshd's lines since then that count against the
 # address (the guard's rules: a failed password or keyboard-interactive
-# that is not an unknown user's, an unknown user, a user not allowed, too
-# many attempts).
+# that is not an unknown user's, an unknown user, a user not allowed;
+# "maximum authentication attempts exceeded" does not count).
 counted() {
 	sshd_lines "$2" | python3 -c '
 import re, sys
 a = re.escape(sys.argv[1])
 pats = [r"^Failed (password|keyboard-interactive(/pam)?) for (?!invalid user ).* from " + a + r" port \d+",
         r"^Invalid user .* from " + a + r" port \d+",
-        r"^User .* from " + a + r" not allowed because ",
-        r"maximum authentication attempts exceeded for .* from " + a + r" port \d+"]
+        r"^User .* from " + a + r" not allowed because "]
 print(sum(1 for l in sys.stdin if any(re.search(p, l) for p in pats)))' "$1"
 }
 # wait_counted ADDRESS SINCE N: until sshd logged N such lines.
@@ -750,7 +756,14 @@ no_errors() {
 # --- install ---------------------------------------------------------------
 section_install() {
 	local g inv mainpid
-	g=$(api "$base/api/v1/guard")
+	# Polled: something may have flushed the ruleset just before (the
+	# install's firewall, a distribution's firewall service); the daemon
+	# has its table back within its 10 s check.
+	for _ in $(seq 40); do
+		g=$(api "$base/api/v1/guard")
+		[ "$(printf '%s' "$g" | show 'd["configured"], d["enabled"], d["systemd"], d["active"], d["running"], d["daemon"]["table"]')" = "True True True True True True" ] && break
+		sleep 1
+	done
 	[ "$(printf '%s' "$g" | show 'd["configured"], d["enabled"], d["systemd"], d["active"], d["running"], d["daemon"]["table"]')" = "True True True True True True" ] ||
 		fail "intrusion prevention after the install: $g"
 	[ "$(systemctl is-enabled cairn-guard.service)" = enabled ] || fail "cairn-guard.service is $(systemctl is-enabled cairn-guard.service)"
@@ -841,16 +854,19 @@ section_ssh() {
 
 # --- keys --------------------------------------------------------------------
 section_keys() {
-	local c t i ks=() n acc
+	local c t i ks=() many=() n acc seen s
+	# The guard is at work: A is banned (section ssh, or now).
+	banned_a
 	ns_up c
 	c=$(addr c)
 	rm -rf "$work/keys"
 	mkdir -p "$work/keys"
-	for i in 1 2 3 4 5 right; do ssh-keygen -q -t ed25519 -N '' -C "guard-vm-$i" -f "$work/keys/$i" || fail "ssh-keygen"; done
+	for i in 1 2 3 4 5 6 7 right; do ssh-keygen -q -t ed25519 -N '' -C "guard-vm-$i" -f "$work/keys/$i" || fail "ssh-keygen"; done
 	install -d -m 700 -o "$kuser" -g "$kuser" "/home/$kuser/.ssh"
 	install -m 600 -o "$kuser" -g "$kuser" "$work/keys/right.pub" "/home/$kuser/.ssh/authorized_keys"
 	if command -v restorecon >/dev/null; then restorecon -R "/home/$kuser/.ssh"; fi
 	for i in 1 2 3 4 5; do ks+=(-i "$work/keys/$i"); done
+	for i in 1 2 3 4 5 6 7; do many+=(-i "$work/keys/$i"); done
 	# keys ARGS...: kuser's sign-in from C offering the keys in this order.
 	keys() {
 		env -u SSH_AUTH_SOCK timeout -k 5 120 ip netns exec cg3-c ssh -n -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes \
@@ -858,25 +874,35 @@ section_keys() {
 			-o PreferredAuthentications=publickey -o BindAddress="$c" "$@" -p "$sshport" "$kuser@$(host_of c)" true </dev/null
 	}
 	t=$(date +%s)
-	# Five wrong keys and the right one: sshd allows six attempts.
+	# Five wrong keys and the right one (sshd allows six attempts): a
+	# sign-in each time.
 	keys "${ks[@]}" -i "$work/keys/right" || fail "five wrong keys, then the right one: no sign-in"
 	keys "${ks[@]}" -i "$work/keys/right" || fail "five wrong keys, then the right one, again: no sign-in"
-	! keys "${ks[@]}" 2>/dev/null || fail "five wrong keys signed in"
 	for _ in $(seq 30); do
 		acc=$(sshd_lines "$t" | grep -cE "^Accepted publickey for $kuser from $c port" || true)
 		[ "$acc" -ge 2 ] && break
 		sleep 1
 	done
 	[ "$acc" -ge 2 ] || fail "sshd logged $acc key sign-ins from C, want 2"
-	# sshd logs a failed key at its default level once half the attempts
-	# are used up: the later keys of each connection.
-	n=$(sshd_lines "$t" | grep -cE "^Failed publickey for $kuser from $c port" || true)
-	[ "$n" -ge 1 ] || fail "no Failed publickey line from C: $(sshd_lines "$t" | grep -F "$c" | tail -10)"
+	# Wrong keys alone, more connections than it takes to be banned (5 in
+	# 10 minutes): five keys, and seven, more than MaxAuthTries (6), which
+	# may end the connection with "maximum authentication attempts
+	# exceeded", a line the guard does not count. Which lines sshd writes
+	# for rejected keys is sshd's business (at its default level none, the
+	# runs showed): only that it saw C is checked.
+	for _ in 1 2 3; do ! keys "${ks[@]}" 2>/dev/null || fail "five wrong keys signed in"; done
+	for _ in 1 2 3; do ! keys "${many[@]}" 2>/dev/null || fail "seven wrong keys signed in"; done
+	# Connections: the ports sshd named with C's address, whatever the line.
+	seen=$(sshd_lines "$t" | grep -oE "${c//./\\.} port [0-9]+" | sort -u | wc -l)
+	[ "$seen" -ge 8 ] || fail "sshd named $seen connections from C, want 8: $(sshd_lines "$t" | grep -F "$c" | tail -10)"
+	n=$(sshd_lines "$t" | grep -cE "maximum authentication attempts exceeded for .* from $c port" || true)
 	[ "$(counted "$c" "$t")" = 0 ] || fail "lines that count from C: $(sshd_lines "$t" | grep -F "$c")"
 	sleep "$grace"
-	! in_set ssh4 "$c" || fail "C banned for its keys"
+	for s in ssh4 panel4 all4; do ! in_set "$s" "$c" || fail "C is in $s after its keys: $(gstat 'ban(a[0])' "$c/32")"; done
+	[ "$(gstat 'bool(ban(a[0]))' "$c/32")" = False ] || fail "the guard reports a ban of C: $(gstat 'ban(a[0])' "$c/32")"
+	in_set ssh4 "$(addr a)" || fail "A's ban is gone: the guard is not at work"
 	expect c "$sshport" SSH- "C after its keys"
-	step "keys from C ($c): three connections offering five wrong keys (twice followed by the right one, a sign-in each): $n Failed publickey lines at sshd's level, none that counts, no ban"
+	step "keys from C ($c): two sign-ins after five wrong keys, six connections with five or seven wrong keys alone ($n maximum-attempts lines, not counted; sshd saw $seen connections): in no set, no ban; A still banned"
 }
 
 # --- panel -------------------------------------------------------------------
@@ -958,21 +984,24 @@ section_expiry() {
 	backend=$(api "$base/api/v1/firewall" | json 'd["backend"] if d["enabled"] else "off"')
 	if [ "$backend" = nftables ]; then
 		# nftables.service flushes every table when it starts or reloads.
-		# Its restart is not passed on: the daemon's check puts the table
-		# back within its 30 s. Its reload is passed on, at once.
+		# Its restart reaches the guard through cairn-guard-follow.service
+		# (wanted by nftables.service, restarted with it), its reload
+		# through ReloadPropagatedFrom: the table is back at once either
+		# way, not only at the daemon's next check (every 10 s).
 		t1=$(date +%s)
 		systemctl restart nftables.service || fail "restarting nftables.service"
-		table_with ssh4 "$a" 45 || fail "A's ban not back 45 s after a restart of nftables.service"
+		table_with ssh4 "$a" 5 || fail "A's ban not back 5 s after a restart of nftables.service (cairn-guard-follow.service: $(systemctl is-active cairn-guard-follow.service))"
 		t2=$(date +%s)
 		systemctl reload nftables.service || fail "reloading nftables.service"
-		table_with ssh4 "$a" 10 || fail "A's ban not back 10 s after a reload of nftables.service (ReloadPropagatedFrom)"
-		step "nftables.service restarted (flushing everything): the table back with A in $((t2 - t1))s; reloaded: back within 10s"
+		table_with ssh4 "$a" 5 || fail "A's ban not back 5 s after a reload of nftables.service (ReloadPropagatedFrom)"
+		step "nftables.service restarted (flushing everything): the table back with A in $((t2 - t1))s (cairn-guard-follow.service); reloaded: back within 5s"
 	else
 		step "nftables.service's restart and reload: the firewall's backend is $backend, nftables.service has no rules to load"
 	fi
 	t1=$(date +%s)
+	# Nothing tells the daemon of this: its check (every 10 s) does.
 	nft delete table inet cairn_guard || fail "nft delete table"
-	table_with ssh4 "$a" 45 || fail "A's ban not back 45 s after the table was deleted"
+	table_with ssh4 "$a" 20 || fail "A's ban not back 20 s after the table was deleted"
 	t2=$(date +%s)
 	expect a "$sshport" blocked "A after the table was deleted"
 	step "the table deleted by hand: back with A's ban after $((t2 - t1))s"
@@ -1083,11 +1112,19 @@ section_firewall() {
 		expect a "$port" open "$1"
 		expect b "$sshport" SSH- "$1"
 	}
+	# Every time the panel applies or removes the firewall's rules it has
+	# the guard load its table again (what the backend starts may flush
+	# the ruleset): taken away by hand before each, the table is back
+	# within seconds of the job's end.
+	nft delete table inet cairn_guard || fail "nft delete table"
 	follow POST /api/v1/firewall/disable
 	touch "$work/firewall-off"
+	table_with ssh4 "$a" 3 || fail "the guard's table not back 3 s after the firewall was switched off"
 	api "$base/api/v1/firewall" | json 'not d["enabled"]' | grep_q True || fail "the firewall is still on"
 	bans_hold "the firewall off ($backend)"
+	nft delete table inet cairn_guard || fail "nft delete table"
 	follow POST /api/v1/firewall/enable
+	table_with ssh4 "$a" 3 || fail "the guard's table not back 3 s after the firewall was switched on"
 	id=$(api "$base/api/v1/jobs/$job" | json 'd["job"]["params"]["pending"]') || fail "switching on left nothing to confirm: $(api "$base/api/v1/jobs/$job")"
 	confirm "$id" || fail "the firewall on again: not confirmed"
 	rm -f "$work/firewall-off"
