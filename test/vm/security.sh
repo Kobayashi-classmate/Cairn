@@ -54,7 +54,23 @@ fail() {
 	fi
 	tail -30 /root/install.log >&2 2>/dev/null || true
 	journalctl -u cairn-web -u cairn-helper -u 'cairn-fw-*' -u 'cairn-ssh-*' -u cairn-pkg -u cairn-guard -u cairn-guard-follow --no-pager -n 80 >&2 || true
+	# Why sign-ins were refused of late (reason=locked: the address was
+	# made to wait after too many failures).
+	echo "--- failed sign-ins, the last 20:" >&2
+	journalctl -u cairn-web --no-pager -o cat 2>/dev/null | grep -F 'msg="sign-in failed"' | tail -20 >&2 || true
 	exit 1
+}
+# forget_failures: the sign-in throttle forgets this machine's address. The
+# script makes every request from 127.0.0.1, and its refused API tokens and
+# wrong passwords add up there: after five the panel makes the address wait
+# (a minute, then longer), and the next section's right credentials would
+# be refused as "locked". Called where a section starts that signs in.
+forget_failures() {
+	runuser -u cairn -- python3 -I -c '
+import sqlite3
+db = sqlite3.connect("/var/lib/cairn/cairn.db", timeout=30)
+db.execute("DELETE FROM login_failures WHERE key IN (?, ?)", ("ip:127.0.0.1", "ip:::/64"))
+db.commit()' || fail "forgetting the failures counted for 127.0.0.1"
 }
 # Intrusion prevention's table: guard_table waits up to that many seconds
 # for it to be loaded (something may have flushed the ruleset just
@@ -678,6 +694,7 @@ want="DNS:$(hostname | tr '[:upper:]' '[:lower:]')"
 rm -f /root/un.out /root/un.h
 step "the answer without the entry: nginx's 404 byte for byte by default (GET, HEAD, POST, an invalid token, an asset), Go's 404 text byte for byte with plain (HEAD the head alone), nothing with close (HTTP/2 reset), each at once without a restart, back to the default; the panel past the entry keeps its headers; plain HTTP to the port closed without a byte; the self-signed certificate covers the host name alone ($san)"
 
+forget_failures
 # Basic Auth behind the entry: turned on through the API with a step-up
 # (the helper writes the user name and an argon2id hash, never the
 # password; the answer brings this jar its cookie). A browser past the
