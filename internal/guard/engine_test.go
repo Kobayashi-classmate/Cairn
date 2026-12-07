@@ -499,6 +499,73 @@ func TestScopeAll(t *testing.T) {
 	}
 }
 
+// Switching the guard off lifts every ban, and it does so although the
+// daemon is stopped for it and never told: what was banned before the
+// guard was last switched on is gone when it comes back.
+func TestBansFromBeforeTheSwitchAreGone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), stateFile)
+	te := newTestEngine(t, testConfig(), path)
+	ctx := context.Background()
+	te.fail("203.0.113.7", 5)
+	if _, err := te.BanManual(ctx, "203.0.113.9", Permanent); err != nil {
+		t.Fatal(err)
+	}
+	te.Flush()
+	off := te.now
+
+	// The daemon was stopped; a new one starts after the guard was
+	// switched on again a minute later.
+	cfg := testConfig()
+	cfg.EnabledSince = off.Add(time.Minute).Unix()
+	te2 := newTestEngine(t, cfg, path)
+	te2.now = off.Add(2 * time.Minute)
+	if err := te2.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := te2.bans(); len(got) != 0 || len(te2.fw.sets) != 0 {
+		t.Fatalf("bans from before the switch: %v, table %v", got, te2.fw.sets)
+	}
+	if h := te2.Status(ctx, 10).History; len(h) != 2 || h[0].EndReason != EndUnbanned {
+		t.Fatalf("history = %+v", h)
+	}
+	// What is banned from then on stays through a reload and a restart.
+	te2.now = te2.now.Add(time.Minute)
+	te2.fail("203.0.113.8", 5)
+	if err := te2.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	te2.Flush()
+	te3 := newTestEngine(t, cfg, path)
+	te3.now = te2.now.Add(time.Minute)
+	if err := te3.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := te3.bans(); !slices.Equal(got, []string{"ssh 203.0.113.8/32"}) {
+		t.Fatalf("bans made since the switch: %v", got)
+	}
+	// A configuration without the time (an older helper's) lifts nothing,
+	// and the same time again does not either.
+	old := testConfig()
+	if err := te3.SetConfig(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := te3.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := te3.bans(); len(got) != 1 {
+		t.Fatalf("bans with no time recorded, then the same time: %v", got)
+	}
+	// A clock set back after the switch changes nothing: the bans' own
+	// times are not what is compared.
+	te3.now = te3.now.Add(-24 * time.Hour)
+	if err := te3.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := te3.bans(); len(got) != 1 {
+		t.Fatalf("bans after the clock was set back: %v", got)
+	}
+}
+
 func TestSourceOff(t *testing.T) {
 	cfg := testConfig()
 	te := newTestEngine(t, cfg, "")

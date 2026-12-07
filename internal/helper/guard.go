@@ -83,6 +83,9 @@ type guardState struct {
 	Allow   []helperapi.GuardAllow  `json:"allow"`
 	// Tuning is nil until an administrator set it: the defaults.
 	Tuning *guard.Tuning `json:"tuning,omitempty"`
+	// EnabledSince is when the guard was last switched on: the daemon
+	// drops the bans made before it (guard.Config.EnabledSince).
+	EnabledSince int64 `json:"enabled_since,omitempty"`
 }
 
 // guardProxiesFile keeps the panel's trusted proxies (guard.proxies) apart
@@ -259,7 +262,7 @@ func (g *Guard) compose(ctx context.Context, st guardState) (composed, error) {
 // are never banned either.
 func (g *Guard) composeWith(ctx context.Context, st guardState, proxies []string) (composed, error) {
 	var c composed
-	c.cfg = guard.Config{Enabled: st.Enabled, Sources: map[string]guard.Source{}, Tuning: st.tuning()}
+	c.cfg = guard.Config{Enabled: st.Enabled, Sources: map[string]guard.Source{}, Tuning: st.tuning(), EnabledSince: st.EnabledSince}
 	for _, name := range guard.Sources {
 		c.cfg.Sources[name] = st.source(name)
 	}
@@ -620,6 +623,11 @@ func (g *Guard) setSettings(ctx context.Context, c helperapi.Caller, q helperapi
 		return helperapi.Empty{}, err
 	}
 	err := g.change(ctx, func(st *guardState) error {
+		if q.Enabled && !st.Enabled {
+			// Switched on: whatever was banned before it was switched
+			// off is not to come back with it.
+			st.EnabledSince = g.clock().Unix()
+		}
 		st.Enabled = q.Enabled
 		// What the request leaves out (a client from before the probe
 		// source and the tuning) stays as it was.
@@ -857,7 +865,7 @@ func (g *Guard) Setup(ctx context.Context, allow string) (done bool, added strin
 		return false, "", err
 	}
 	def := guard.Default()
-	st := guardState{Enabled: def.Enabled, Sources: def.Sources}
+	st := guardState{Enabled: def.Enabled, Sources: def.Sources, EnabledSince: g.clock().Unix()}
 	if allow != "" {
 		if a, err := netip.ParseAddr(allow); err == nil && a.Zone() == "" && !a.Unmap().IsLoopback() && !a.Unmap().IsUnspecified() {
 			a = a.Unmap()

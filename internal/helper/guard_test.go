@@ -235,6 +235,30 @@ func TestGuardSettingsSwitchTheUnit(t *testing.T) {
 	if !st.Configured || st.Enabled || st.Panel.Scope != guard.ScopeAll || st.Running || st.Active || !st.Systemd {
 		t.Errorf("status %+v", st)
 	}
+
+	// Switched on again: the configuration says since when, so that the
+	// daemon, stopped meanwhile and never told of the switch, drops what
+	// was banned before. Saving settings while on does not move the time.
+	first := cfg.EnabledSince
+	if first == 0 {
+		t.Fatal("no time recorded when the guard was first switched on")
+	}
+	later := time.Unix(first, 0).Add(time.Hour)
+	gt.now = func() time.Time { return later }
+	if _, err := gt.setSettings(ctx, guardAdmin, on); err != nil {
+		t.Fatal(err)
+	}
+	if got := gt.config(t).EnabledSince; got != later.Unix() {
+		t.Errorf("enabled_since after switching on again = %d, want %d", got, later.Unix())
+	}
+	gt.now = func() time.Time { return later.Add(time.Hour) }
+	on.SSH.MaxFailures = 7
+	if _, err := gt.setSettings(ctx, guardAdmin, on); err != nil {
+		t.Fatal(err)
+	}
+	if got := gt.config(t).EnabledSince; got != later.Unix() {
+		t.Errorf("enabled_since moved by a change of settings: %d, want %d", got, later.Unix())
+	}
 }
 
 func TestGuardSettingsValidated(t *testing.T) {
@@ -589,6 +613,9 @@ func startGuardDaemon(t *testing.T, gt *guardTest) {
 
 func TestGuardWithDaemon(t *testing.T) {
 	gt := newTestGuard(t)
+	// The daemon here keeps real time: the helper records since when the
+	// guard is on by the same clock.
+	gt.now = time.Now
 	startGuardDaemon(t, gt)
 	ctx := context.Background()
 	gt.firewallAddresses(t, helperapi.FirewallAddress{ID: "a000000000000001", Address: "198.51.100.7", Action: helperapi.FirewallAllow})

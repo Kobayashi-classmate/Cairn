@@ -66,6 +66,9 @@ type state struct {
 	Bans     []Ban              `json:"bans"`
 	History  []Record           `json:"history"`
 	Offences map[string]offence `json:"offences"`
+	// Since is the configuration's EnabledSince the bans on record belong
+	// to: a configuration with another one starts without them.
+	Since int64 `json:"since,omitempty"`
 	// Made counts the bans made in each hour (hourOf) of the last 30
 	// days.
 	Made map[int64]int `json:"made,omitempty"`

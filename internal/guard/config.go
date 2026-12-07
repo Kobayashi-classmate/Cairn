@@ -248,6 +248,12 @@ type Config struct {
 	// Tuning holds the settings beyond the sources'; a configuration
 	// written before it existed has none, which is the defaults.
 	Tuning Tuning `json:"tuning"`
+	// EnabledSince is when the guard was last switched on (Unix seconds;
+	// 0: not recorded). Switching it off lifts every ban, but the unit
+	// is stopped for that and the daemon may never hear of it: when this
+	// time is another than the one its bans on record belong to, they
+	// are from before, and end.
+	EnabledSince int64 `json:"enabled_since,omitempty"`
 }
 
 // DefaultSource is a source's settings on a new install: five failures in

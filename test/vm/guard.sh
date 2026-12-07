@@ -1219,6 +1219,11 @@ section_console() {
 	rm -f "$work/guard-off"
 	[ "$(systemctl is-enabled cairn-guard.service)" = enabled ] || fail "cairn-guard.service is not enabled again"
 	wait_in allow4 10.0.2.2 10 || fail "10.0.2.2 not in allow4 after switching on"
+	# Switching it off lifted every ban, A's and the others' from the
+	# sections before among them, although the daemon was stopped for it:
+	# none of them is back now that it is on again.
+	[ "$(gstat 'len(d["daemon"]["bans"])')" = 0 ] || fail "bans from before cairn guard off are back: $(cairn guard -lang en)"
+	! in_set ssh4 "$(addr a)" || fail "A is in ssh4 again after cairn guard off and on"
 	out=$(cairn guard unban --all -lang en) || fail "cairn guard unban --all with no bans: $out"
 	[ "$out" = "No address was banned." ] || fail "cairn guard unban --all: $out"
 	step "console: H ($h) banned on every port through the API, lifted by cairn guard unban (audited); cairn guard off stopped and disabled the unit and removed the table; switched on in the panel, back with 10.0.2.2 never banned; cairn guard unban --all with nothing banned: \"$out\""

@@ -215,6 +215,15 @@ func (e *Engine) SetConfig(ctx context.Context, cfg Config) error {
 		clear(e.exempt)
 		clear(e.exemptSSH)
 	} else {
+		// The guard was switched on anew since the bans on record were
+		// made: switching it off lifted them, whether or not the daemon
+		// was there to hear. Told by the time changing, not by comparing
+		// it with the bans' own, which a step of the clock could upset.
+		if cfg.EnabledSince != 0 && cfg.EnabledSince != e.st.Since {
+			e.end(now, EndUnbanned, func(Ban) bool { return true })
+			e.st.Since = cfg.EnabledSince
+			e.dirty = true
+		}
 		e.end(now, EndAllowed, func(b Ban) bool {
 			key, err := netip.ParsePrefix(b.Key)
 			if err != nil || within(key, e.allow) {
