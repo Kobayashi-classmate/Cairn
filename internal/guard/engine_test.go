@@ -566,6 +566,133 @@ func TestBansFromBeforeTheSwitchAreGone(t *testing.T) {
 	}
 }
 
+// The journal is read again after a restart. What did not count the first
+// time must not count the second: failures from before the guard was
+// switched on, and those of an address that was exempt when it made them.
+func TestJournalReadAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), stateFile)
+	ctx := context.Background()
+	cfg := testConfig()
+	te := newTestEngine(t, cfg, path)
+	start := te.now
+
+	// An administrator at work fails panel sign-ins: not counted.
+	if err := te.Exempt(ctx, "203.0.113.7", 30*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	te.now = start.Add(time.Minute)
+	te.panelFail("203.0.113.7", 7)
+	if got := te.bans(); len(got) != 0 {
+		t.Fatalf("an exempt address banned: %v", got)
+	}
+	te.Flush()
+
+	// The daemon restarts and reads the same lines again, two minutes on.
+	te2 := newTestEngine(t, cfg, path)
+	te2.now = start.Add(time.Minute)
+	replay := func(e *testEngine, addr string, n int) {
+		at := e.now
+		e.now = start.Add(3 * time.Minute)
+		for i := range n {
+			e.Handle(ctx, Entry{Unit: PanelUnit, UID: "998", Time: at.Add(time.Duration(i-n) * time.Second),
+				Message: `level=WARN msg="sign-in failed" remote=` + addr + ` reason=credentials user=admin`})
+		}
+	}
+	replay(te2, "203.0.113.7", 7)
+	if got := te2.bans(); len(got) != 0 {
+		t.Fatalf("read again after a restart, the exempt address's failures banned it: %v", got)
+	}
+	if s := te2.Status(ctx, 0); !slices.Equal(s.Exempt, []string{"203.0.113.7/32"}) {
+		t.Fatalf("the exemption after a restart: %v", s.Exempt)
+	}
+	if ttl := te2.fw.sets["exempt 203.0.113.7/32"]; ttl <= 0 || ttl > 30*time.Minute {
+		t.Errorf("the exemption in the table after a restart: %v", ttl)
+	}
+	// Another address's failures in the same lines do count.
+	te2.now = start.Add(time.Minute)
+	replay(te2, "203.0.113.8", 5)
+	if got := te2.bans(); !slices.Equal(got, []string{"panel 203.0.113.8/32"}) {
+		t.Fatalf("bans = %v", got)
+	}
+
+	// The exemption has run out: failures made while it held still do
+	// not count when the lines come by once more; later ones do.
+	te3 := newTestEngine(t, cfg, path)
+	te3.now = start.Add(32 * time.Minute)
+	cfg3 := cfg
+	s := cfg3.Sources[SourcePanel]
+	s.WindowSeconds = 3600
+	cfg3.Sources = map[string]Source{SourceSSH: cfg.Sources[SourceSSH], SourcePanel: s}
+	if err := te3.SetConfig(ctx, cfg3); err != nil {
+		t.Fatal(err)
+	}
+	te3.Tick(ctx)
+	for i := range 7 {
+		te3.Handle(ctx, Entry{Unit: PanelUnit, UID: "998", Time: start.Add(time.Minute + time.Duration(i)*time.Second),
+			Message: `level=WARN msg="sign-in failed" remote=203.0.113.7 reason=credentials user=admin`})
+	}
+	if got := te3.bans(); slices.Contains(got, "panel 203.0.113.7/32") {
+		t.Fatalf("failures from the time of an exemption that ran out counted: %v", got)
+	}
+	te3.panelFail("203.0.113.7", 5)
+	if got := te3.bans(); !slices.Contains(got, "panel 203.0.113.7/32") {
+		t.Fatalf("failures after the exemption ran out did not count: %v", got)
+	}
+
+	// An address taken off the list of those never banned: what it did
+	// while on it does not count, live or read again; what it does after
+	// does.
+	listed := cfg
+	listed.Allow = []string{"198.51.100.0/24"}
+	tl := newTestEngine(t, listed, filepath.Join(t.TempDir(), stateFile))
+	tl.fail("198.51.100.20", 6)
+	tl.now = tl.now.Add(time.Minute)
+	if err := tl.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	tl.Flush()
+	again := func(e *testEngine) {
+		for i := range 6 {
+			e.Handle(ctx, Entry{Unit: "ssh.service", UID: "0", Time: start.Add(time.Duration(i-6) * time.Second),
+				Message: "Failed password for root from 198.51.100.20 port 4000 ssh2"})
+		}
+	}
+	again(tl)
+	tl2 := newTestEngine(t, cfg, tl.statePath)
+	tl2.now = tl.now.Add(time.Minute)
+	again(tl2)
+	if got := append(tl.bans(), tl2.bans()...); len(got) != 0 {
+		t.Fatalf("failures from the time on the list banned once it was off it: %v", got)
+	}
+	tl2.fail("198.51.100.20", 5)
+	if got := tl2.bans(); !slices.Equal(got, []string{"ssh 198.51.100.20/32"}) {
+		t.Fatalf("failures after leaving the list: %v", got)
+	}
+
+	// Switched off and on: nothing from before counts, whoever made it.
+	on := cfg
+	on.EnabledSince = start.Add(40 * time.Minute).Unix()
+	te4 := newTestEngine(t, on, path)
+	te4.now = start.Add(41 * time.Minute)
+	if err := te4.SetConfig(ctx, on); err != nil {
+		t.Fatal(err)
+	}
+	if !te4.Since().Equal(time.Unix(on.EnabledSince, 0)) {
+		t.Errorf("the journal is read from %v, want from when the guard was switched on", te4.Since())
+	}
+	for i := range 10 {
+		te4.Handle(ctx, Entry{Unit: "ssh.service", UID: "0", Time: start.Add(39*time.Minute + time.Duration(i)*time.Second),
+			Message: "Failed password for root from 203.0.113.30 port 4000 ssh2"})
+	}
+	if got := te4.bans(); len(got) != 0 {
+		t.Fatalf("failures from before the guard was switched on banned: %v", got)
+	}
+	te4.fail("203.0.113.30", 5)
+	if got := te4.bans(); !slices.Equal(got, []string{"ssh 203.0.113.30/32"}) {
+		t.Fatalf("failures since it was switched on: %v", got)
+	}
+}
+
 func TestSourceOff(t *testing.T) {
 	cfg := testConfig()
 	te := newTestEngine(t, cfg, "")

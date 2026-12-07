@@ -69,6 +69,18 @@ type state struct {
 	// Since is the configuration's EnabledSince the bans on record belong
 	// to: a configuration with another one starts without them.
 	Since int64 `json:"since,omitempty"`
+	// Exempt and ExemptSSH keep the exemptions (the key, until when, Unix
+	// seconds), also for a while after they ran out: the journal is read
+	// again after a restart, and what an address did while it was exempt
+	// must not be counted then either.
+	Exempt    map[string]int64 `json:"exempt,omitempty"`
+	ExemptSSH map[string]int64 `json:"exempt_ssh,omitempty"`
+	// Allow is the list of addresses never banned as the last
+	// configuration had it, and Unlisted when each network that left it
+	// did (Unix seconds): what an address did while it was on the list
+	// did not count, and must not when the journal is read again.
+	Allow    []string         `json:"allow,omitempty"`
+	Unlisted map[string]int64 `json:"unlisted,omitempty"`
 	// Made counts the bans made in each hour (hourOf) of the last 30
 	// days.
 	Made map[int64]int `json:"made,omitempty"`

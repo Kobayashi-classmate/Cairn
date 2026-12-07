@@ -118,8 +118,31 @@ func NewEngine(fw Firewall, rules Rules, statePath string, log *slog.Logger) *En
 			log.Error("state not read, starting without the earlier bans", "path", statePath, "err", err)
 		}
 		e.st = st
+		keptExempt(st.Exempt, e.exempt)
+		keptExempt(st.ExemptSSH, e.exemptSSH)
 	}
 	return e
+}
+
+// keptExempt reads the exemptions a state file kept.
+func keptExempt(kept map[string]int64, into map[netip.Prefix]time.Time) {
+	for k, until := range kept {
+		if key, err := netip.ParsePrefix(k); err == nil {
+			into[key] = time.Unix(until, 0)
+		}
+	}
+}
+
+// exemptKept is the exemptions as the state file keeps them.
+func exemptKept(m map[netip.Prefix]time.Time) map[string]int64 {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]int64, len(m))
+	for key, until := range m {
+		out[key.String()] = until.Unix()
+	}
+	return out
 }
 
 func setKnown(set string) bool {
@@ -209,11 +232,13 @@ func (e *Engine) SetConfig(ctx context.Context, cfg Config) error {
 	defer e.mu.Unlock()
 	e.cfg, e.allow, e.proxies = cfg, cfg.allowed(), cfg.proxies()
 	now := e.now()
+	e.unlisted(now)
 	if !cfg.Enabled {
 		e.end(now, EndUnbanned, func(Ban) bool { return true })
 		e.tr = newTracker(trackerMax)
 		clear(e.exempt)
 		clear(e.exemptSSH)
+		e.dirty = true
 	} else {
 		// The guard was switched on anew since the bans on record were
 		// made: switching it off lifted them, whether or not the daemon
@@ -244,12 +269,58 @@ func (e *Engine) SetConfig(ctx context.Context, cfg Config) error {
 	return err
 }
 
+// unlisted notes the networks that were on the list of addresses never
+// banned in the configuration before and are not in this one, with the
+// time: Handle leaves alone what their addresses did until then. The list
+// before comes from the state, so that a change made while the daemon was
+// not running is seen too.
+func (e *Engine) unlisted(now time.Time) {
+	listed := make([]string, 0, len(e.allow))
+	for _, p := range e.allow {
+		listed = append(listed, p.String())
+	}
+	slices.Sort(listed)
+	if slices.Equal(listed, e.st.Allow) {
+		return
+	}
+	for _, was := range e.st.Allow {
+		if !slices.Contains(listed, was) {
+			if e.st.Unlisted == nil {
+				e.st.Unlisted = map[string]int64{}
+			}
+			e.st.Unlisted[was] = now.Unix()
+		}
+	}
+	for _, is := range listed {
+		delete(e.st.Unlisted, is)
+	}
+	e.st.Allow = listed
+	e.dirty = true
+}
+
+// wasListed reports whether a was on the list of addresses never banned
+// at the time at.
+func (e *Engine) wasListed(a netip.Addr, at time.Time) bool {
+	for k, until := range e.st.Unlisted {
+		if at.Unix() <= until {
+			if p, err := netip.ParsePrefix(k); err == nil && p.Contains(a) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Since is the time from which the journal has to be read for the
 // counts to be whole.
 func (e *Engine) Since() time.Time {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.now().Add(-e.cfg.maxWindow())
+	since := e.now().Add(-e.cfg.maxWindow())
+	if on := time.Unix(e.cfg.EnabledSince, 0); e.cfg.EnabledSince != 0 && on.After(since) {
+		return on
+	}
+	return since
 }
 
 func (e *Engine) banned(set string, key netip.Prefix) bool {
@@ -287,7 +358,13 @@ func (e *Engine) Handle(ctx context.Context, entry Entry) {
 	if now.Sub(ev.Time) > src.Window() {
 		return
 	}
-	if contains(e.allow, ev.Addr) {
+	// What happened before the guard was last switched on is none of its
+	// business: it was off then, and the journal read again after it
+	// comes back must not turn old failures into new bans.
+	if e.cfg.EnabledSince != 0 && ev.Time.Unix() < e.cfg.EnabledSince {
+		return
+	}
+	if contains(e.allow, ev.Addr) || e.wasListed(ev.Addr, ev.Time) {
 		return
 	}
 	// A trusted proxy forwards everyone's requests: its panel failures and
@@ -299,13 +376,16 @@ func (e *Engine) Handle(ctx context.Context, entry Entry) {
 	// panel failures and probes do not count (it reaches the panel
 	// whatever happens, see Render). Its SSH failures count as anyone's:
 	// the exemption may cover a NAT address or a /64 others share.
-	if (ev.Source == SourcePanel || ev.Source == SourceProbe) && e.exempt[key].After(now) {
+	// Judged at the entry's own time, not now: read again after a
+	// restart, what an address did while it was exempt (or before, the
+	// exemption having cleared its count) still does not count.
+	if (ev.Source == SourcePanel || ev.Source == SourceProbe) && !e.exempt[key].Before(ev.Time) {
 		return
 	}
 	// The client of an SSH tunnel to a panel that listens on this machine
 	// only reaches SSH whatever happens (ExemptSSH): its SSH failures do
 	// not count either.
-	if ev.Source == SourceSSH && e.exemptSSH[key].After(now) {
+	if ev.Source == SourceSSH && !e.exemptSSH[key].Before(ev.Time) {
 		return
 	}
 	if ev.Time.Unix() <= e.st.Offences[offenceKey(ev.Source, key.String())].LastStart {
@@ -412,14 +492,22 @@ func (e *Engine) expire(now time.Time) {
 		}
 		e.dirty = true
 	}
-	for key, until := range e.exempt {
-		if !until.After(now) {
-			delete(e.exempt, key)
+	// An exemption that ran out, and the note of a network that left the
+	// list of those never banned, are kept for as long as an entry from
+	// their time could still be counted (Handle, the journal read again).
+	keep := e.cfg.maxWindow()
+	for k, until := range e.st.Unlisted {
+		if now.Sub(time.Unix(until, 0)) > keep {
+			delete(e.st.Unlisted, k)
+			e.dirty = true
 		}
 	}
-	for key, until := range e.exemptSSH {
-		if !until.After(now) {
-			delete(e.exemptSSH, key)
+	for _, m := range []map[netip.Prefix]time.Time{e.exempt, e.exemptSSH} {
+		for key, until := range m {
+			if now.Sub(until) > keep {
+				delete(m, key)
+				e.dirty = true
+			}
 		}
 	}
 }
@@ -484,6 +572,7 @@ func (e *Engine) write() {
 		return
 	}
 	e.saved = time.Now()
+	e.st.Exempt, e.st.ExemptSSH = exemptKept(e.exempt), exemptKept(e.exemptSSH)
 	if err := saveState(e.statePath, e.st); err != nil {
 		e.log.Error("state not saved", "path", e.statePath, "err", err)
 		return
@@ -671,6 +760,8 @@ func (e *Engine) Exempt(ctx context.Context, address string, d time.Duration) er
 	e.exempt[key] = e.now().Add(d)
 	e.tr.reset(trackKey{SourcePanel, key})
 	e.tr.reset(trackKey{SourceProbe, key})
+	e.dirty = true
+	e.save()
 	return nil
 }
 
@@ -703,5 +794,7 @@ func (e *Engine) ExemptSSH(ctx context.Context, address string, d time.Duration)
 	}
 	e.exemptSSH[key] = e.now().Add(d)
 	e.tr.reset(trackKey{SourceSSH, key})
+	e.dirty = true
+	e.save()
 	return nil
 }
