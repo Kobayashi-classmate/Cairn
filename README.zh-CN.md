@@ -18,7 +18,7 @@
 > 每台服务器上的 Cairn 也是这样：各自是一个独立、完整的面板。
 
 > [!NOTE]
-> **测试版。** 0.2.0-beta.1 已作为预发布版发布。它在前两个里程碑（平台底座、建站核心）之上加入了 Docker 管理；前两个里程碑已通过全面的真机验收，Docker 已在所有支持的系统版本的虚拟机上测试过。请先在测试服务器上试用，暂不要用于生产环境，发现问题欢迎[反馈](https://github.com/Kobayashi-classmate/Cairn/issues)。
+> **测试版。** 0.3.0-beta.1 已作为预发布版发布。它在 Docker 管理和前两个里程碑（平台底座、建站核心）之上加入了入侵防御和更多加固面板的手段（Basic Auth、登录策略、安全体检、只经 SSH 隧道访问）；前两个里程碑已通过全面的真机验收，Docker 和入侵防御已在虚拟机上测试过（入侵防御在 Debian 13、Ubuntu 24.04、Rocky Linux 9 和 AlmaLinux 10 上）。请先在测试服务器上试用，暂不要用于生产环境，发现问题欢迎[反馈](https://github.com/Kobayashi-classmate/Cairn/issues)。
 
 ## 目录
 
@@ -63,7 +63,7 @@
 在一台新服务器上，用能执行 `sudo` 的用户运行：
 
 ```sh
-curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0-beta.1/install.sh | sudo sh -s -- --version 0.2.0-beta.1
+curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.3.0-beta.1/install.sh | sudo sh -s -- --version 0.3.0-beta.1
 ```
 
 测试版和候选版本都属于预发布版，所以要指定版本号。有了正式版以后，用 `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` 不加 `--version` 就会安装最新版本。

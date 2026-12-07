@@ -18,7 +18,7 @@ English | [简体中文](README.zh-CN.md)
 > Cairn works the same way: every server runs its own complete, independent panel.
 
 > [!NOTE]
-> **Beta.** Version 0.2.0-beta.1 is published as a pre-release. It adds Docker management to the first two milestones (the platform and web hosting), which have passed a full acceptance test on real machines; Docker has been tested in virtual machines of every supported release. Try it on test servers, not in production yet, and [report what you find](https://github.com/Kobayashi-classmate/Cairn/issues).
+> **Beta.** Version 0.3.0-beta.1 is published as a pre-release. It adds intrusion prevention and more ways to harden the panel (Basic Auth, sign-in policies, a security check-up, access through an SSH tunnel only) to Docker management and the first two milestones (the platform and web hosting), which have passed a full acceptance test on real machines. Docker and intrusion prevention have been tested in virtual machines (intrusion prevention on Debian 13, Ubuntu 24.04, Rocky Linux 9 and AlmaLinux 10). Try it on test servers, not in production yet, and [report what you find](https://github.com/Kobayashi-classmate/Cairn/issues).
 
 ## Contents
 
@@ -63,7 +63,7 @@ Packages are built for amd64 and arm64; the distributions above are tested in co
 On a fresh server, as a user who can use `sudo`:
 
 ```sh
-curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.2.0-beta.1/install.sh | sudo sh -s -- --version 0.2.0-beta.1
+curl -fsSL https://github.com/Kobayashi-classmate/Cairn/releases/download/v0.3.0-beta.1/install.sh | sudo sh -s -- --version 0.3.0-beta.1
 ```
 
 Beta versions and release candidates are pre-releases, so the version is named. Once a stable version is out, `https://github.com/Kobayashi-classmate/Cairn/releases/latest/download/install.sh` installs the newest one without `--version`.
