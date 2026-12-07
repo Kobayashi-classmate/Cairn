@@ -113,7 +113,10 @@ test('networks: created with a subnet, an overlap pointed out, removed', async (
   const dialog = page.getByRole('alertdialog', { name: t(lang, 'docker.networks.removeTitle', { name: NET }) })
   await dialog.getByRole('button', { name: t(lang, 'docker.networks.remove'), exact: true }).click()
   await expect(table.getByText(NET, { exact: true })).toHaveCount(0)
-  expect(((await s.call('GET', '/docker/networks')).body.networks as any[]).some((n) => n.name === NET)).toBe(false)
+  // The table follows the removal; the engine's list may take a moment longer.
+  await expect
+    .poll(async () => ((await s.call('GET', '/docker/networks')).body.networks as any[]).some((n) => n.name === NET), { timeout: 15_000 })
+    .toBe(false)
   await s.close()
   expect(errors).toEqual([])
 })
