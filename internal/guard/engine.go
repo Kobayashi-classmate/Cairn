@@ -427,13 +427,28 @@ func (e *Engine) Tick(ctx context.Context) {
 	if w := e.cfg.maxWindow(); w > 0 {
 		e.tr.sweep(now, w)
 	}
+	e.check(ctx)
+	e.write()
+}
+
+// Check is the table's part of Tick alone, which the daemon does more
+// often than the rest: a flush of the whole ruleset (nftables.service
+// stopped, nft flush ruleset by hand) leaves nothing banned until the
+// table is back. It costs one "nft -t list table" when all is well.
+func (e *Engine) Check(ctx context.Context) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.expire(e.now())
+	e.check(ctx)
+}
+
+func (e *Engine) check(ctx context.Context) {
 	if present := e.fw.Present(ctx); e.stale || present != e.cfg.Enabled {
 		e.log.Warn("the table is not what it should be, setting it right", "present", present, "enabled", e.cfg.Enabled, "stale", e.stale)
 		if err := e.apply(ctx); err != nil {
 			e.log.Error("table not set right", "err", err)
 		}
 	}
-	e.write()
 }
 
 // Flush writes the state now (the daemon stopping).

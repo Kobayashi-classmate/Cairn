@@ -774,3 +774,112 @@ func TestGuardFollowsSSHAndPanelChanges(t *testing.T) {
 		t.Errorf("status %v, configuration %v", st.SSHPorts, gt.config(t).SSHPorts)
 	}
 }
+
+// Every time the firewall's rules are applied or removed, a guard that is
+// on is asked to load its table again at once: what the backend started
+// may have flushed the whole ruleset (firewalld stops nftables.service).
+// Not while the guard is off, and its failure never fails the firewall.
+func TestGuardTableBackAfterFirewallOperations(t *testing.T) {
+	gt := newTestGuard(t)
+	// Without systemd: the firewall's rollback runs in the helper, not
+	// from a transient timer.
+	systemdRunning = func() bool { return false }
+	fakeClock(t, gt.fw)
+	ctx := context.Background()
+	ufw := gt.fw.backend(helperapi.FirewallUFW)
+	render := gt.fw.render(fwConfig{}, []int{22})
+
+	// Never set up: nobody is asked.
+	if err := ufw.apply(ctx, io.Discard, render); err != nil {
+		t.Fatal(err)
+	}
+	if err := ufw.disable(ctx, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if n := gt.reloadCount(); n != 0 {
+		t.Fatalf("%d reloads while the guard was never set up", n)
+	}
+
+	if _, err := gt.setSettings(ctx, guardAdmin, guardOn()); err != nil {
+		t.Fatal(err)
+	}
+	config, _ := os.ReadFile(gt.configPath())
+	count := gt.reloadCount()
+	want := func(what string, n int) {
+		t.Helper()
+		count += n
+		if got := gt.reloadCount(); got != count {
+			t.Fatalf("%s: %d reloads, want %d", what, got, count)
+		}
+	}
+	if err := ufw.apply(ctx, io.Discard, render); err != nil {
+		t.Fatal(err)
+	}
+	want("apply", 1)
+	if err := ufw.disable(ctx, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want("disable", 1)
+	// A failed apply may have flushed as much as one that worked.
+	fake := gt.fw.backends[helperapi.FirewallUFW].(*fakeBackend)
+	fake.fail = true
+	if err := ufw.apply(ctx, io.Discard, render); !hasCode(err, helperapi.CodeFirewallApplyFailed) {
+		t.Fatalf("the backend's error did not come through: %v", err)
+	}
+	fake.fail = false
+	want("failed apply", 1)
+
+	// Through the firewall's own operations: switched on (a change waiting
+	// for confirmation), rolled back on request (switched off again), on
+	// once more as the installer does (no wait) and off. None of them changes the guard's configuration, so the
+	// reloads are these alone.
+	p, err := gt.fw.Enable(ctx, guardAdmin, true, io.Discard)
+	if err != nil || p == nil {
+		t.Fatalf("enable: %v %v", p, err)
+	}
+	want("enable", 1)
+	if err := gt.fw.RollbackNow(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	want("rollback", 1)
+	if _, err := gt.fw.Enable(ctx, fwSetup, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want("enable at install time", 1)
+	if err := gt.fw.Disable(ctx, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want("disable", 1)
+	if after, _ := os.ReadFile(gt.configPath()); string(after) != string(config) {
+		t.Fatal("the guard's configuration changed: the counts above are not the table's alone")
+	}
+
+	// The daemon refusing is logged, never the firewall's failure.
+	call := gt.call
+	gt.call = func(context.Context, string, guard.Request) (guard.Response, error) {
+		gt.mu.Lock()
+		gt.reloads++
+		gt.mu.Unlock()
+		return guard.Response{}, &guard.Error{Code: "failed", Detail: "nft: no such file"}
+	}
+	if err := ufw.apply(ctx, io.Discard, render); err != nil {
+		t.Fatalf("the guard's failure failed the firewall: %v", err)
+	}
+	want("apply with a failing daemon", 1)
+	gt.call = call
+
+	// Switched off: nobody is asked any more.
+	off := guardOn()
+	off.Enabled = false
+	if _, err := gt.setSettings(ctx, guardAdmin, off); err != nil {
+		t.Fatal(err)
+	}
+	count = gt.reloadCount()
+	if err := ufw.apply(ctx, io.Discard, render); err != nil {
+		t.Fatal(err)
+	}
+	if err := ufw.disable(ctx, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want("guard off", 0)
+}

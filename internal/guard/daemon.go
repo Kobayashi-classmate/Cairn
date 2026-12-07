@@ -25,6 +25,12 @@ const (
 
 	stateFile    = "state.json"
 	tickInterval = 30 * time.Second
+	// checkInterval is how often the daemon makes sure its table is
+	// there: one "nft -t list table" (without the sets' elements) when it
+	// is. A flush of the whole ruleset that nothing tells the daemon of
+	// (nft flush ruleset by hand, nftables.service stopped) leaves nothing
+	// banned for at most this long.
+	checkInterval = 10 * time.Second
 )
 
 // Options are the daemon's paths; the zero value means the defaults.
@@ -106,6 +112,8 @@ func Run(ctx context.Context, o Options) error {
 	defer signal.Stop(hup)
 	tick := time.NewTicker(tickInterval)
 	defer tick.Stop()
+	check := time.NewTicker(checkInterval)
+	defer check.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -117,6 +125,8 @@ func Run(ctx context.Context, o Options) error {
 			}
 		case <-tick.C:
 			eng.Tick(ctx)
+		case <-check.C:
+			eng.Check(ctx)
 		}
 	}
 }

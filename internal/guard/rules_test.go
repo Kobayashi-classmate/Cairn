@@ -33,8 +33,12 @@ func TestMatchSSH(t *testing.T) {
 		{"Invalid user admin from 203.0.113.7 port 51234", true, true, "203.0.113.7", "invalid_user", "admin"},
 		// The connection's "Invalid user" line already counted.
 		{"Failed password for invalid user admin from 203.0.113.7 port 51234 ssh2", false, false, "", "", ""},
-		{"error: maximum authentication attempts exceeded for root from 203.0.113.7 port 51234 ssh2 [preauth]", true, true, "203.0.113.7", "max_attempts", "root"},
-		{"error: maximum authentication attempts exceeded for invalid user x from 203.0.113.7 port 51234 ssh2 [preauth]", true, true, "203.0.113.7", "max_attempts", "x"},
+		// Not counted: a client offering only keys writes nothing else at
+		// sshd's default level, and each failed password has its own line.
+		{"error: maximum authentication attempts exceeded for root from 203.0.113.7 port 51234 ssh2 [preauth]", false, false, "", "", ""},
+		{"error: maximum authentication attempts exceeded for invalid user x from 203.0.113.7 port 51234 ssh2 [preauth]", false, false, "", "", ""},
+		// What sshd wrote for an acceptable key in the VMs.
+		{"Postponed publickey for guardkey from 198.18.1.14 port 57313 ssh2 [preauth]", false, false, "", "", ""},
 		// A client with several keys fails with each before the right one.
 		{"Failed publickey for root from 203.0.113.7 port 51234 ssh2: ED25519 SHA256:abc", false, false, "", "", ""},
 		{"Failed none for root from 203.0.113.7 port 51234 ssh2", false, false, "", "", ""},

@@ -29,8 +29,9 @@ type Event struct {
 	// rules report nothing else.
 	Failure bool
 	Addr    netip.Addr
-	// Reason says what failed (password, invalid_user, max_attempts, or
-	// the panel's reason); User is the name tried, cleaned for display.
+	// Reason says what failed (password, invalid_user, not_allowed, or
+	// the panel's reason; bans made by earlier versions may say
+	// max_attempts); User is the name tried, cleaned for display.
 	Reason string
 	User   string
 	Time   time.Time
@@ -70,7 +71,6 @@ var (
 	// that is not one): sshd treats the name as invalid from here on, but
 	// writes no "Invalid user" line. What follows "because" is sshd's.
 	sshNotAllowed = regexp.MustCompile(`^User (.*) from (\S+) not allowed because .*$`)
-	sshMaxAuth    = regexp.MustCompile(`^(?:error: )?maximum authentication attempts exceeded for (?:invalid user )?(.*) from (\S+) port [0-9]+ ssh2$`)
 
 	// The panel's line as slog's TextHandler writes it: the address comes
 	// before anything the client chose, and a value that held a quote
@@ -84,6 +84,15 @@ var (
 // sshCounted are the methods whose failures count. A failed public key
 // does not: a client with several keys in its agent fails with each
 // before the right one, at every sign-in.
+//
+// Nor does sshd's "maximum authentication attempts exceeded" line, once
+// per connection that used up MaxAuthTries: it is the only line a client
+// that offers nothing but keys writes at sshd's default LogLevel (the
+// privilege-separation monitor logs a rejected key at VERBOSE), so
+// counting it would ban a legitimate user whose agent holds more wrong
+// keys than MaxAuthTries. A failed password has a line of its own every
+// time (INFO whatever the count); a failed keyboard-interactive answer
+// from the connection's MaxAuthTries/2-th such failure on.
 var sshCounted = []string{"password", "keyboard-interactive"}
 
 // Rules turns journal entries into events.
@@ -139,8 +148,6 @@ func matchSSH(msg string) (Event, bool) {
 		ev.Failure, ev.Reason, ev.User, addr = true, "invalid_user", m[1], m[2]
 	} else if m := sshNotAllowed.FindStringSubmatch(msg); m != nil {
 		ev.Failure, ev.Reason, ev.User, addr = true, "not_allowed", m[1], m[2]
-	} else if m := sshMaxAuth.FindStringSubmatch(msg); m != nil {
-		ev.Failure, ev.Reason, ev.User, addr = true, "max_attempts", m[1], m[2]
 	} else {
 		return Event{}, false
 	}

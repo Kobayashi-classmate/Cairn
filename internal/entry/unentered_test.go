@@ -155,8 +155,11 @@ var (
 func unenteredRequests() map[string]string {
 	h := "Host: panel.example\r\nUser-Agent: probe/1.0\r\nAccept: */*\r\n"
 	return map[string]string{
-		"GET /":                "GET / HTTP/1.1\r\n" + h + "\r\n",
-		"HEAD /":               "HEAD / HTTP/1.1\r\n" + h + "\r\n",
+		"GET /":  "GET / HTTP/1.1\r\n" + h + "\r\n",
+		"HEAD /": "HEAD / HTTP/1.1\r\n" + h + "\r\n",
+		// The requests of test/vm/security.sh that differ from the others.
+		"HEAD /login, short":   "HEAD /login HTTP/1.1\r\nHost: x\r\n\r\n",
+		"POST, two bytes":      "POST /api/v1/auth/login HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}",
 		"GET / HTTP/1.0":       "GET / HTTP/1.0\r\n\r\n",
 		"POST sign-in":         "POST /api/v1/auth/login HTTP/1.1\r\n" + h + "Content-Type: application/json\r\nContent-Length: 34\r\n\r\n{\"username\":\"a\",\"password\":\"b12\"}\n",
 		"long path":            "GET /" + strings.Repeat("a/", 2000) + "x?y=" + strings.Repeat("z", 500) + " HTTP/1.1\r\n" + h + "\r\n",

@@ -141,6 +141,9 @@ func (w fwForwarding) withForwarding(r fwRender) fwRender {
 }
 
 func (w fwForwarding) apply(ctx context.Context, log io.Writer, r fwRender) error {
+	// Whatever the backend did (also when it failed half-way), intrusion
+	// prevention's table must be in force again (guardTableBack).
+	defer w.f.guardTableBack(ctx)
 	if err := w.fwBackend.apply(ctx, log, w.withForwarding(r)); err != nil {
 		return err
 	}
@@ -159,6 +162,7 @@ func (w fwForwarding) current(ctx context.Context, r fwRender) bool {
 }
 
 func (w fwForwarding) disable(ctx context.Context, log io.Writer) error {
+	defer w.f.guardTableBack(ctx)
 	if err := w.fwBackend.disable(ctx, log); err != nil {
 		return err
 	}

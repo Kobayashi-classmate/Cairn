@@ -60,6 +60,9 @@ const (
 	// Sync made on the side of another change.
 	guardCallLimit = 30 * time.Second
 	guardSyncLimit = 2 * time.Minute
+	// guardTableBackLimit bounds the request that has the daemon load its
+	// table again after a firewall operation, which waits for it.
+	guardTableBackLimit = 15 * time.Second
 	// guardStatusHistory is how many ended bans a status holds when the
 	// request does not say.
 	guardStatusHistory = 200
@@ -535,6 +538,38 @@ func (f *Firewall) syncGuard(ctx context.Context) {
 	defer cancel()
 	if err := f.Guard.Sync(ctx); err != nil {
 		f.Guard.logWarn("intrusion prevention was not brought up to date with the firewall, SSH or the panel's port", "err", err)
+	}
+}
+
+// guardTableBack asks a running guard daemon to load its table again at
+// once, after the firewall's rules were applied or removed. Cairn's own
+// backends leave other tables alone, but what they start may not:
+// starting firewalld stops nftables.service (the units conflict), whose
+// stop flushes the whole ruleset, and a distribution's firewall may do
+// the same in ways Cairn does not see. The daemon puts a missing table
+// back by itself, but only at its next check; until then nothing is
+// banned. Unlike Sync this does not wait for a change of the
+// configuration: the daemon loads the table anew (the bans with the time
+// they have left) whether it was gone or not. Skipped while the guard is
+// off; a failure is logged and never fails the firewall's operation.
+func (f *Firewall) guardTableBack(ctx context.Context) {
+	if f == nil || f.Guard == nil {
+		return
+	}
+	g := f.Guard
+	on, err := g.enabled()
+	if err != nil {
+		g.logWarn("reading the intrusion prevention settings failed", "err", err)
+		return
+	}
+	if !on {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), guardTableBackLimit)
+	defer cancel()
+	// A daemon that is not running loads its table when it starts.
+	if _, err := g.callDaemon(ctx, guard.Request{Op: guard.OpReload}); err != nil && !notReached(err) {
+		g.logWarn("intrusion prevention did not load its table again after a change of the firewall", "err", err)
 	}
 }
 

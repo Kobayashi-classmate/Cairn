@@ -74,6 +74,16 @@ contents:
     dst: /usr/lib/systemd/system/cairn-guard.service
     file_info:
       mode: 0644
+  # Has the guard load its table again after nftables.service started or
+  # restarted (which flushes every table). Wanted by nftables.service from
+  # the package itself; it does nothing while the guard is not running.
+  - src: packaging/systemd/cairn-guard-follow.service
+    dst: /usr/lib/systemd/system/cairn-guard-follow.service
+    file_info:
+      mode: 0644
+  - src: /usr/lib/systemd/system/cairn-guard-follow.service
+    dst: /usr/lib/systemd/system/nftables.service.wants/cairn-guard-follow.service
+    type: symlink
   # Wanted by multi-user.target from the package itself: it runs at every
   # boot without "systemctl enable", also after an upgrade from a version
   # that did not have it.

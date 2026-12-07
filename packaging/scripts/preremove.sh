@@ -48,6 +48,7 @@ case "$1" in
 			# Intrusion prevention runs the helper binary, which is going
 			# away; stopping it deletes its table and lifts every ban.
 			systemctl disable --now cairn-guard.service >/dev/null 2>&1 || true
+			systemctl stop cairn-guard-follow.service >/dev/null 2>&1 || true
 		fi
 		;;
 esac

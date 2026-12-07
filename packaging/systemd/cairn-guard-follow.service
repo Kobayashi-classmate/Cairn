@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Has intrusion prevention (cairn-guard.service) load its nftables table
+# again after nftables.service started or restarted, whose start flushes
+# every table (the stop before a restart too). cairn-guard.service itself
+# cannot follow those: PartOf= would stop it with nftables.service as well
+# (firewalld stops that one when it takes over), and ReloadPropagatedFrom=
+# passes on reloads only. This unit is the part that may stop: the package
+# links it into nftables.service.wants, so every start or restart of
+# nftables.service starts it, after the rules are loaded; it stops with
+# nftables.service (PartOf=) and is restarted with it. It asks the guard
+# to reload, and does nothing when the guard is not running.
+# A stop of nftables.service, or "nft flush ruleset" by hand, reaches no
+# unit: the daemon checks its table every 10 seconds and puts it back.
+[Unit]
+Description=Cairn intrusion prevention: load its table again after nftables.service
+Documentation=https://github.com/Kobayashi-classmate/Cairn
+After=nftables.service cairn-guard.service
+PartOf=nftables.service
+ConditionPathExists=/etc/cairn-guard/config.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/bin/systemctl --no-block try-reload-or-restart cairn-guard.service
+ProtectHome=yes

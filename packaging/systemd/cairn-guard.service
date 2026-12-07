@@ -12,13 +12,17 @@
 # which journalctl's readers are in), its state directory and its control
 # socket. Its children, journalctl and nft, run in the same sandbox.
 #
-# nftables.service flushes every table when it starts or reloads: a reload
-# is passed on to this unit, which loads its table again at once, and the
-# daemon puts a missing table back by itself within 30 seconds besides (a
-# start or restart of nftables.service, a flush by hand). It is no part of
-# nftables.service: stopping that one (firewalld does when it takes over)
-# must not stop intrusion prevention. Stopped or failed, the daemon takes
-# its table along: nothing stays banned by a table nobody manages.
+# nftables.service flushes every table when it starts, stops or reloads.
+# A reload is passed on to this unit, which loads its table again at once;
+# a start or restart reaches it through cairn-guard-follow.service, which
+# asks for that reload; the panel's own firewall changes ask for it too.
+# What reaches no unit (an administrator's "systemctl stop nftables" or
+# "nft flush ruleset", firewalld taking over outside the panel) the daemon
+# puts right by itself: it checks its table every 10 seconds. It is no
+# part of nftables.service: stopping that one (firewalld does when it
+# takes over) must not stop intrusion prevention. Stopped or failed, the
+# daemon takes its table along: nothing stays banned by a table nobody
+# manages.
 [Unit]
 Description=Cairn intrusion prevention
 Documentation=https://github.com/Kobayashi-classmate/Cairn

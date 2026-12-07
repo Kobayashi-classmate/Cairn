@@ -931,3 +931,26 @@ func TestSSHDUIDs(t *testing.T) {
 		t.Errorf("sshdUIDs without the file = %v", got)
 	}
 }
+
+// A flush of the whole ruleset takes the table away: Check, which the
+// daemon runs more often than Tick, puts it back with the bans' remaining
+// times, and does nothing while it is there.
+func TestCheckPutsTheTableBack(t *testing.T) {
+	te := newTestEngine(t, testConfig(), "")
+	ctx := context.Background()
+	te.fail("203.0.113.7", 5)
+	loads := te.fw.loads
+	te.Check(ctx)
+	if te.fw.loads != loads {
+		t.Fatalf("Check loaded a table that was there: %d loads, was %d", te.fw.loads, loads)
+	}
+	te.fw.present, te.fw.sets = false, map[string]time.Duration{}
+	te.now = te.now.Add(20 * time.Minute)
+	te.Check(ctx)
+	if !te.fw.present || te.fw.loads != loads+1 {
+		t.Fatalf("the table is not back: present %v, %d loads", te.fw.present, te.fw.loads)
+	}
+	if ttl := te.fw.sets["ssh 203.0.113.7/32"]; ttl != 40*time.Minute {
+		t.Errorf("time left in the set = %v, want 40m", ttl)
+	}
+}
